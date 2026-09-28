@@ -10,3 +10,9 @@ uid: 0e9d44@work.example
 ---
 
 # Tokyo sync
+
+- **When:** Thursday 1 October 2026, 12:30 – 1:00 AM Tokyo time
+
+## Attendees
+
+- [[Jane Doe (Example Corp)]]
