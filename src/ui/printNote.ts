@@ -27,7 +27,9 @@
  * a browser offers as the PDF's file name and prints in the page header.
  */
 
+import { StateEffect } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
+import { livePreview } from '../editor/livePreview'
 import { createEditorState } from '../editor/setup'
 import { settings } from '../core/settings'
 import { getRaw } from '../core/vault'
@@ -158,21 +160,38 @@ async function renderSheet(frame: HTMLIFrameElement, path: string, text: string)
   holder.className = 'print-note'
   doc.body.appendChild(holder)
 
+  /*
+   * Anything the editor trips over while drawing, kept rather than only logged.
+   * CodeMirror answers an error in one of its parts by switching that part off
+   * and carrying on, and for the part that draws rich text that means a page
+   * of raw `# headings` beside perfectly good tables — a printout that looks
+   * like a different mode rather than like a failure. Caught here, it is said.
+   */
+  const errors: unknown[] = []
+  const base = createEditorState({
+    doc: withTitle(text, titleFromPath(path)),
+    path,
+    mode: 'rich',
+    fontSize: settings.value.fontSize,
+    editable: false,
+    onChange: () => {},
+  })
   const view = new EditorView({
     root: doc,
     parent: holder,
-    state: createEditorState({
-      doc: withTitle(text, titleFromPath(path)),
-      path,
-      mode: 'rich',
-      fontSize: settings.value.fontSize,
-      editable: false,
-      onChange: () => {},
-    }),
+    state: base.update({
+      effects: StateEffect.appendConfig.of(EditorView.exceptionSink.of((e) => errors.push(e))),
+    }).state,
   })
 
   try {
     await settle(frame, view)
+    if (errors.length || !view.plugin(livePreview)) {
+      for (const e of errors) console.error('[slate] while drawing the note for printing:', e)
+      const first = errors[0]
+      const why = first instanceof Error ? first.message : first ? String(first) : 'rich text did not start'
+      throw new Error(`the rich-text view failed (${why}). The details are in the browser console`)
+    }
     // The editor's own styles, which it put in the frame's head when it was
     // made. The app's stylesheets are already in the document; these may not
     // be, if no editor has been opened in this session.
