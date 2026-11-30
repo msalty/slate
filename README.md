@@ -2175,14 +2175,14 @@ Security → Devices & sessions → Create new app password.
 
 **Moving to a new server.** Copy the vault folder across if you like, or start
 the new one empty, then change the URL (or the vault folder) on each device —
-the address is a per-device setting. The first sync after the change compares
-every file with the new server once, so it downloads everything. Files that
-match settle quietly, a file on only one side is copied to the other, and none
-is deleted because the new server lacks it. Where a file differs, nothing can
-tell which version is newer, so the device keeps its own at the note's name and
-the server's beside it as a conflict copy. Look through those once every device
-has synced and keep the right one. The same one-time comparison runs on each
-device the first time it syncs after updating to this version.
+the address is a per-device setting. On the first sync after the change, a file
+the new server holds exactly as this device last saw it (same revision, or same
+modified time) settles without being downloaded, so a faithful copy costs
+nothing. Every other file is compared once. A file on only one side is copied to
+the other, and none is deleted because the new server lacks it. Where the two
+versions differ, nothing can tell which is newer, so the device keeps its own
+under the note's name and the server's beside it as a conflict copy. Look
+through those once every device has synced and keep the right one.
 
 #### The one thing that will go wrong: CORS
 

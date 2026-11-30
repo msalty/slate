@@ -223,7 +223,10 @@ export function folderPendingCount(): number {
  * so it goes too — otherwise a note deleted while a folder was attached would
  * sit in the database forever waiting for a folder that is never coming back.
  */
-export async function clearCloudMeta(): Promise<void> {
+export async function clearCloudMeta(
+  /** Files whose record the new store has just confirmed, and which keep it. */
+  keep: (f: VaultFile) => boolean = () => false,
+): Promise<number> {
   /*
    * The cloud's half of what `clearFolderMeta` below does for a folder, run
    * when the backend this vault syncs with is a different store from the one
@@ -246,10 +249,10 @@ export async function clearCloudMeta(): Promise<void> {
    * may hold a version nobody here has seen: an edit beats a delete.
    */
   const paths = [...files.values()]
-    .filter((f) => Object.keys(f.sync ?? {}).length > 0 || !f.dirty)
+    .filter((f) => (Object.keys(f.sync ?? {}).length > 0 || !f.dirty) && !keep(f))
     .map((f) => f.path)
     .sort()
-  if (!paths.length) return
+  if (!paths.length) return 0
   await withPathLocks(paths, async () => {
     const next: VaultFile[] = []
     for (const path of paths) {
@@ -265,6 +268,7 @@ export async function clearCloudMeta(): Promise<void> {
     for (const f of next) setFile(f.path, f)
   })
   bump()
+  return paths.length
 }
 
 export async function clearFolderMeta(): Promise<void> {

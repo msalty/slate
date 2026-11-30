@@ -883,6 +883,57 @@ describe('switching to a new server', () => {
     expect(await copy.readText(p)).toBe(a.vault.getText(p))
   })
 
+  /*
+   * Every device runs this code for the first time with no server recorded.
+   * One that was never moved must carry on as if nothing happened: edits from
+   * other devices pulled and merged, its own unsent edits pushed, no conflict
+   * copies, and nothing downloaded just to be compared.
+   */
+  it('changes nothing for a device that was never moved', async () => {
+    const server = new MemoryServer()
+    const a = await makeDevice(server, 'mac')
+    const mine = await a.vault.createNote('', 'Mine', 'one\n')
+    const theirs = await a.vault.createNote('', 'Theirs', 'first\n')
+    const quiet = await a.vault.createNote('', 'Quiet', 'still\n')
+    await run(a)
+    const b = await makeDevice(server, 'phone')
+    await run(b)
+
+    await b.vault.saveNote(theirs, 'first\nadded on the phone\n')
+    await run(b)
+    await a.vault.saveNote(mine, 'one\ntwo\n')
+    // As a device updating from a build that did not record its server.
+    await a.db.setMeta('cloud.target', undefined)
+
+    const adapter = new MemoryAdapter(server)
+    const getText = vi.spyOn(adapter, 'getText')
+    a.sync.setAdapter(adapter)
+    await run(a)
+
+    expect(a.sync.recentConflicts.value).toEqual([])
+    expect(a.vault.getText(theirs)).toBe('first\nadded on the phone\n')
+    expect(await server.readText(mine)).toBe('one\ntwo\n')
+    // Only what changed comes down: the phone's edit (and its device record,
+    // which changed when it synced).
+    expect(getText.mock.calls.map(([e]) => e.path).filter((p) => !p.startsWith('backstage/'))).toEqual([theirs])
+    expect(a.vault.getRaw(quiet)?.sync.remoteRev).toBeDefined()
+  })
+
+  it('settles a faithful copy without downloading anything', async () => {
+    const old = new MemoryServer()
+    const a = await makeDevice(old, 'mac')
+    await a.vault.createNote('', 'Plan', 'v1\n')
+    await a.vault.createNote('', 'Other', 'v1\n')
+    await run(a)
+
+    const adapter = new MemoryAdapter(copyOf(old))
+    const getText = vi.spyOn(adapter, 'getText')
+    a.sync.setAdapter(adapter)
+    await run(a)
+    expect(getText).not.toHaveBeenCalled()
+    expect(a.sync.pendingCount()).toBe(0)
+  })
+
   it('compares once, then trusts its records again', async () => {
     const old = new MemoryServer()
     const a = await makeDevice(old, 'mac')

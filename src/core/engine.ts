@@ -296,11 +296,11 @@ export class SyncEngine {
         lastError: undefined,
       })
       if (!this.remote().isConnected()) await this.remote().connect()
-      await this.adoptTarget()
 
       const remoteList = await this.remote().list()
       const remoteFiles = new Map<string, RemoteEntry>()
       for (const e of remoteList) if (!e.isDir && !isIgnoredPath(e.path)) remoteFiles.set(e.path, e)
+      await this.adoptTarget(remoteFiles)
 
       /*
        * Other tools' files — lock files, `.git`, `.obsidian` — on either side.
@@ -415,31 +415,58 @@ export class SyncEngine {
    *
    * The records — "it held these bytes, at this revision" — are only true of
    * the store that made them. Pointing a device at a new WebDAV server, even
-   * one holding a faithful copy of the old, changes every revision and may
-   * change content, and reading the old records against it deleted notes the
+   * one holding a faithful copy of the old, may change every revision and some
+   * of the content, and reading the old records against it deleted notes the
    * new server lacked and replaced edits with whatever older copy it held. So
-   * the store's identity is kept beside the records, and when it changes the
-   * records go: the first run against the new store compares everything, and
-   * deletes nothing. See `clearCloudMeta`.
+   * the store's identity is kept beside the records, and when it changes, the
+   * records the store cannot vouch for go. See `clearCloudMeta`.
    *
-   * Also run the first time a device has no identity recorded at all — which
-   * is every device the first time this code runs. Its records may already be
-   * about a server it has since been moved off, and one full comparison is the
-   * only way to find out; where they were right it changes nothing.
+   * A record the store *can* vouch for stays: the file is there, at exactly
+   * the revision (or, without revisions, the modified time) the record says
+   * it confirmed. That is the same version, so the record is true of this
+   * store too — a byte-for-byte copy settles without a single download.
    *
-   * Under the run's lock, before the listing, so no run can act on records
-   * that are about to go.
+   * The first time a device runs this code there is no identity recorded, and
+   * the device may or may not have been moved before. Here the listing has to
+   * decide: if most of what the records describe is still there as described,
+   * this is the store they were made against, and the few that differ are
+   * simply edits from other devices — every record stays, and those are
+   * pulled and merged as usual. Otherwise it is treated as a new store.
+   *
+   * After the listing and before any file is reconciled, under the run's lock,
+   * so no run acts on records that are about to go.
    */
-  private async adoptTarget(): Promise<void> {
+  private async adoptTarget(remote: Map<string, RemoteEntry>): Promise<void> {
     const target = this.remote().target?.()
     if (!target) return
     const key = `${this.cfg.slot}.target`
-    if ((await getMeta<string>(key)) === target) return
-    this.setStatus({ detail: 'Comparing every file with the server once…' })
-    // Cleared before the new identity is written: interrupted in between, the
-    // next run finds the old identity and simply clears again.
-    if (this.cfg.slot === 'cloud') await clearCloudMeta()
-    else await clearFolderMeta()
+    const known = await getMeta<string>(key)
+    if (known === target) return
+
+    const slot = this.cfg.slot
+    const vouched = (f: VaultFile): boolean => {
+      const m = metaFor(f, slot)
+      const R = remote.get(f.path)
+      if (!R) return false
+      if (R.rev !== undefined) return m.remoteRev !== undefined && R.rev === m.remoteRev
+      return R.mtime !== undefined && m.remoteMtime !== undefined && Math.abs(R.mtime - m.remoteMtime) <= 1500
+    }
+    const recorded = listAll().filter((f) => {
+      const m = metaFor(f, slot)
+      return m.remoteRev !== undefined || m.remoteMtime !== undefined
+    })
+    const sameStore =
+      known === undefined &&
+      recorded.length > 0 &&
+      recorded.filter(vouched).length * 2 >= recorded.length
+
+    if (!sameStore) {
+      const cleared =
+        slot === 'cloud' ? await clearCloudMeta(vouched) : (await clearFolderMeta(), recorded.length)
+      if (cleared) this.setStatus({ detail: `New server — comparing ${cleared} file${cleared === 1 ? '' : 's'} once…` })
+    }
+    // Written after the records are dealt with: interrupted in between, the
+    // next run finds the old identity and simply decides again.
     await setMeta(key, target)
   }
 

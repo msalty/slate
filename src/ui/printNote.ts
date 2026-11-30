@@ -69,10 +69,14 @@ const PAGE_WIDTH = 700
 /** How long to wait for diagrams and images before printing what there is. */
 const SETTLE_MS = 6000
 
+/** True while a note is being prepared — not while the dialog is open. */
 let printing = false
+/** Clears the last sheet, if its dialog never said it had closed. */
+let leftover: (() => void) | undefined
 
 export async function printNote(path: string): Promise<void> {
   if (printing) return
+  leftover?.()
   const text = textOf(path)
   if (text === undefined) {
     notify('Open a note to print it.', 'error')
@@ -143,10 +147,19 @@ async function openFrame(): Promise<HTMLIFrameElement> {
 
 /** Wait for the frame to lay out and paint. */
 function frames(win: Window, n = 2): Promise<void> {
-  return new Promise((done) => {
-    const step = () => (--n <= 0 ? done() : win.requestAnimationFrame(step))
-    win.requestAnimationFrame(step)
-  })
+  /*
+   * With a time limit: a browser may pause animation frames in a frame that is
+   * off screen, and a wait on one that never comes would leave printing stuck
+   * until a reload. Layout is forced by reading it anyway; the frames are only
+   * a courtesy to anything that draws on one.
+   */
+  return Promise.race([
+    new Promise<void>((done) => {
+      const step = () => (--n <= 0 ? done() : win.requestAnimationFrame(step))
+      win.requestAnimationFrame(step)
+    }),
+    wait(100 * n),
+  ])
 }
 
 /* ------------------------------------------------------------------ render */
@@ -334,13 +347,20 @@ function printSheet(sheet: HTMLElement, title: string) {
     sheet.remove()
     document.body.classList.remove('printing')
     document.title = was
-    printing = false
+    if (leftover === cleanup) leftover = undefined
   }
+  leftover = cleanup
   document.body.appendChild(sheet)
   document.body.classList.add('printing')
   document.title = title
   addEventListener('afterprint', cleanup, { once: true })
-  window.print()
+  try {
+    window.print()
+  } finally {
+    // The note is prepared and handed over; another may be asked for now. If
+    // this dialog never reports closing, the next print clears its sheet.
+    printing = false
+  }
   /*
    * Some browsers never send `afterprint`, and in some `print()` returns while
    * the dialog is still open. The sheet is invisible on screen either way, so
