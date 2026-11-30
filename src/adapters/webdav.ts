@@ -310,7 +310,7 @@ export class WebdavAdapter implements RemoteAdapter {
       throw new Error(
         `${this.describe()} accepted ${path} but did not store it under that name${
           elsewhere ? ` (it was saved as ${elsewhere})` : ''
-        }. The server is probably set to keep both files rather than replace one — on copyparty, give this user the delete permission and turn on WebDAV overwrite (see the README). Nothing is lost: the note is still here and will be sent again.`,
+        }. The server is probably set to keep both files rather than replace one: check that this account is allowed to overwrite and delete files (see the WebDAV section of the README). Nothing is lost: the note is still here and will be sent again.`,
       )
     return {
       rev: landed.rev ?? cleanEtag(res.headers.get('ETag')),
