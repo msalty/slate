@@ -241,15 +241,37 @@ function lineTouched(
 
 const TAG_RE = /(^|[\s(>])(#[A-Za-z0-9_][A-Za-z0-9/_-]*)/g
 
-/** Inline styles the markdown parser has no node for: `<u>text</u>`, `==text==`. */
+/**
+ * Inline styles the markdown parser has no node for: `<u>text</u>`, `==text==`.
+ *
+ * `d` for the group's own position: where the styled text starts is where the
+ * regex found it, not wherever its first occurrence in the match happens to be
+ * (in `<u>u</u>` that is the `u` of the tag).
+ *
+ * A highlight's `==` may not be one end of a longer run of `=`. A divider like
+ * `===== IPSEC =====` is text, and read as a highlight it was worse than ugly:
+ * `=====` is `==`, `=`, `==` — a highlight of one `=` that hid nothing in front
+ * of it, and asking the editor to hide an empty range throws, which switched
+ * off every rich-text mark in the note.
+ */
 const INLINE_EXTRAS: Array<[RegExp, Decoration]> = [
-  [/<u>(.+?)<\/u>/g, underlined],
-  [/==(?!\s)(.+?)(?<!\s)==/g, highlighted],
+  [/<u>(.+?)<\/u>/dg, underlined],
+  [/(?<!=)==(?![\s=])(.+?)(?<![\s=])==(?!=)/dg, highlighted],
 ]
 
 function buildDecorations(view: EditorView): DecorationSet {
   const { state } = view
   const out: Array<Range<Decoration>> = []
+  /*
+   * Every hidden run goes through here. An empty one is skipped rather than
+   * handed to CodeMirror, which throws on it — and an exception anywhere in
+   * this function switches the whole plugin off, so one bad mark on one line
+   * would leave the entire note as raw markdown (on screen as it scrolls into
+   * view, and all at once when printed).
+   */
+  const hide = (from: number, to: number) => {
+    if (to > from) out.push(hidden.range(from, to))
+  }
   const ctx = state.facet(noteContext)
   const tree = syntaxTree(state)
   // Lines already given a block decoration, so nested nodes don't double up.
@@ -472,7 +494,7 @@ function buildDecorations(view: EditorView): DecorationSet {
           // A task's own checkbox is the marker; a literal dash beside it is
           // noise, so it goes entirely.
           if (/^\s*\[[ xX]\]/.test(rest)) {
-            out.push(hidden.range(node.from, Math.min(node.to + 1, line.to)))
+            hide(node.from, Math.min(node.to + 1, line.to))
             return
           }
           // Ordered lists keep their numbers; unordered ones get a real bullet.
@@ -529,8 +551,8 @@ function buildDecorations(view: EditorView): DecorationSet {
 
           if (!active) {
             // Hide the brackets and, when there is an alias, the target too.
-            out.push(hidden.range(node.from, open))
-            out.push(hidden.range(close, node.to))
+            hide(node.from, open)
+            hide(close, node.to)
             /*
              * And the backslashes that escape whatever is shown — the name when
              * there is no display text, the display text when there is — so the
@@ -541,10 +563,10 @@ function buildDecorations(view: EditorView): DecorationSet {
             const shownFrom = alias !== undefined ? open + targetPart.length + 1 : open
             const shown = state.doc.sliceString(shownFrom, close)
             if (alias !== undefined) {
-              out.push(hidden.range(open, shownFrom))
+              hide(open, shownFrom)
             }
             for (const i of escapePositions(shown)) {
-              out.push(hidden.range(shownFrom + i, shownFrom + i + 1))
+              hide(shownFrom + i, shownFrom + i + 1)
             }
           }
           const textFrom = !active && alias !== undefined ? open + targetPart.length + 1 : open
@@ -688,7 +710,7 @@ function buildDecorations(view: EditorView): DecorationSet {
             // A title (`"My Title"`) is always machinery; only a URL can be
             // the label's own address instead.
             if (name === 'URL' && linkDestination(state, parent)?.from !== node.from) return
-            if (!touched(state, parent.from, parent.to)) out.push(hidden.range(node.from, node.to))
+            if (!touched(state, parent.from, parent.to)) hide(node.from, node.to)
             return
           }
           // A bare URL the markdown parser autolinked for us. It is the one
@@ -741,7 +763,7 @@ function buildDecorations(view: EditorView): DecorationSet {
           let to = node.to
           if (name === 'HeaderMark' && state.doc.sliceString(to, to + 1) === ' ') to += 1
           if (name === 'QuoteMark' && state.doc.sliceString(to, to + 1) === ' ') to += 1
-          if (to > node.from) out.push(hidden.range(node.from, to))
+          if (to > node.from) hide(node.from, to)
         }
       },
     })
@@ -767,10 +789,10 @@ function buildDecorations(view: EditorView): DecorationSet {
           const to = from + m[0].length
           if (isInsideCodeOrLink(tree.resolveInner(from + 1, 1))) continue
           if (touched(state, from, to, 'format')) continue
-          const innerFrom = from + m[0].indexOf(m[1])
-          out.push(hidden.range(from, innerFrom))
+          const innerFrom = line.from + (m.indices?.[1]?.[0] ?? m.index + m[0].indexOf(m[1]))
+          hide(from, innerFrom)
           out.push(deco.range(innerFrom, innerFrom + m[1].length))
-          out.push(hidden.range(innerFrom + m[1].length, to))
+          hide(innerFrom + m[1].length, to)
         }
       }
       if (line.to >= vTo) break

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest'
+import { StateEffect } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { forceParsing, syntaxTree, syntaxTreeAvailable } from '@codemirror/language'
 import { createEditorState } from './setup'
@@ -89,5 +90,53 @@ it('shows a link whose text is itself an address, and sends it to the address', 
   } finally {
     view.destroy()
     parent.remove()
+  }
+})
+
+/*
+ * `===== IPSEC =====` — a divider, common in pasted configuration notes — was
+ * read as a highlight of a single `=`, which asked the editor to hide an empty
+ * range. That throws, and an exception in the preview switches it off for the
+ * whole note: every heading back to `# Title`, on screen once the line scrolled
+ * into view and all at once when the note was printed.
+ */
+function richView(doc: string) {
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList
+  Range.prototype.getBoundingClientRect = () => new DOMRect()
+  const errors: unknown[] = []
+  const parent = document.body.appendChild(document.createElement('div'))
+  const view = new EditorView({
+    parent,
+    state: createEditorState({
+      doc, path: 'note.md', mode: 'rich', fontSize: 16, editable: false, onChange: () => {},
+    }).update({ effects: StateEffect.appendConfig.of(EditorView.exceptionSink.of((e) => errors.push(e))) }).state,
+  })
+  forceParsing(view, doc.length, 2000)
+  view.dispatch({})
+  return { view, errors }
+}
+
+it('keeps drawing rich text past a line of = signs, and leaves the line as written', () => {
+  const { view, errors } = richView('# Scripts\n\n===== IPSEC =====\n\n## Next\n')
+  try {
+    expect(errors).toEqual([])
+    expect(view.plugin(livePreview)).toBeTruthy()
+    expect(view.contentDOM.textContent).toContain('===== IPSEC =====')
+    expect(view.contentDOM.textContent).not.toContain('# Scripts')
+    expect(view.contentDOM.querySelector('.cm-highlight')).toBeNull()
+  } finally {
+    view.destroy()
+  }
+})
+
+it('still highlights and underlines what is meant to be', () => {
+  const { view, errors } = richView('A ==key point== and <u>u</u> here.\n')
+  try {
+    expect(errors).toEqual([])
+    expect(view.contentDOM.querySelector('.cm-highlight')?.textContent).toBe('key point')
+    expect(view.contentDOM.querySelector('.cm-underline')?.textContent).toBe('u')
+    expect(view.contentDOM.textContent).toBe('A key point and u here.')
+  } finally {
+    view.destroy()
   }
 })
