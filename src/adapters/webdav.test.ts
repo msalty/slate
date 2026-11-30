@@ -1,0 +1,94 @@
+// @vitest-environment jsdom
+/**
+ * Writes that a WebDAV server accepted but did not make.
+ *
+ * copyparty, with its default settings, answers an upload to a name that
+ * already exists by keeping both: the upload is stored as
+ * `Note.md-<unix time>.<fraction>-<random>.md` and the PUT reports success.
+ * Believed, the real file never changed, nothing looked pending, and every
+ * edit added another renamed copy that every device pulled in as a note.
+ */
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { WebdavAdapter } from './webdav'
+
+type Row = { body: string; etag: string; mtime: number }
+
+/** Just enough of a WebDAV server, behind `fetch`. */
+function fakeServer(onExisting: 'replace' | 'keep-both') {
+  const files = new Map<string, Row>()
+  let n = 0
+  const base = 'https://dav.example.com/notes'
+  const stamp = () => ({ etag: `e${++n}`, mtime: Date.UTC(2026, 10, 30, 6, 25, n) })
+
+  const entry = (path: string, r: Row) =>
+    `<d:response><d:href>/notes/${encodeURI(path)}</d:href><d:propstat><d:prop>` +
+    `<d:getetag>"${r.etag}"</d:getetag><d:getlastmodified>${new Date(r.mtime).toUTCString()}</d:getlastmodified>` +
+    `<d:getcontentlength>${new Blob([r.body]).size}</d:getcontentlength><d:resourcetype/>` +
+    `</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`
+
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const path = decodeURIComponent(url.slice(base.length).replace(/^\//, ''))
+    const h = (init.headers ?? {}) as Record<string, string>
+    if (init.method === 'PROPFIND') {
+      const rows =
+        h.Depth === '0'
+          ? files.has(path) ? [entry(path, files.get(path)!)] : path ? [] : ['']
+          : [...files].map(([p, r]) => entry(p, r))
+      if (h.Depth === '0' && path && !files.has(path)) return new Response('', { status: 404 })
+      return new Response(
+        `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">${rows.join('')}</d:multistatus>`,
+        { status: 207 },
+      )
+    }
+    if (init.method === 'MKCOL') return new Response('', { status: 405 })
+    if (init.method === 'PUT') {
+      const body = typeof init.body === 'string' ? init.body : await (init.body as Blob).text()
+      const cur = files.get(path)
+      const match = h['If-Match']?.replace(/"/g, '')
+      if (match && cur?.etag !== match) return new Response('', { status: 412 })
+      if (cur && onExisting === 'keep-both') {
+        const renamed = `${path}-1796019915.623431-XUPAdR9v.md`
+        files.set(renamed, { body, ...stamp() })
+        return new Response('', { status: 201 })
+      }
+      const r = { body, ...stamp() }
+      files.set(path, r)
+      return new Response('', { status: 201, headers: { ETag: `"${r.etag}"` } })
+    }
+    return new Response('', { status: 405 })
+  })
+  return { files, adapter: new WebdavAdapter({ url: base, username: '', password: '', root: '' }) }
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('a WebDAV write', () => {
+  it('is recorded with the revision of the file it replaced', async () => {
+    const { files, adapter } = fakeServer('replace')
+    const first = await adapter.put('Plan.md', 'v1\n', 'text/markdown', undefined)
+    const second = await adapter.put('Plan.md', 'v2\n', 'text/markdown', first.rev)
+    expect(files.get('Plan.md')?.body).toBe('v2\n')
+    expect(second.rev).toBe(files.get('Plan.md')?.etag)
+  })
+
+  it('fails, naming the cause, when the server kept both instead of replacing', async () => {
+    const { files, adapter } = fakeServer('keep-both')
+    const first = await adapter.put('Plan.md', 'v1\n', 'text/markdown', undefined)
+
+    await expect(adapter.put('Plan.md', 'v2\n', 'text/markdown', first.rev)).rejects.toThrow(
+      /did not store it under that name/,
+    )
+    // The real file is untouched, which is exactly what must not read as success.
+    expect(files.get('Plan.md')?.body).toBe('v1\n')
+  })
+
+  /* Same length, so only the revision can tell — and it did not move. */
+  it('notices an edit that kept its length', async () => {
+    const { adapter } = fakeServer('keep-both')
+    const first = await adapter.put('Plan.md', 'aaaa\n', 'text/markdown', undefined)
+    await expect(adapter.put('Plan.md', 'bbbb\n', 'text/markdown', first.rev)).rejects.toThrow(
+      /did not store it under that name/,
+    )
+  })
+})

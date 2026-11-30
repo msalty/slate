@@ -754,6 +754,7 @@ export class SyncEngine {
       const copy = this.conflictPath(path)
       await addAttachment(blob, copy)
       conflicts.push(copy)
+      await this.keptAside(path, { baseHash: remoteHash, remoteRev: R.rev, remoteMtime: R.mtime })
       await this.push(path, L, R.rev)
       return
     }
@@ -849,9 +850,32 @@ export class SyncEngine {
       },
     ])
     conflicts.push(copy)
+    await this.keptAside(path, {
+      baseHash: await hashText(remoteText),
+      baseText: remoteText,
+      remoteRev: R.rev,
+      remoteMtime: R.mtime,
+    })
 
     // Now the local version can safely take the canonical path.
     await this.push(path, L, R.rev)
+  }
+
+  /**
+   * Record that the target's version has been dealt with — kept as a copy —
+   * before trying to replace it.
+   *
+   * Without this, a push that failed after the copy was made (a dropped
+   * connection, a server that will not overwrite) left the record saying the
+   * target's version had never been seen, and the next run found the same
+   * disagreement and made another copy: one more every run, until the push
+   * finally went through. With the target's version as the base, the next run
+   * sees only a local change waiting to be sent, and sends it.
+   *
+   * The file stays pending: its bytes are not the ones recorded here.
+   */
+  private async keptAside(path: string, seen: Parameters<typeof markSynced>[1]): Promise<void> {
+    await markSynced(path, seen, this.cfg.slot)
   }
 
   /** What the conflict copy's header calls the side it came from. */

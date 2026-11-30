@@ -289,18 +289,49 @@ export class WebdavAdapter implements RemoteAdapter {
       throw e
     }
 
-    let rev = cleanEtag(res.headers.get('ETag'))
-    let mtime = parseDate(res.headers.get('Last-Modified'))
-    // Not every server returns an ETag on PUT; ask for it so the next write can
-    // still be conditional rather than silently unguarded.
-    if (!rev) {
-      const [head] = await this.listOne(path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')
-        .then((all) => all.filter((e) => e.path === normPath(path)))
-        .catch(() => [])
-      rev = head?.rev
-      mtime = mtime ?? head?.mtime
+    /*
+     * A 2xx says the server took the bytes, not that they are at `path`.
+     * copyparty, among others, answers an upload to a name that already exists
+     * by storing it under a new one — `Note.md-1796019915.623431-XUPAdR9v.md` —
+     * and reporting success. Believed, that left the real file untouched, and
+     * the sync record then described the untouched file: nothing looked
+     * pending, other devices kept the old text, and each edit added a renamed
+     * copy that every device pulled in as a note of its own.
+     *
+     * So the path is asked directly, and the revision kept is the one the file
+     * *there* has — not the one in the response, which may describe a file
+     * somewhere else.
+     */
+    const landed = await this.stat(path)
+    const sent = bodySize(body)
+    const elsewhere = storedElsewhere(res, this.urlFor(path))
+    const unchanged = !!ifMatchRev && landed?.rev === ifMatchRev
+    if (!landed || unchanged || (sent !== undefined && landed.size !== undefined && landed.size !== sent))
+      throw new Error(
+        `${this.describe()} accepted ${path} but did not store it under that name${
+          elsewhere ? ` (it was saved as ${elsewhere})` : ''
+        }. The server is probably set to keep both files rather than replace one — on copyparty, give this user the delete permission and turn on WebDAV overwrite (see the README). Nothing is lost: the note is still here and will be sent again.`,
+      )
+    return {
+      rev: landed.rev ?? cleanEtag(res.headers.get('ETag')),
+      mtime: landed.mtime ?? parseDate(res.headers.get('Last-Modified')),
     }
-    return { rev, mtime }
+  }
+
+  /** One file's entry, by a Depth:0 PROPFIND on it; undefined when it is not there. */
+  private async stat(path: string): Promise<RemoteEntry | undefined> {
+    const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
+    let res: Response
+    try {
+      res = await this.request('PROPFIND', path, {
+        headers: { Depth: '0', 'Content-Type': 'application/xml; charset=utf-8' },
+        body: PROPFIND_BODY,
+      })
+    } catch (e) {
+      if (e instanceof NotFound) return undefined
+      throw e
+    }
+    return this.parseMultistatus(await res.text(), dir).find((e) => e.path === normPath(path))
   }
 
   /**
@@ -368,6 +399,23 @@ const PROPFIND_BODY = `<?xml version="1.0" encoding="utf-8"?>
     <d:resourcetype/>
   </d:prop>
 </d:propfind>`
+
+/**
+ * Where the server says it put an upload, when that is not where it was sent.
+ * Only ever used to make the error message specific: a server that renames
+ * quietly is caught by looking at the path itself.
+ */
+function storedElsewhere(res: Response, sentTo: string): string | undefined {
+  const loc = res.headers.get('Location')
+  if (!loc) return undefined
+  try {
+    const at = new URL(loc, sentTo)
+    if (at.pathname === new URL(sentTo).pathname) return undefined
+    return decodeURIComponent(at.pathname.split('/').pop() ?? '') || undefined
+  } catch {
+    return undefined
+  }
+}
 
 function cleanEtag(v: string | null): string | undefined {
   if (!v) return undefined

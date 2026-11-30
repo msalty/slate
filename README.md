@@ -2243,6 +2243,42 @@ rclone serve webdav /path/to/vault \
 serve the app from the same origin.
 </details>
 
+<details>
+<summary><b>copyparty</b> — must be allowed to overwrite</summary>
+
+By default copyparty never replaces a file on upload: a PUT to a name that
+already exists is saved beside it as `Note.md-1796019915.623431-XUPAdR9v.md`
+and reported as a success. Slate notices this and reports it as a failed sync
+naming the file, rather than believing it, but nothing will sync until
+copyparty is allowed to overwrite. That takes both of these:
+
+- the **delete** permission (`d`) for the account Slate uses, and
+- the **`daw`** volume flag (WebDAV write), which makes PUT replace the
+  existing file for an account that may delete.
+
+```
+-v /srv/notes:notes:rwmd,mike:c,daw
+```
+
+or, in a config file:
+
+```yaml
+[/notes]
+  /srv/notes
+  accs:
+    rwmd: mike
+  flags:
+    daw
+```
+
+Check the spelling against `copyparty --help-flags` for your version. If an
+earlier version of Slate synced through copyparty without these, the renamed
+`….md-<number>-<letters>.md` files are on the server and in every device's
+vault. Each holds the text of one edit, and the newest holds the latest. Fix the
+server first, let every device sync, and then delete the renamed copies in Slate.
+The deletions reach the server and your other devices from there.
+</details>
+
 **The bulletproof shortcut:** serve the app itself from the same origin as the
 WebDAV endpoint (e.g. `https://cloud.example.com/notes/`). Same-origin requests
 skip CORS entirely and nothing above applies.

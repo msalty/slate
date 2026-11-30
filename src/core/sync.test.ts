@@ -385,6 +385,43 @@ describe('sync round trips', () => {
     expect(b.vault.getText(p)).toBe('v2 from disk\n')
   })
 
+  /*
+   * A server that would not take the write — a dropped connection, or one set
+   * to keep both files rather than replace — once meant a fresh conflict copy
+   * on every run until it did, because nothing recorded that the server's
+   * version had already been kept.
+   */
+  it('makes one conflict copy, not one per run, while the push keeps failing', async () => {
+    const server = new MemoryServer()
+    const a = await makeDevice(server, 'mac')
+    const p = await a.vault.createNote('', 'Plan', 'line\n')
+    await run(a)
+    server.writeText(p, 'theirs\n')
+    await a.vault.saveNote(p, 'mine\n')
+
+    const adapter = new MemoryAdapter(server)
+    const put = adapter.put.bind(adapter)
+    let refusing = true
+    adapter.put = async (path, body, mime, ifMatchRev) => {
+      if (refusing && path === p) throw new Error('did not store it under that name')
+      return put(path, body, mime, ifMatchRev)
+    }
+    a.sync.setAdapter(adapter)
+    await run(a)
+    await run(a)
+    await run(a)
+
+    const copies = () => a.vault.listAll().filter((f) => f.path.startsWith('Plan (conflict'))
+    expect(copies()).toHaveLength(1)
+    expect(a.sync.pendingCount()).toBeGreaterThan(0)
+
+    refusing = false
+    await run(a)
+    expect(await server.readText(p)).toBe('mine\n')
+    expect(copies()).toHaveLength(1)
+    expect(a.sync.pendingCount()).toBe(0)
+  })
+
   it('survives a restart with unsynced edits', async () => {
     const server = new MemoryServer()
     const a = await makeDevice(server, 'mac')
