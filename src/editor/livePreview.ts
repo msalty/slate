@@ -52,6 +52,8 @@ import {
   isDelimiterRow,
 } from './widgets'
 import { parseCallout } from './callout'
+import { type FenceRenderer, fenceRendererFor } from './fences'
+import { FenceWidget } from './fenceWidget'
 import { findDue, isTaskLine, resolveVars, scanVars, varText } from '../core/markdown'
 import { frontmatterEnd, frontmatterLines, frontmatterOf } from './vars'
 import { noteContext } from './context'
@@ -239,15 +241,37 @@ function lineTouched(
 
 const TAG_RE = /(^|[\s(>])(#[A-Za-z0-9_][A-Za-z0-9/_-]*)/g
 
-/** Inline styles the markdown parser has no node for: `<u>text</u>`, `==text==`. */
+/**
+ * Inline styles the markdown parser has no node for: `<u>text</u>`, `==text==`.
+ *
+ * `d` for the group's own position: where the styled text starts is where the
+ * regex found it, not wherever its first occurrence in the match happens to be
+ * (in `<u>u</u>` that is the `u` of the tag).
+ *
+ * A highlight's `==` may not be one end of a longer run of `=`. A divider like
+ * `===== IPSEC =====` is text, and read as a highlight it was worse than ugly:
+ * `=====` is `==`, `=`, `==` — a highlight of one `=` that hid nothing in front
+ * of it, and asking the editor to hide an empty range throws, which switched
+ * off every rich-text mark in the note.
+ */
 const INLINE_EXTRAS: Array<[RegExp, Decoration]> = [
-  [/<u>(.+?)<\/u>/g, underlined],
-  [/==(?!\s)(.+?)(?<!\s)==/g, highlighted],
+  [/<u>(.+?)<\/u>/dg, underlined],
+  [/(?<!=)==(?![\s=])(.+?)(?<![\s=])==(?!=)/dg, highlighted],
 ]
 
 function buildDecorations(view: EditorView): DecorationSet {
   const { state } = view
   const out: Array<Range<Decoration>> = []
+  /*
+   * Every hidden run goes through here. An empty one is skipped rather than
+   * handed to CodeMirror, which throws on it — and an exception anywhere in
+   * this function switches the whole plugin off, so one bad mark on one line
+   * would leave the entire note as raw markdown (on screen as it scrolls into
+   * view, and all at once when printed).
+   */
+  const hide = (from: number, to: number) => {
+    if (to > from) out.push(hidden.range(from, to))
+  }
   const ctx = state.facet(noteContext)
   const tree = syntaxTree(state)
   // Lines already given a block decoration, so nested nodes don't double up.
@@ -315,6 +339,17 @@ function buildDecorations(view: EditorView): DecorationSet {
       seenLines.add(line.from)
       if (editing) out.push(tableLine.range(line.from))
     }
+  }
+
+  /*
+   * A fence that is being shown as its drawing is not also a code block: the
+   * whole of it is replaced (see `fenceField`), and block styling and a copy
+   * button on lines nobody can see would be decorations inside a replaced
+   * range. With the caret in it, it is a code block like any other.
+   */
+  for (const f of findFences(state)) {
+    if (touched(state, f.from, f.to)) continue
+    for (let n = f.fromLine; n <= f.toLine; n++) seenLines.add(state.doc.line(n).from)
   }
 
   for (const { from: vFrom, to: vTo } of view.visibleRanges) {
@@ -459,7 +494,7 @@ function buildDecorations(view: EditorView): DecorationSet {
           // A task's own checkbox is the marker; a literal dash beside it is
           // noise, so it goes entirely.
           if (/^\s*\[[ xX]\]/.test(rest)) {
-            out.push(hidden.range(node.from, Math.min(node.to + 1, line.to)))
+            hide(node.from, Math.min(node.to + 1, line.to))
             return
           }
           // Ordered lists keep their numbers; unordered ones get a real bullet.
@@ -516,8 +551,8 @@ function buildDecorations(view: EditorView): DecorationSet {
 
           if (!active) {
             // Hide the brackets and, when there is an alias, the target too.
-            out.push(hidden.range(node.from, open))
-            out.push(hidden.range(close, node.to))
+            hide(node.from, open)
+            hide(close, node.to)
             /*
              * And the backslashes that escape whatever is shown — the name when
              * there is no display text, the display text when there is — so the
@@ -528,10 +563,10 @@ function buildDecorations(view: EditorView): DecorationSet {
             const shownFrom = alias !== undefined ? open + targetPart.length + 1 : open
             const shown = state.doc.sliceString(shownFrom, close)
             if (alias !== undefined) {
-              out.push(hidden.range(open, shownFrom))
+              hide(open, shownFrom)
             }
             for (const i of escapePositions(shown)) {
-              out.push(hidden.range(shownFrom + i, shownFrom + i + 1))
+              hide(shownFrom + i, shownFrom + i + 1)
             }
           }
           const textFrom = !active && alias !== undefined ? open + targetPart.length + 1 : open
@@ -675,7 +710,7 @@ function buildDecorations(view: EditorView): DecorationSet {
             // A title (`"My Title"`) is always machinery; only a URL can be
             // the label's own address instead.
             if (name === 'URL' && linkDestination(state, parent)?.from !== node.from) return
-            if (!touched(state, parent.from, parent.to)) out.push(hidden.range(node.from, node.to))
+            if (!touched(state, parent.from, parent.to)) hide(node.from, node.to)
             return
           }
           // A bare URL the markdown parser autolinked for us. It is the one
@@ -728,7 +763,7 @@ function buildDecorations(view: EditorView): DecorationSet {
           let to = node.to
           if (name === 'HeaderMark' && state.doc.sliceString(to, to + 1) === ' ') to += 1
           if (name === 'QuoteMark' && state.doc.sliceString(to, to + 1) === ' ') to += 1
-          if (to > node.from) out.push(hidden.range(node.from, to))
+          if (to > node.from) hide(node.from, to)
         }
       },
     })
@@ -754,10 +789,10 @@ function buildDecorations(view: EditorView): DecorationSet {
           const to = from + m[0].length
           if (isInsideCodeOrLink(tree.resolveInner(from + 1, 1))) continue
           if (touched(state, from, to, 'format')) continue
-          const innerFrom = from + m[0].indexOf(m[1])
-          out.push(hidden.range(from, innerFrom))
+          const innerFrom = line.from + (m.indices?.[1]?.[0] ?? m.index + m[0].indexOf(m[1]))
+          hide(from, innerFrom)
           out.push(deco.range(innerFrom, innerFrom + m[1].length))
-          out.push(hidden.range(innerFrom + m[1].length, to))
+          hide(innerFrom + m[1].length, to)
         }
       }
       if (line.to >= vTo) break
@@ -1211,6 +1246,122 @@ export const tableField = StateField.define<DecorationSet>({
   provide: (f) => [
     EditorView.decorations.from(f),
     EditorView.atomicRanges.of((view) => view.state.field(f, false) ?? Decoration.none),
+  ],
+})
+
+/**
+ * Drawn fences: a ```mermaid block shown as its diagram.
+ *
+ * Which languages are drawn, and by what, is the registry's to say (fences.ts);
+ * this only finds the blocks and decides which of two forms each takes.
+ *
+ * With the caret elsewhere the drawing replaces the block. With the caret in
+ * it the source comes back — in rich text as well as live preview, because a
+ * diagram's source has nowhere else to be edited — and the drawing moves to
+ * just beneath it, following the text as it is typed. A diagram edited blind
+ * is a diagram edited by trial and error.
+ *
+ * A state field for the reason the tables are one: both forms are block
+ * decorations.
+ */
+interface FenceBlock {
+  from: number
+  to: number
+  fromLine: number
+  toLine: number
+  renderer: FenceRenderer
+  source: string
+}
+
+/**
+ * The fences a renderer exists for.
+ *
+ * From the syntax tree, unlike tables: the parser is right about fences, and
+ * it is what the code-block styling above goes by, so the two can never
+ * disagree about where a block ends.
+ *
+ * Top-level blocks only. A fence in a list item or a quote shares its lines
+ * with the container's own markers, and replacing those lines would take the
+ * markers with it; it stays a code block. And only a *closed* fence: an
+ * unclosed one runs to the end of the note, which would turn everything under
+ * a half-typed block into a diagram that does not parse.
+ */
+function findFences(state: EditorState): FenceBlock[] {
+  const out: FenceBlock[] = []
+  for (let node = syntaxTree(state).topNode.firstChild; node; node = node.nextSibling) {
+    if (node.name !== 'FencedCode') continue
+    const info = node.getChild('CodeInfo')
+    if (!info) continue
+    const renderer = fenceRendererFor(state.doc.sliceString(info.from, info.to))
+    if (!renderer) continue
+    const marks = node.getChildren('CodeMark')
+    if (marks.length < 2) continue
+    const first = state.doc.lineAt(node.from)
+    const last = state.doc.lineAt(marks[marks.length - 1].from)
+    if (last.number <= first.number + 1) continue
+    const source = state.doc.sliceString(first.to + 1, last.from - 1)
+    // Nothing to draw yet; an empty block is a code block someone is about to
+    // type into, not a diagram that failed.
+    if (!source.trim()) continue
+    out.push({
+      from: first.from,
+      to: last.to,
+      fromLine: first.number,
+      toLine: last.number,
+      renderer,
+      source,
+    })
+  }
+  return out
+}
+
+interface FenceDecorations {
+  all: DecorationSet
+  /** The replaced blocks alone — the ones a caret must not stop inside. */
+  atomic: DecorationSet
+}
+
+function buildFenceDecorations(state: EditorState): FenceDecorations {
+  const all: Array<Range<Decoration>> = []
+  const atomic: Array<Range<Decoration>> = []
+  for (const f of findFences(state)) {
+    if (touched(state, f.from, f.to)) {
+      all.push(
+        Decoration.widget({
+          widget: new FenceWidget(f.renderer, f.source, true),
+          block: true,
+          side: 1,
+        }).range(f.to),
+      )
+      continue
+    }
+    const deco = Decoration.replace({
+      widget: new FenceWidget(f.renderer, f.source, false),
+      block: true,
+    }).range(f.from, f.to)
+    all.push(deco)
+    atomic.push(deco)
+  }
+  return { all: RangeSet.of(all, true), atomic: RangeSet.of(atomic, true) }
+}
+
+export const fenceField = StateField.define<FenceDecorations>({
+  create: buildFenceDecorations,
+  update(value, tr) {
+    const focusChanged = tr.effects.some((e) => e.is(setFocused))
+    /*
+     * The tree as well as the text: a long note is parsed in the background,
+     * and a fence near the end of one is only found when the parser gets
+     * there — in a transaction that changes nothing else.
+     */
+    const parsed = syntaxTree(tr.startState) !== syntaxTree(tr.state)
+    if (!tr.docChanged && !tr.selection && !tr.reconfigured && !focusChanged && !parsed)
+      return { all: value.all.map(tr.changes), atomic: value.atomic.map(tr.changes) }
+    return buildFenceDecorations(tr.state)
+  },
+  provide: (f) => [
+    EditorView.decorations.from(f, (v) => v.all),
+    EditorView.atomicRanges.of((view) => view.state.field(f, false)?.atomic ?? Decoration.none),
   ],
 })
 

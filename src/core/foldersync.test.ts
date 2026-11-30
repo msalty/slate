@@ -460,3 +460,75 @@ describe('permission taken away while the app is open', () => {
     await fs.restoreFolder(false)
   })
 })
+
+describe('a remembered folder that cannot be reopened', () => {
+  /*
+   * At boot, before the cloud backend is attached. A throw from here once kept
+   * WebDAV from being attached at all, and said so only in the console.
+   */
+  it('says so in the status bar, with the Reconnect button, instead of throwing', async () => {
+    vi.resetModules()
+    ;(globalThis as { __SLATE_DB__?: string }).__SLATE_DB__ = `slate-reopen-${seq++}`
+    // Only a browser with the picker ever has a folder to reopen.
+    const g = globalThis as { showDirectoryPicker?: unknown }
+    g.showDirectoryPicker = () => {}
+    vi.doMock('./db', async (original) => ({
+      ...(await original<typeof import('./db')>()),
+      getMeta: async () => {
+        throw new Error('The object store is unavailable')
+      },
+    }))
+    try {
+      const vault = await import('./vault')
+      await vault.initVault()
+      const fs = await import('./foldersync')
+
+      await expect(fs.restoreFolder(true)).resolves.toBeUndefined()
+      expect(fs.folderConnected.value).toBe(false)
+      expect(fs.folderNeedsPermission.value).toBe(true)
+      expect(fs.folderProblem.value).toContain('object store is unavailable')
+      expect(fs.folderStatus.value.phase).toBe('error')
+
+      // With no handle to retry, the button has to send you to choose again.
+      await expect(fs.reconnectFolder()).rejects.toThrow('no longer has a record')
+
+      // Turning the folder off clears it: nothing is left asking for a click.
+      await fs.restoreFolder(false)
+      expect(fs.folderNeedsPermission.value).toBe(false)
+      expect(fs.folderProblem.value).toBeUndefined()
+    } finally {
+      vi.doUnmock('./db')
+      delete g.showDirectoryPicker
+    }
+  })
+
+  /*
+   * Permission is granted on a handle, not a directory: it can be given back
+   * for a folder that has since been deleted. Reconnecting must find that out
+   * then, not report success and fail on the first sweep.
+   */
+  it('does not claim to have reconnected to a folder that is gone', async () => {
+    vi.resetModules()
+    ;(globalThis as { __SLATE_DB__?: string }).__SLATE_DB__ = `slate-gone-${seq++}`
+    const vault = await import('./vault')
+    await vault.initVault()
+    const fs = await import('./foldersync')
+
+    const root = fakeRoot('Deleted')
+    await fs.connectFolder(root)
+    root.permission = 'prompt'
+    await fs.folderSync()
+    expect(fs.folderNeedsPermission.value).toBe(true)
+
+    ;(root as unknown as { entries: () => AsyncGenerator<never> }).entries = async function* () {
+      const e = new Error('A requested file or directory could not be found')
+      e.name = 'NotFoundError'
+      throw e
+    }
+    await expect(fs.reconnectFolder()).rejects.toThrow('could not be found')
+    expect(fs.folderConnected.value).toBe(false)
+    expect(fs.folderNeedsPermission.value).toBe(true)
+
+    await fs.disconnectFolder()
+  })
+})

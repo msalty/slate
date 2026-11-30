@@ -317,6 +317,111 @@ describe('sync round trips', () => {
     expect(a.vault.getRaw(bad)?.dirty).toBe(true)
   })
 
+  /*
+   * Excel writes `~$Name.xlsx` beside a workbook while it is open. One that
+   * reached the vault was pushed on every run, refused by the server every
+   * time, and reported as a failure every time — and counted as pending for
+   * good. Neither side's copy is anybody's content.
+   */
+  it('leaves Office lock files alone on both sides', async () => {
+    const server = new MemoryServer()
+    const a = await makeDevice(server, 'mac')
+    const bytes = () => new Blob([new Uint8Array([1, 2, 3])], { type: 'application/octet-stream' })
+    const real = await a.vault.addAttachment(bytes(), 'attachments/2026/09/Price list v2.xlsx')
+    const lock = await a.vault.addAttachment(bytes(), 'attachments/2026/09/~$Price list v2.xlsx')
+    server.writeText('attachments/2026/09/~$Other.xlsx', 'owner')
+
+    const adapter = new MemoryAdapter(server)
+    const put = adapter.put.bind(adapter)
+    adapter.put = async (path, body, mime, ifMatchRev) => {
+      if (path.split('/').pop()!.startsWith('~$')) throw new Error('403 Forbidden')
+      return put(path, body, mime, ifMatchRev)
+    }
+    a.sync.setAdapter(adapter)
+    await run(a)
+
+    expect(a.sync.status.value.phase).toBe('idle')
+    expect(a.sync.recentFailures.value).toEqual([])
+    expect(a.sync.status.value.pendingCount).toBe(0)
+    expect(server.files.has(real)).toBe(true)
+    expect(server.files.has(lock)).toBe(false)
+    // Never pulled, so never offered back as a file some device deleted.
+    expect(a.vault.getRaw('attachments/2026/09/~$Other.xlsx')).toBeUndefined()
+    expect(server.files.has('attachments/2026/09/~$Other.xlsx')).toBe(true)
+    // And the vault's own copy is left where it was, not deleted.
+    expect(a.vault.getRaw(lock)?.deleted).toBeFalsy()
+
+    // The count is kept as a running total; a reload rebuilds it from scratch.
+    await reload(a)
+    expect(a.sync.pendingCount()).toBe(0)
+  })
+
+  /*
+   * A row can hold content the server has never seen and still say it is
+   * clean: written by an older build, or by a window that had not yet heard
+   * about an edit made in another. The flag alone was the whole answer, so
+   * every part of the app agreed there was nothing to send — the status bar
+   * at zero, every run passing it over — while other devices kept the old text.
+   */
+  it('sends content the server has never confirmed, whatever its flag says', async () => {
+    const server = new MemoryServer()
+    const a = await makeDevice(server, 'mac')
+    const p = await a.vault.createNote('', 'Plan', 'v1\n')
+    await run(a)
+    expect(a.sync.pendingCount()).toBe(0)
+
+    const { hashText } = await import('./util')
+    const clean = a.vault.getRaw(p)!
+    await a.db.putFile({ ...clean, text: 'v2 from disk\n', hash: await hashText('v2 from disk\n'), dirty: false })
+    await reload(a)
+
+    expect(a.sync.pendingCount()).toBe(1)
+    await run(a)
+    expect(await server.readText(p)).toBe('v2 from disk\n')
+    expect(a.sync.pendingCount()).toBe(0)
+
+    const b = await makeDevice(server, 'phone')
+    await run(b)
+    expect(b.vault.getText(p)).toBe('v2 from disk\n')
+  })
+
+  /*
+   * A server that would not take the write — a dropped connection, or one set
+   * to keep both files rather than replace — once meant a fresh conflict copy
+   * on every run until it did, because nothing recorded that the server's
+   * version had already been kept.
+   */
+  it('makes one conflict copy, not one per run, while the push keeps failing', async () => {
+    const server = new MemoryServer()
+    const a = await makeDevice(server, 'mac')
+    const p = await a.vault.createNote('', 'Plan', 'line\n')
+    await run(a)
+    server.writeText(p, 'theirs\n')
+    await a.vault.saveNote(p, 'mine\n')
+
+    const adapter = new MemoryAdapter(server)
+    const put = adapter.put.bind(adapter)
+    let refusing = true
+    adapter.put = async (path, body, mime, ifMatchRev) => {
+      if (refusing && path === p) throw new Error('did not store it under that name')
+      return put(path, body, mime, ifMatchRev)
+    }
+    a.sync.setAdapter(adapter)
+    await run(a)
+    await run(a)
+    await run(a)
+
+    const copies = () => a.vault.listAll().filter((f) => f.path.startsWith('Plan (conflict'))
+    expect(copies()).toHaveLength(1)
+    expect(a.sync.pendingCount()).toBeGreaterThan(0)
+
+    refusing = false
+    await run(a)
+    expect(await server.readText(p)).toBe('mine\n')
+    expect(copies()).toHaveLength(1)
+    expect(a.sync.pendingCount()).toBe(0)
+  })
+
   it('survives a restart with unsynced edits', async () => {
     const server = new MemoryServer()
     const a = await makeDevice(server, 'mac')
@@ -688,5 +793,159 @@ describe('device attribution', () => {
     const pulled = (await b.db.versionsFor('Orphan.md')).find((v) => v.reason === 'sync-pull')
     expect(pulled).toBeDefined()
     expect(pulled?.device).toBeUndefined()
+  })
+})
+
+/*
+ * Moving a vault to a new server by copying the old one's files across, then
+ * pointing each device at the new address. Every file's sync record was about
+ * the old server, and read against the new one they deleted notes it lacked
+ * and replaced edits with whatever older copy it held.
+ */
+describe('switching to a new server', () => {
+  /** The old server's files, copied as they are at this moment. */
+  function copyOf(from: MemoryServer): MemoryServer {
+    const to = new MemoryServer()
+    for (const [path, row] of from.files) to.files.set(path, { ...row })
+    return to
+  }
+
+  it('deletes nothing when the new server is empty', async () => {
+    const old = new MemoryServer()
+    const a = await makeDevice(old, 'mac')
+    const p = await a.vault.createNote('', 'Plan', 'v1\n')
+    await run(a)
+
+    const fresh = new MemoryServer()
+    a.sync.setAdapter(new MemoryAdapter(fresh))
+    await run(a)
+
+    expect(a.vault.getText(p)).toBe('v1\n')
+    expect(await fresh.readText(p)).toBe('v1\n')
+  })
+
+  it('settles a faithful copy without a single conflict', async () => {
+    const old = new MemoryServer()
+    const a = await makeDevice(old, 'mac')
+    const p = await a.vault.createNote('', 'Plan', 'v1\n')
+    await run(a)
+
+    a.sync.setAdapter(new MemoryAdapter(copyOf(old)))
+    await run(a)
+
+    expect(a.sync.recentConflicts.value).toEqual([])
+    expect(a.vault.getText(p)).toBe('v1\n')
+    expect(a.sync.pendingCount()).toBe(0)
+  })
+
+  /*
+   * The case that was reported: the copy was taken before the last edit, and
+   * the devices that had the newer text were moved onto it.
+   *
+   * Nothing can say which of two different texts is the newer — an untouched
+   * old copy on one device and a newer edit on another look exactly alike to a
+   * store that has confirmed neither — so whichever device compares second
+   * keeps its own at the note's name and the other beside it. The guarantee is
+   * that neither text is lost, every device ends up agreeing, and nothing is
+   * left pending: never that a guess picked the right one silently.
+   */
+  it('loses neither text when the copy is older than the last edit', async () => {
+    const old = new MemoryServer()
+    const a = await makeDevice(old, 'mac')
+    const p = await a.vault.createNote('', 'Plan', 'v1\n')
+    await run(a)
+    const b = await makeDevice(old, 'phone')
+    await run(b)
+
+    const copy = copyOf(old)
+    await a.vault.saveNote(p, 'v2\n')
+    await run(a) // reached the old server only
+
+    a.sync.setAdapter(new MemoryAdapter(copy))
+    await run(a)
+    b.sync.setAdapter(new MemoryAdapter(copy))
+    await run(b)
+    await run(a)
+    await run(b)
+    await run(a) // collects the copy the phone kept aside on its last run
+
+    for (const d of [a, b]) {
+      const texts = d.vault
+        .listAll()
+        .filter((f) => !f.deleted && (f.path === p || f.path.startsWith('Plan (conflict')))
+        .map((f) => f.text ?? '')
+        .join('|')
+      expect(texts).toContain('v1\n')
+      expect(texts).toContain('v2\n')
+      expect(d.sync.pendingCount()).toBe(0)
+    }
+    expect(a.vault.getText(p)).toBe(b.vault.getText(p))
+    expect(await copy.readText(p)).toBe(a.vault.getText(p))
+  })
+
+  /*
+   * Every device runs this code for the first time with no server recorded.
+   * One that was never moved must carry on as if nothing happened: edits from
+   * other devices pulled and merged, its own unsent edits pushed, no conflict
+   * copies, and nothing downloaded just to be compared.
+   */
+  it('changes nothing for a device that was never moved', async () => {
+    const server = new MemoryServer()
+    const a = await makeDevice(server, 'mac')
+    const mine = await a.vault.createNote('', 'Mine', 'one\n')
+    const theirs = await a.vault.createNote('', 'Theirs', 'first\n')
+    const quiet = await a.vault.createNote('', 'Quiet', 'still\n')
+    await run(a)
+    const b = await makeDevice(server, 'phone')
+    await run(b)
+
+    await b.vault.saveNote(theirs, 'first\nadded on the phone\n')
+    await run(b)
+    await a.vault.saveNote(mine, 'one\ntwo\n')
+    // As a device updating from a build that did not record its server.
+    await a.db.setMeta('cloud.target', undefined)
+
+    const adapter = new MemoryAdapter(server)
+    const getText = vi.spyOn(adapter, 'getText')
+    a.sync.setAdapter(adapter)
+    await run(a)
+
+    expect(a.sync.recentConflicts.value).toEqual([])
+    expect(a.vault.getText(theirs)).toBe('first\nadded on the phone\n')
+    expect(await server.readText(mine)).toBe('one\ntwo\n')
+    // Only what changed comes down: the phone's edit (and its device record,
+    // which changed when it synced).
+    expect(getText.mock.calls.map(([e]) => e.path).filter((p) => !p.startsWith('backstage/'))).toEqual([theirs])
+    expect(a.vault.getRaw(quiet)?.sync.remoteRev).toBeDefined()
+  })
+
+  it('settles a faithful copy without downloading anything', async () => {
+    const old = new MemoryServer()
+    const a = await makeDevice(old, 'mac')
+    await a.vault.createNote('', 'Plan', 'v1\n')
+    await a.vault.createNote('', 'Other', 'v1\n')
+    await run(a)
+
+    const adapter = new MemoryAdapter(copyOf(old))
+    const getText = vi.spyOn(adapter, 'getText')
+    a.sync.setAdapter(adapter)
+    await run(a)
+    expect(getText).not.toHaveBeenCalled()
+    expect(a.sync.pendingCount()).toBe(0)
+  })
+
+  it('compares once, then trusts its records again', async () => {
+    const old = new MemoryServer()
+    const a = await makeDevice(old, 'mac')
+    await a.vault.createNote('', 'Plan', 'v1\n')
+    await run(a)
+    const copy = copyOf(old)
+    const adapter = new MemoryAdapter(copy)
+    a.sync.setAdapter(adapter)
+    await run(a)
+
+    const getText = vi.spyOn(adapter, 'getText')
+    await run(a)
+    expect(getText).not.toHaveBeenCalled()
   })
 })

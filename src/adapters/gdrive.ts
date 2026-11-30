@@ -116,6 +116,10 @@ export class GdriveAdapter implements RemoteAdapter {
     return `Google Drive · ${this.cfg.folderName || 'Slate'}`
   }
 
+  target(): string {
+    return `gdrive:${this.cfg.clientId}:${this.cfg.folderName || 'Slate'}`
+  }
+
   isConnected(): boolean {
     return this.connected && Date.now() < this.tokenExpiry
   }

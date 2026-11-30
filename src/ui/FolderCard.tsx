@@ -22,13 +22,14 @@ import {
   folderModeSupported,
   folderName,
   folderNeedsPermission,
+  folderProblem,
   folderStatus,
   folderSync,
   pickFolder,
   previewFolder,
   type FolderPreview,
 } from '../core/foldersync'
-import { reconnectFolder } from '../core/foldersync'
+import { reconnectFromUi } from './folderReconnect'
 import { notify } from './state'
 import { IconWarn } from './Icons'
 
@@ -99,8 +100,7 @@ export function FolderCard() {
   const reconnect = async () => {
     setBusy(true)
     try {
-      if (await reconnectFolder()) notify(`Reconnected to “${folderName.value}”.`)
-      else notify('Permission was not granted, so the folder is still disconnected.', 'error')
+      await reconnectFromUi()
     } finally {
       setBusy(false)
     }
@@ -120,7 +120,9 @@ export function FolderCard() {
           <div class="folder-row">
             <span class="status-dot" data-phase="offline" />
             <strong>{folderName.value}</strong>
-            <span class="folder-detail">needs permission again</span>
+            <span class="folder-detail">
+              {folderProblem.value ? `could not be reopened: ${folderProblem.value}` : 'needs permission again'}
+            </span>
           </div>
         ) : (
           <small>

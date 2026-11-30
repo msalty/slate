@@ -40,6 +40,8 @@ import { merge3 } from './merge'
 import {
   acceptDeletion,
   addAttachment,
+  clearCloudMeta,
+  clearFolderMeta,
   dirtyCount,
   folderPendingCount,
   forget,
@@ -52,8 +54,9 @@ import {
   persistDeviceRegistry,
 } from './vault'
 import { isDevicePath, localDeviceName, recordWrite } from './devices'
-import { pushVersion } from './db'
+import { getMeta, pushVersion, setMeta } from './db'
 import { hashBlob, hashText, isNotePath, mimeForPath, ymd } from './util'
+import { isIgnoredPath } from './ignore'
 
 /**
  * The name this device signs conflict copies with. One value for every engine:
@@ -296,9 +299,20 @@ export class SyncEngine {
 
       const remoteList = await this.remote().list()
       const remoteFiles = new Map<string, RemoteEntry>()
-      for (const e of remoteList) if (!e.isDir) remoteFiles.set(e.path, e)
+      for (const e of remoteList) if (!e.isDir && !isIgnoredPath(e.path)) remoteFiles.set(e.path, e)
+      await this.adoptTarget(remoteFiles)
 
-      const paths = new Set<string>([...listAll().map((f) => f.path), ...remoteFiles.keys()])
+      /*
+       * Other tools' files — lock files, `.git`, `.obsidian` — on either side.
+       * See core/ignore.ts. Skipped here rather than in each adapter so that one
+       * already in the vault (pulled before this rule, or added by hand) is
+       * left alone too, instead of being pushed at a server that refuses it on
+       * every run.
+       */
+      const local = listAll()
+        .map((f) => f.path)
+        .filter((p) => !isIgnoredPath(p))
+      const paths = new Set<string>([...local, ...remoteFiles.keys()])
       /*
        * Device records are a phase of their own, finished before anything else
        * starts.
@@ -394,6 +408,66 @@ export class SyncEngine {
         detail: msg,
       })
     }
+  }
+
+  /**
+   * Make sure every file's record is about the store this run is talking to.
+   *
+   * The records — "it held these bytes, at this revision" — are only true of
+   * the store that made them. Pointing a device at a new WebDAV server, even
+   * one holding a faithful copy of the old, may change every revision and some
+   * of the content, and reading the old records against it deleted notes the
+   * new server lacked and replaced edits with whatever older copy it held. So
+   * the store's identity is kept beside the records, and when it changes, the
+   * records the store cannot vouch for go. See `clearCloudMeta`.
+   *
+   * A record the store *can* vouch for stays: the file is there, at exactly
+   * the revision (or, without revisions, the modified time) the record says
+   * it confirmed. That is the same version, so the record is true of this
+   * store too — a byte-for-byte copy settles without a single download.
+   *
+   * The first time a device runs this code there is no identity recorded, and
+   * the device may or may not have been moved before. Here the listing has to
+   * decide: if most of what the records describe is still there as described,
+   * this is the store they were made against, and the few that differ are
+   * simply edits from other devices — every record stays, and those are
+   * pulled and merged as usual. Otherwise it is treated as a new store.
+   *
+   * After the listing and before any file is reconciled, under the run's lock,
+   * so no run acts on records that are about to go.
+   */
+  private async adoptTarget(remote: Map<string, RemoteEntry>): Promise<void> {
+    const target = this.remote().target?.()
+    if (!target) return
+    const key = `${this.cfg.slot}.target`
+    const known = await getMeta<string>(key)
+    if (known === target) return
+
+    const slot = this.cfg.slot
+    const vouched = (f: VaultFile): boolean => {
+      const m = metaFor(f, slot)
+      const R = remote.get(f.path)
+      if (!R) return false
+      if (R.rev !== undefined) return m.remoteRev !== undefined && R.rev === m.remoteRev
+      return R.mtime !== undefined && m.remoteMtime !== undefined && Math.abs(R.mtime - m.remoteMtime) <= 1500
+    }
+    const recorded = listAll().filter((f) => {
+      const m = metaFor(f, slot)
+      return m.remoteRev !== undefined || m.remoteMtime !== undefined
+    })
+    const sameStore =
+      known === undefined &&
+      recorded.length > 0 &&
+      recorded.filter(vouched).length * 2 >= recorded.length
+
+    if (!sameStore) {
+      const cleared =
+        slot === 'cloud' ? await clearCloudMeta(vouched) : (await clearFolderMeta(), recorded.length)
+      if (cleared) this.setStatus({ detail: `New server — comparing ${cleared} file${cleared === 1 ? '' : 's'} once…` })
+    }
+    // Written after the records are dealt with: interrupted in between, the
+    // next run finds the old identity and simply decides again.
+    await setMeta(key, target)
   }
 
   /**
@@ -707,6 +781,7 @@ export class SyncEngine {
       const copy = this.conflictPath(path)
       await addAttachment(blob, copy)
       conflicts.push(copy)
+      await this.keptAside(path, { baseHash: remoteHash, remoteRev: R.rev, remoteMtime: R.mtime })
       await this.push(path, L, R.rev)
       return
     }
@@ -802,9 +877,32 @@ export class SyncEngine {
       },
     ])
     conflicts.push(copy)
+    await this.keptAside(path, {
+      baseHash: await hashText(remoteText),
+      baseText: remoteText,
+      remoteRev: R.rev,
+      remoteMtime: R.mtime,
+    })
 
     // Now the local version can safely take the canonical path.
     await this.push(path, L, R.rev)
+  }
+
+  /**
+   * Record that the target's version has been dealt with — kept as a copy —
+   * before trying to replace it.
+   *
+   * Without this, a push that failed after the copy was made (a dropped
+   * connection, a server that will not overwrite) left the record saying the
+   * target's version had never been seen, and the next run found the same
+   * disagreement and made another copy: one more every run, until the push
+   * finally went through. With the target's version as the base, the next run
+   * sees only a local change waiting to be sent, and sends it.
+   *
+   * The file stays pending: its bytes are not the ones recorded here.
+   */
+  private async keptAside(path: string, seen: Parameters<typeof markSynced>[1]): Promise<void> {
+    await markSynced(path, seen, this.cfg.slot)
   }
 
   /** What the conflict copy's header calls the side it came from. */

@@ -607,6 +607,25 @@ label and could not find the ends of. Everything else about a code block stays
 hidden in rich text; this is a fence, a link's URL and a callout's `[!type]`
 being the same kind of thing.
 
+**A ` ```mermaid ` block is drawn as its diagram.** Flowcharts, sequence
+diagrams, class and state diagrams, Gantt charts, pies, mind maps and the rest
+of Mermaid's diagram types, in live preview, rich text and reading mode. Click
+the diagram and its source comes back, with the drawing moved to just beneath
+it and following the text as you type — a diagram is written by watching it
+change. While a line is half-typed and does not parse, the last drawing that
+did stays up with the reason under it. A diagram takes its colours from the
+theme, so it changes with light and dark like the rest of the note, and the
+file holds nothing but the fenced text every other Mermaid-aware tool reads.
+
+Three kinds of block stay code: one nested in a list or a quote, one with
+nothing in it, and one whose closing fence has not been typed yet. A diagram's
+own `click` links are not followed. The renderer is
+[Pele](https://github.com/obsidianmd/pele) and it is loaded the first time a
+note with a diagram is opened — a note without one never pays for it — and
+installed with the app, so diagrams draw offline. Which fences are drawn is a
+short registry (`src/editor/fences.ts`): another kind of drawn block is one
+entry there and one module beside it.
+
 A fence longer than three characters closes only on one at least as long, and a
 closing fence carries no language — which is how a ` ````markdown ` block holds
 a ` ``` ` example, and the reason writing about markdown in markdown does not
@@ -695,6 +714,16 @@ you have open. Nothing is converted — the bytes that leave are the bytes on
 disk, frontmatter and wikilinks included — because the file was already the
 portable thing. Where the platform has a share sheet you get it, which is the
 one route from here into Mail; where it hasn't, the file downloads.
+
+**A note can be printed, or saved as a PDF.** Press ⌘P with a note open, or
+use **Print…** in its context menu, **Print or save as PDF** in ⌘K, or the
+note's **⋯** menu on a phone. The browser's print dialog opens, and its **Save as
+PDF** is where a PDF comes from. On an iPhone, the print sheet's share button
+does the same. What prints is the note as it reads in Slate: callouts, tables,
+diagrams, images and ticked tasks, the whole note however long, on a white page
+in any theme, with its properties left off and nothing of the app around it.
+A note that doesn't open with a heading gets its title as one, on paper only.
+The PDF is named after the note.
 
 **Pinned notes** sit in their own section at the top of the list — sorted the
 same way everything else is, by date edited, date created or title — and stay
@@ -2091,7 +2120,15 @@ your notes at the top level, attachments where the attachment setting says, and
 `node_modules`, `~$…` lock files and `Thumbs.db`. Slate never reads, writes or
 deletes `.git`, `.obsidian`, `.trash` or `.stfolder` — they are invisible to it,
 which is what stops it from replicating another tool's state *or* from deciding
-those files were notes somebody deleted elsewhere.
+those files were notes somebody deleted elsewhere. The same rule holds on a
+WebDAV server or Drive folder: a `~$…` file Excel left there is never pulled,
+and one that is already in the vault is never pushed and never counted as
+pending.
+
+**If the folder cannot be reopened** — it was moved or deleted, or the browser
+no longer honours what it remembered — the status bar says **Reconnect**, with
+the reason on hover. When the folder is simply gone, the button takes you to
+Settings to choose it again. Your cloud backend carries on either way.
 
 **Noticing outside edits.** Nothing tells a web page that a file changed on
 disk, so Slate sweeps the folder on a timer while the window is visible — 5
@@ -2135,6 +2172,17 @@ vault folder. Nextcloud's URL looks like
 
 **Use an app password, not your account password.** Nextcloud: Settings →
 Security → Devices & sessions → Create new app password.
+
+**Moving to a new server.** Copy the vault folder across if you like, or start
+the new one empty, then change the URL (or the vault folder) on each device —
+the address is a per-device setting. On the first sync after the change, a file
+the new server holds exactly as this device last saw it (same revision, or same
+modified time) settles without being downloaded, so a faithful copy costs
+nothing. Every other file is compared once. A file on only one side is copied to
+the other, and none is deleted because the new server lacks it. Where the two
+versions differ, nothing can tell which is newer, so the device keeps its own
+under the note's name and the server's beside it as a conflict copy. Look
+through those once every device has synced and keep the right one.
 
 #### The one thing that will go wrong: CORS
 
@@ -2203,6 +2251,42 @@ rclone serve webdav /path/to/vault \
 
 `rclone serve` sends no CORS headers, so put it behind the Caddy block above, or
 serve the app from the same origin.
+</details>
+
+<details>
+<summary><b>copyparty</b> — must be allowed to overwrite</summary>
+
+By default copyparty never replaces a file on upload: a PUT to a name that
+already exists is saved beside it as `Note.md-1796019915.623431-XUPAdR9v.md`
+and reported as a success. Slate notices this and reports it as a failed sync
+naming the file, rather than believing it, but nothing will sync until
+copyparty is allowed to overwrite. That takes both of these:
+
+- the **delete** permission (`d`) for the account Slate uses, and
+- the **`daw`** volume flag (WebDAV write), which makes PUT replace the
+  existing file for an account that may delete.
+
+```
+-v /srv/notes:notes:rwmd,mike:c,daw
+```
+
+or, in a config file:
+
+```yaml
+[/notes]
+  /srv/notes
+  accs:
+    rwmd: mike
+  flags:
+    daw
+```
+
+Check the spelling against `copyparty --help-flags` for your version. If an
+earlier version of Slate synced through copyparty without these, the renamed
+`….md-<number>-<letters>.md` files are on the server and in every device's
+vault. Each holds the text of one edit, and the newest holds the latest. Fix the
+server first, let every device sync, and then delete the renamed copies in Slate.
+The deletions reach the server and your other devices from there.
 </details>
 
 **The bulletproof shortcut:** serve the app itself from the same origin as the
