@@ -242,6 +242,17 @@ export interface RemoteAdapter {
   readonly label: string
   /** Human-readable description of where data is going, shown in settings. */
   describe(): string
+  /**
+   * Which store this is, exactly: server and folder, as the server would name
+   * them. Every file's sync record is a statement about one store — "it held
+   * these bytes, at this revision" — and read against another it is simply
+   * false. The engine notices a change of answer here and starts that target's
+   * records again from nothing. See `adoptTarget` in core/engine.ts.
+   *
+   * Optional: an adapter without one (a connected folder, which has its own
+   * way of forgetting) is never reset this way.
+   */
+  target?(): string
   /** Throws if not usable (bad credentials, unreachable, CORS). */
   connect(): Promise<void>
   isConnected(): boolean

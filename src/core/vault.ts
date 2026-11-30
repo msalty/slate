@@ -141,9 +141,9 @@ function setFile(path: string, f: VaultFile): void {
   mustHold(path)
   const prev = files.get(path)
   if (counted(path)) {
-    if (prev?.dirty) dirtyFiles--
+    if (prev && pendingFor(prev, 'cloud')) dirtyFiles--
     if (prev && pendingFor(prev, 'folder')) folderPendingFiles--
-    if (f.dirty) dirtyFiles++
+    if (pendingFor(f, 'cloud')) dirtyFiles++
     if (pendingFor(f, 'folder')) folderPendingFiles++
   }
   files.set(path, f)
@@ -155,7 +155,7 @@ function dropFile(path: string): void {
   mustHold(path)
   const prev = files.get(path)
   if (counted(path)) {
-    if (prev?.dirty) dirtyFiles--
+    if (prev && pendingFor(prev, 'cloud')) dirtyFiles--
     if (prev && pendingFor(prev, 'folder')) folderPendingFiles--
   }
   files.delete(path)
@@ -177,12 +177,21 @@ export function metaFor(f: VaultFile, slot: SyncSlot): SyncMeta {
 /**
  * Is there anything for this target to do about this file?
  *
- * The cloud slot keeps the answer as a stored flag, because it has always had
- * one and because IndexedDB indexes it. The folder slot derives it, which is
- * both cheaper — no second boolean to keep honest through every write in this
- * file — and, more to the point, correct by construction: "pending" means the
- * bytes here are not the bytes that target last confirmed, and comparing the
- * two hashes *is* that sentence.
+ * The folder slot derives it, which is correct by construction: "pending"
+ * means the bytes here are not the bytes that target last confirmed, and
+ * comparing the two hashes *is* that sentence.
+ *
+ * The cloud slot keeps a stored flag, because it has always had one — and that
+ * flag alone used to be the whole answer. A row whose flag was wrong (written
+ * by an older build, or by a window that had not yet heard about an edit made
+ * in another) then held content the server had never seen while every part of
+ * the app agreed there was nothing to send: the status bar at zero, every run
+ * passing over it, and nothing that would ever look again. So the hashes are
+ * asked here too. The flag still counts — a fresh write that the cloud has
+ * already been told about is pending by it alone — but a live file whose bytes
+ * are not the ones the cloud last confirmed is pending whatever the flag says.
+ *
+ * A tombstone has no bytes to compare, so for one the flag is still the answer.
  *
  * A tombstone is the one case where content cannot answer, since a deleted file
  * has no bytes to compare. There, what is owed is the deletion itself, and it is
@@ -190,7 +199,7 @@ export function metaFor(f: VaultFile, slot: SyncSlot): SyncMeta {
  * folder never held it, so there is nothing there to remove.
  */
 export function pendingFor(f: VaultFile, slot: SyncSlot): boolean {
-  if (slot === 'cloud') return f.dirty
+  if (slot === 'cloud') return f.dirty || (!f.deleted && f.hash !== f.sync?.baseHash)
   const m = f.folder
   if (f.deleted) return !!m && (m.baseHash !== undefined || m.remoteRev !== undefined)
   return f.hash !== m?.baseHash
@@ -214,6 +223,50 @@ export function folderPendingCount(): number {
  * so it goes too — otherwise a note deleted while a folder was attached would
  * sit in the database forever waiting for a folder that is never coming back.
  */
+export async function clearCloudMeta(): Promise<void> {
+  /*
+   * The cloud's half of what `clearFolderMeta` below does for a folder, run
+   * when the backend this vault syncs with is a different store from the one
+   * these records were made against — a new server, a different folder on the
+   * same one. See `adoptTarget` in core/engine.ts.
+   *
+   * Read against the new store those records are wrong in the most dangerous
+   * way. A file the new server lacks read as one some device had deleted, so
+   * switching to an empty server deleted the notes; a copy of the old server
+   * taken before the last edit read as a newer version from somewhere else,
+   * so the edit was quietly replaced by the older text.
+   *
+   * With no record, every file is new to the store. One only here is sent;
+   * one only there is fetched; one on both sides is compared — the same bytes
+   * settle, and different ones keep both, as a conflict copy, since nothing
+   * can say which is newer. Nothing is deleted on the strength of an absence.
+   *
+   * A tombstone keeps its claim on the cloud, so a file deleted here and still
+   * on the new server comes back rather than being removed from a store that
+   * may hold a version nobody here has seen: an edit beats a delete.
+   */
+  const paths = [...files.values()]
+    .filter((f) => Object.keys(f.sync ?? {}).length > 0 || !f.dirty)
+    .map((f) => f.path)
+    .sort()
+  if (!paths.length) return
+  await withPathLocks(paths, async () => {
+    const next: VaultFile[] = []
+    for (const path of paths) {
+      const f = files.get(path)
+      if (!f) continue
+      // A tombstone the cloud had already honoured is only being kept for the
+      // folder; the new store never held it, so it owes the cloud nothing.
+      if (f.deleted && !f.dirty) next.push({ ...f, sync: {} })
+      else next.push({ ...f, dirty: true, sync: {} })
+    }
+    // Durable before adopted, for the reason spelled out over `writeFile`.
+    await putFiles(next)
+    for (const f of next) setFile(f.path, f)
+  })
+  bump()
+}
+
 export async function clearFolderMeta(): Promise<void> {
   const doomed: string[] = []
   const paths = [...files.values()].filter((f) => f.folder !== undefined).map((f) => f.path)

@@ -60,6 +60,10 @@ export class WebdavAdapter implements RemoteAdapter {
         : ''
   }
 
+  target(): string {
+    return `webdav:${this.base}`
+  }
+
   describe(): string {
     try {
       const u = new URL(this.base)

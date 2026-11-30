@@ -40,6 +40,8 @@ import { merge3 } from './merge'
 import {
   acceptDeletion,
   addAttachment,
+  clearCloudMeta,
+  clearFolderMeta,
   dirtyCount,
   folderPendingCount,
   forget,
@@ -52,7 +54,7 @@ import {
   persistDeviceRegistry,
 } from './vault'
 import { isDevicePath, localDeviceName, recordWrite } from './devices'
-import { pushVersion } from './db'
+import { getMeta, pushVersion, setMeta } from './db'
 import { hashBlob, hashText, isNotePath, mimeForPath, ymd } from './util'
 import { isIgnoredPath } from './ignore'
 
@@ -294,6 +296,7 @@ export class SyncEngine {
         lastError: undefined,
       })
       if (!this.remote().isConnected()) await this.remote().connect()
+      await this.adoptTarget()
 
       const remoteList = await this.remote().list()
       const remoteFiles = new Map<string, RemoteEntry>()
@@ -405,6 +408,39 @@ export class SyncEngine {
         detail: msg,
       })
     }
+  }
+
+  /**
+   * Make sure every file's record is about the store this run is talking to.
+   *
+   * The records — "it held these bytes, at this revision" — are only true of
+   * the store that made them. Pointing a device at a new WebDAV server, even
+   * one holding a faithful copy of the old, changes every revision and may
+   * change content, and reading the old records against it deleted notes the
+   * new server lacked and replaced edits with whatever older copy it held. So
+   * the store's identity is kept beside the records, and when it changes the
+   * records go: the first run against the new store compares everything, and
+   * deletes nothing. See `clearCloudMeta`.
+   *
+   * Also run the first time a device has no identity recorded at all — which
+   * is every device the first time this code runs. Its records may already be
+   * about a server it has since been moved off, and one full comparison is the
+   * only way to find out; where they were right it changes nothing.
+   *
+   * Under the run's lock, before the listing, so no run can act on records
+   * that are about to go.
+   */
+  private async adoptTarget(): Promise<void> {
+    const target = this.remote().target?.()
+    if (!target) return
+    const key = `${this.cfg.slot}.target`
+    if ((await getMeta<string>(key)) === target) return
+    this.setStatus({ detail: 'Comparing every file with the server once…' })
+    // Cleared before the new identity is written: interrupted in between, the
+    // next run finds the old identity and simply clears again.
+    if (this.cfg.slot === 'cloud') await clearCloudMeta()
+    else await clearFolderMeta()
+    await setMeta(key, target)
   }
 
   /**
