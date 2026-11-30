@@ -89,6 +89,7 @@ import {
   IconTrash,
   IconUpload,
 } from './Icons'
+import { printNote, registerLiveBuffer } from './printNote'
 import { openMenu, type MenuItem } from './Menu'
 import { NoteNav } from './NoteNav'
 import { hasCamera, hasPhotoLibrary, pickAndInsert } from '../editor/pickImage'
@@ -143,6 +144,18 @@ export function EditorPane() {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const pathRef = useRef<string | undefined>(undefined)
+
+  // What printing reads, so ⌘P right after typing prints what is on screen
+  // and not the last autosave, which can be a few keystrokes behind.
+  useEffect(
+    () =>
+      registerLiveBuffer(() => {
+        const view = viewRef.current
+        const p = pathRef.current
+        return view && p ? { path: p, text: view.state.doc.toString() } : undefined
+      }),
+    [],
+  )
   const [scrolled, setScrolled] = useState(false)
   const navTarget = noteNavigation.value
   const path = activePath.value
@@ -882,8 +895,14 @@ export function EditorPane() {
                       ]
                     : []),
                   {
-                    label: 'Version history',
+                    // On a phone the print sheet is also where a PDF comes
+                    // from: Save to Files, or share it on.
+                    label: 'Print or save as PDF',
                     separated: true,
+                    onSelect: () => void printNote(path),
+                  },
+                  {
+                    label: 'Version history',
                     onSelect: () => {
                       historyOpen.value = true
                     },

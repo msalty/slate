@@ -31,6 +31,7 @@ import { clearedSearch, parseLaunchIntent } from '../core/capture'
 import { settings, update } from '../core/settings'
 import { connectBackend } from '../app/backend'
 import { reconnectFromUi } from './folderReconnect'
+import { printNote } from './printNote'
 import { recentConflicts, recentFailures, status, sync } from '../core/sync'
 import {
   folderConflicts,
@@ -338,6 +339,16 @@ export function App() {
       } else if (k === 's' && !e.shiftKey) {
         e.preventDefault()
         void sync()
+      } else if (k === 'p' && !e.shiftKey) {
+        /*
+         * The browser's own ⌘P would print the app — panels, list and all —
+         * which is never what anybody pressing it here means. It prints the
+         * note instead, and the dialog it opens is where "Save as PDF" is.
+         */
+        e.preventDefault()
+        const path = activePath.value
+        if (path) void printNote(path)
+        else notify('Open a note to print it.')
       } else if (k === ',') {
         e.preventDefault()
         settingsOpen.value = true

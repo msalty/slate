@@ -52,6 +52,7 @@ import { folderTree, smartFolders } from '../core/folders'
 import { matchesAll, relativeTime, searchTerms, startOfDay } from '../core/util'
 import { newNoteInFolder } from './EditorPane'
 import { canShareFiles, shareNote } from './shareNote'
+import { printNote } from './printNote'
 import { openQuickAdd } from './QuickAdd'
 import { openNewEvent } from './newEvent'
 import { canTransform, openTransform } from './TransformDialog'
@@ -210,6 +211,17 @@ export function CommandPalette() {
           await shareNote(path)
         },
       },
+      /* Only with a note open: it is a thing done to that note. */
+      ...(openEntry
+        ? ([
+            {
+              id: 'print',
+              label: 'Print or save as PDF',
+              hint: '⌘P',
+              run: () => void printNote(openEntry.path),
+            },
+          ] satisfies Cmd[])
+        : []),
       /*
        * The two AI commands are absent rather than disabled when no provider is
        * configured — the same rule the Transcribe button follows. A palette

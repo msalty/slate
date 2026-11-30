@@ -715,6 +715,16 @@ disk, frontmatter and wikilinks included — because the file was already the
 portable thing. Where the platform has a share sheet you get it, which is the
 one route from here into Mail; where it hasn't, the file downloads.
 
+**A note can be printed, or saved as a PDF.** Press ⌘P with a note open, or
+use **Print…** in its context menu, **Print or save as PDF** in ⌘K, or the
+note's **⋯** menu on a phone. The browser's print dialog opens, and its **Save as
+PDF** is where a PDF comes from. On an iPhone, the print sheet's share button
+does the same. What prints is the note as it reads in Slate: callouts, tables,
+diagrams, images and ticked tasks, the whole note however long, on a white page
+in any theme, with its properties left off and nothing of the app around it.
+A note that doesn't open with a heading gets its title as one, on paper only.
+The PDF is named after the note.
+
 **Pinned notes** sit in their own section at the top of the list — sorted the
 same way everything else is, by date edited, date created or title — and stay
 there while the rest of the list re-sorts around them. Pin from the note's

@@ -71,6 +71,7 @@ import { IconImage, IconNewNote, IconPin, IconPlus, IconSearch, IconSidebar, Ico
 import { settings, update } from '../core/settings'
 import { newNoteInFolder } from './EditorPane'
 import { canShareFiles, shareNote } from './shareNote'
+import { printNote } from './printNote'
 
 /** First image embed in a note, used as the row thumbnail. */
 function thumbFor(entry: NoteIndexEntry): string | undefined {
@@ -313,6 +314,11 @@ export function noteMenu(entry: NoteIndexEntry): MenuItem[] {
       label: canShareFiles() ? 'Share…' : 'Export as Markdown',
       separated: true,
       onSelect: () => shareNote(entry.path),
+    },
+    {
+      // Paper, or a PDF: the print dialog is where "Save as PDF" lives.
+      label: 'Print…',
+      onSelect: () => printNote(entry.path),
     },
     {
       label: folders.length ? 'Move to…' : 'Move to… (no other folders)',
