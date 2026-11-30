@@ -10,6 +10,7 @@
  * the sidebar to list every one of them at all times. See ./places.
  */
 
+import { reconnectFromUi } from './folderReconnect'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { allTags, getEntry, getText, notes, search, type SearchHit } from '../core/vault'
 import { scanHeadings, type Heading } from '../core/markdown'
@@ -20,7 +21,6 @@ import {
   folderName,
   folderNeedsPermission,
   folderSync,
-  reconnectFolder,
 } from '../core/foldersync'
 import { activeVaultId, switchToVault, vaults } from '../core/vaults'
 import { settings, update } from '../core/settings'
@@ -294,10 +294,7 @@ export function CommandPalette() {
             {
               id: 'folder-reconnect',
               label: `Reconnect the folder “${folderName.value}”`,
-              run: async () => {
-                if (await reconnectFolder()) notify(`Reconnected to “${folderName.value}”.`)
-                else notify('Permission was not granted, so the folder is still disconnected.', 'error')
-              },
+              run: () => void reconnectFromUi(),
             },
           ]
         : []),

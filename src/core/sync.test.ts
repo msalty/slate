@@ -317,6 +317,45 @@ describe('sync round trips', () => {
     expect(a.vault.getRaw(bad)?.dirty).toBe(true)
   })
 
+  /*
+   * Excel writes `~$Name.xlsx` beside a workbook while it is open. One that
+   * reached the vault was pushed on every run, refused by the server every
+   * time, and reported as a failure every time — and counted as pending for
+   * good. Neither side's copy is anybody's content.
+   */
+  it('leaves Office lock files alone on both sides', async () => {
+    const server = new MemoryServer()
+    const a = await makeDevice(server, 'mac')
+    const bytes = () => new Blob([new Uint8Array([1, 2, 3])], { type: 'application/octet-stream' })
+    const real = await a.vault.addAttachment(bytes(), 'attachments/2026/09/Price list v2.xlsx')
+    const lock = await a.vault.addAttachment(bytes(), 'attachments/2026/09/~$Price list v2.xlsx')
+    server.writeText('attachments/2026/09/~$Other.xlsx', 'owner')
+
+    const adapter = new MemoryAdapter(server)
+    const put = adapter.put.bind(adapter)
+    adapter.put = async (path, body, mime, ifMatchRev) => {
+      if (path.split('/').pop()!.startsWith('~$')) throw new Error('403 Forbidden')
+      return put(path, body, mime, ifMatchRev)
+    }
+    a.sync.setAdapter(adapter)
+    await run(a)
+
+    expect(a.sync.status.value.phase).toBe('idle')
+    expect(a.sync.recentFailures.value).toEqual([])
+    expect(a.sync.status.value.pendingCount).toBe(0)
+    expect(server.files.has(real)).toBe(true)
+    expect(server.files.has(lock)).toBe(false)
+    // Never pulled, so never offered back as a file some device deleted.
+    expect(a.vault.getRaw('attachments/2026/09/~$Other.xlsx')).toBeUndefined()
+    expect(server.files.has('attachments/2026/09/~$Other.xlsx')).toBe(true)
+    // And the vault's own copy is left where it was, not deleted.
+    expect(a.vault.getRaw(lock)?.deleted).toBeFalsy()
+
+    // The count is kept as a running total; a reload rebuilds it from scratch.
+    await reload(a)
+    expect(a.sync.pendingCount()).toBe(0)
+  })
+
   it('survives a restart with unsynced edits', async () => {
     const server = new MemoryServer()
     const a = await makeDevice(server, 'mac')

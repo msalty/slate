@@ -17,6 +17,7 @@
  */
 
 import { signal, computed } from '@preact/signals'
+import { isIgnoredPath } from './ignore'
 import {
   BACKSTAGE,
   TRASH,
@@ -127,13 +128,24 @@ let dirtyFiles = 0
 /** The same running total for the connected folder. See `pendingFor`. */
 let folderPendingFiles = 0
 
+/**
+ * Whether a path counts towards "pending" at all.
+ *
+ * Not one the sync engine skips (core/ignore.ts): an Office lock file that
+ * found its way into the vault is never going anywhere, and counting it would
+ * leave "1 pending" in the status bar for good.
+ */
+const counted = (path: string) => !isIgnoredPath(path)
+
 function setFile(path: string, f: VaultFile): void {
   mustHold(path)
   const prev = files.get(path)
-  if (prev?.dirty) dirtyFiles--
-  if (prev && pendingFor(prev, 'folder')) folderPendingFiles--
-  if (f.dirty) dirtyFiles++
-  if (pendingFor(f, 'folder')) folderPendingFiles++
+  if (counted(path)) {
+    if (prev?.dirty) dirtyFiles--
+    if (prev && pendingFor(prev, 'folder')) folderPendingFiles--
+    if (f.dirty) dirtyFiles++
+    if (pendingFor(f, 'folder')) folderPendingFiles++
+  }
   files.set(path, f)
   // A file gone from a path takes its identity with it; see `noteId`.
   if (f.deleted) dropId(path)
@@ -142,8 +154,10 @@ function setFile(path: string, f: VaultFile): void {
 function dropFile(path: string): void {
   mustHold(path)
   const prev = files.get(path)
-  if (prev?.dirty) dirtyFiles--
-  if (prev && pendingFor(prev, 'folder')) folderPendingFiles--
+  if (counted(path)) {
+    if (prev?.dirty) dirtyFiles--
+    if (prev && pendingFor(prev, 'folder')) folderPendingFiles--
+  }
   files.delete(path)
   dropId(path)
 }

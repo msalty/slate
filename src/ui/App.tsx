@@ -30,6 +30,7 @@ import { QuickAdd, closeQuickAdd, openQuickAdd, quickAddOpen } from './QuickAdd'
 import { clearedSearch, parseLaunchIntent } from '../core/capture'
 import { settings, update } from '../core/settings'
 import { connectBackend } from '../app/backend'
+import { reconnectFromUi } from './folderReconnect'
 import { recentConflicts, recentFailures, status, sync } from '../core/sync'
 import {
   folderConflicts,
@@ -39,7 +40,7 @@ import {
   folderNeedsPermission,
   folderStatus,
   folderSync,
-  reconnectFolder,
+  folderProblem,
 } from '../core/foldersync'
 import { ready, resolveLink } from '../core/vault'
 import {
@@ -653,11 +654,15 @@ function FolderStatus() {
     return (
       <button
         class="status-btn"
-        onClick={() => void reconnectFolder()}
-        title={`Slate needs permission to use “${folderName.value}” again`}
+        onClick={() => void reconnectFromUi()}
+        title={
+          folderProblem.value
+            ? `“${folderName.value}” could not be reopened: ${folderProblem.value}`
+            : `Slate needs permission to use “${folderName.value}” again`
+        }
       >
         <IconWarn size={11} style={{ verticalAlign: '-1px', marginRight: 4 }} />
-        Reconnect “{folderName.value}”
+        Reconnect {folderName.value ? `“${folderName.value}”` : 'folder'}
       </button>
     )
   }

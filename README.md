@@ -2110,7 +2110,15 @@ your notes at the top level, attachments where the attachment setting says, and
 `node_modules`, `~$…` lock files and `Thumbs.db`. Slate never reads, writes or
 deletes `.git`, `.obsidian`, `.trash` or `.stfolder` — they are invisible to it,
 which is what stops it from replicating another tool's state *or* from deciding
-those files were notes somebody deleted elsewhere.
+those files were notes somebody deleted elsewhere. The same rule holds on a
+WebDAV server or Drive folder: a `~$…` file Excel left there is never pulled,
+and one that is already in the vault is never pushed and never counted as
+pending.
+
+**If the folder cannot be reopened** — it was moved or deleted, or the browser
+no longer honours what it remembered — the status bar says **Reconnect**, with
+the reason on hover. When the folder is simply gone, the button takes you to
+Settings to choose it again. Your cloud backend carries on either way.
 
 **Noticing outside edits.** Nothing tells a web page that a file changed on
 disk, so Slate sweeps the folder on a timer while the window is visible — 5

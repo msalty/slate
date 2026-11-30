@@ -54,6 +54,7 @@ import {
 import { isDevicePath, localDeviceName, recordWrite } from './devices'
 import { pushVersion } from './db'
 import { hashBlob, hashText, isNotePath, mimeForPath, ymd } from './util'
+import { isIgnoredPath } from './ignore'
 
 /**
  * The name this device signs conflict copies with. One value for every engine:
@@ -296,9 +297,19 @@ export class SyncEngine {
 
       const remoteList = await this.remote().list()
       const remoteFiles = new Map<string, RemoteEntry>()
-      for (const e of remoteList) if (!e.isDir) remoteFiles.set(e.path, e)
+      for (const e of remoteList) if (!e.isDir && !isIgnoredPath(e.path)) remoteFiles.set(e.path, e)
 
-      const paths = new Set<string>([...listAll().map((f) => f.path), ...remoteFiles.keys()])
+      /*
+       * Other tools' files — lock files, `.git`, `.obsidian` — on either side.
+       * See core/ignore.ts. Skipped here rather than in each adapter so that one
+       * already in the vault (pulled before this rule, or added by hand) is
+       * left alone too, instead of being pushed at a server that refuses it on
+       * every run.
+       */
+      const local = listAll()
+        .map((f) => f.path)
+        .filter((p) => !isIgnoredPath(p))
+      const paths = new Set<string>([...local, ...remoteFiles.keys()])
       /*
        * Device records are a phase of their own, finished before anything else
        * starts.

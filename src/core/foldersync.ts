@@ -83,6 +83,14 @@ export const folderName = signal('')
  */
 export const folderNeedsPermission = signal(false)
 
+/**
+ * Why the remembered folder could not be reopened, when that is the problem —
+ * moved, deleted, or a handle the browser no longer honours — rather than a
+ * permission waiting for a click. Shown beside the Reconnect button, which is
+ * offered for both: it is the same button, and a click is what either needs.
+ */
+export const folderProblem = signal<string | undefined>(undefined)
+
 /** True while the folder engine is attached and usable. */
 export const folderConnected = signal(false)
 
@@ -135,9 +143,17 @@ async function permissionState(
  * a `false` leaves everything exactly as it was, folder included.
  */
 export async function reconnectFolder(): Promise<boolean> {
-  if (!handle) return false
+  if (!handle) throw new Error('Slate no longer has a record of which folder it was')
   const state = await handle.requestPermission?.({ mode: 'readwrite' })
   if (state !== undefined && state !== 'granted') return false
+  /*
+   * Permission is about the handle, not the directory: it can be granted on a
+   * folder that has since been moved or deleted. Reading one entry is what
+   * finds that out, here, while the person who clicked is still looking —
+   * rather than as an error on the first sweep, beside a status bar that has
+   * just gone back to saying the folder is connected.
+   */
+  for await (const _ of handle.entries()) break
   folderNeedsPermission.value = false
   attach(handle)
   await folderSync()
@@ -147,6 +163,7 @@ export async function reconnectFolder(): Promise<boolean> {
 /* ------------------------------------------------------------- attach/detach */
 
 function attach(h: FileSystemDirectoryHandle): void {
+  folderProblem.value = undefined
   handle = h
   adapter = new FolderAdapter(h)
   folder.setAdapter(adapter)
@@ -170,35 +187,63 @@ function detach(): void {
  * on `folderNeedsPermission`.
  */
 export async function restoreFolder(enabled: boolean): Promise<void> {
-  if (!enabled || !folderModeSupported()) {
-    detach()
+  let stored: FileSystemDirectoryHandle | undefined
+  try {
+    if (!enabled || !folderModeSupported()) {
+      detach()
+      folderNeedsPermission.value = false
+      folderProblem.value = undefined
+      folderName.value = ''
+      return
+    }
+    stored = await getMeta<FileSystemDirectoryHandle>(HANDLE_KEY)
+    if (!stored) {
+      detach()
+      folderName.value = ''
+      return
+    }
+    // Already running against this very folder. Re-attaching would abandon a run
+    // in flight and re-list the whole directory to learn nothing, and this is
+    // called again for every unrelated settings change.
+    if (adapter && handle && (await stored.isSameEntry(handle))) return
+    handle = stored
+    folderName.value = stored.name
+    const state = await permissionState(stored)
+    if (state !== 'granted') {
+      // Remembered, not usable. The UI offers the button; nothing is lost while
+      // it goes unpressed, because the folder's files are untouched either way.
+      detach()
+      folderNeedsPermission.value = true
+      folderProblem.value = undefined
+      folder.setStatus({ phase: 'idle', detail: `“${stored.name}” needs permission again` })
+      return
+    }
     folderNeedsPermission.value = false
-    folderName.value = ''
-    return
-  }
-  const stored = await getMeta<FileSystemDirectoryHandle>(HANDLE_KEY)
-  if (!stored) {
+    attach(stored)
+  } catch (e) {
+    /*
+     * Never thrown on to the caller. This runs at boot, before the cloud
+     * backend is attached, and a failure here once stopped that from happening
+     * at all — while saying so nowhere but the console. It is the folder's
+     * problem, and it is put where the folder's problems go: the status bar,
+     * with the button that fixes it.
+     */
+    const message = (e as Error).message || String(e)
+    console.warn('[slate] could not reopen the connected folder', e)
     detach()
-    folderName.value = ''
-    return
-  }
-  // Already running against this very folder. Re-attaching would abandon a run
-  // in flight and re-list the whole directory to learn nothing, and this is
-  // called again for every unrelated settings change.
-  if (adapter && handle && (await stored.isSameEntry(handle))) return
-  handle = stored
-  folderName.value = stored.name
-  const state = await permissionState(stored)
-  if (state !== 'granted') {
-    // Remembered, not usable. The UI offers the button; nothing is lost while
-    // it goes unpressed, because the folder's files are untouched either way.
-    detach()
+    if (stored) {
+      handle = stored
+      folderName.value = stored.name
+    }
     folderNeedsPermission.value = true
-    folder.setStatus({ phase: 'idle', detail: `“${stored.name}” needs permission again` })
+    folderProblem.value = message
+    folder.setStatus({
+      phase: 'error',
+      detail: `${stored ? `“${stored.name}”` : 'The connected folder'} could not be reopened: ${message}`,
+      lastError: message,
+    })
     return
   }
-  folderNeedsPermission.value = false
-  attach(stored)
   // Not awaited: this runs from boot and from every settings change, and a
   // first sweep of a large folder must not hold either of them up.
   void folderSync()
@@ -285,6 +330,7 @@ export async function disconnectFolder(): Promise<void> {
   handle = undefined
   folderName.value = ''
   folderNeedsPermission.value = false
+  folderProblem.value = undefined
   await setMeta(HANDLE_KEY, undefined)
   await clearFolderMeta()
   folder.setStatus({
