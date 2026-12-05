@@ -165,6 +165,12 @@ export interface NoteIndexEntry {
   uid?: string
   hasTasks: boolean
   /**
+   * Set when the note asks for its tasks to be left out of the roll-ups
+   * (`hide-tasks: true`, see `tasksHidden`). `tasks` is still filled in; the
+   * roll-ups are what skip it.
+   */
+  hideTasks?: boolean
+  /**
    * This note's tasks, already parsed.
    *
    * Here rather than derived on demand because the roll-ups that read tasks —

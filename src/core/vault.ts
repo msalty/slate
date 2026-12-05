@@ -51,6 +51,7 @@ import {
   scanMdLinks,
   scanTags,
   scanTasks,
+  tasksHidden,
   scanWikiLinks,
   splitSizeFragment,
   stripInline,
@@ -571,6 +572,7 @@ function buildEntry(f: VaultFile): NoteIndexEntry | undefined {
     aliases,
     ...owner(fm.data),
     hasTasks: raw.length > 0,
+    ...(tasksHidden(fm.data) ? { hideTasks: true } : {}),
     tasks: raw.map((t) => ({
       id: `${f.path}:${t.line}`,
       path: f.path,
@@ -880,7 +882,8 @@ export const pathSet = computed(() => {
 })
 
 /**
- * Every task in the vault, from every note that is your own material.
+ * Every task in the vault, from every note that is your own material and has
+ * not asked to keep its checkboxes to itself (`hide-tasks`).
  *
  * A merge of what the index already holds, not a scan: the parsing happened in
  * `buildEntry` when the note was last written. All this decides is which notes
@@ -888,7 +891,7 @@ export const pathSet = computed(() => {
  */
 export const tasks = computed<TaskItem[]>(() => {
   const out: TaskItem[] = []
-  for (const e of contentNotes.value) for (const t of e.tasks) out.push(t)
+  for (const e of contentNotes.value) if (!e.hideTasks) for (const t of e.tasks) out.push(t)
   return out.sort((a, b) => {
     if (a.done !== b.done) return a.done ? 1 : -1
     if (a.due && b.due) return a.due - b.due
