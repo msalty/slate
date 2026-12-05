@@ -215,12 +215,35 @@ export function varText(value: FrontmatterValue | undefined): string | undefined
 const LOCK_KEYS = ['read-only', 'readonly', 'read_only']
 const LOCK_YES = new Set(['true', 'yes', 'on', '1'])
 
-export function isLocked(data: Record<string, FrontmatterValue>): boolean {
-  return LOCK_KEYS.some((k) => {
+/** Whether any of these spellings of a yes/no property is switched on. */
+function flagOn(data: Record<string, FrontmatterValue>, keys: string[]): boolean {
+  return keys.some((k) => {
     const v = data[k]
     if (v === undefined || Array.isArray(v)) return false
     return LOCK_YES.has(String(v).trim().toLowerCase())
   })
+}
+
+export function isLocked(data: Record<string, FrontmatterValue>): boolean {
+  return flagOn(data, LOCK_KEYS)
+}
+
+/**
+ * The property that keeps a note's checkboxes out of the task roll-ups.
+ *
+ * A grocery list, a packing list, a one-off checklist: boxes worth ticking in
+ * the note itself, and not jobs anybody wants to be told about. With this set
+ * the note's tasks stay out of the Tasks view, the rail (its due list and the
+ * calendar's pips), the open-task counts and every Tag Folder that gathers
+ * tasks. In the note they are as they were — tickable, dated, all of it.
+ *
+ * Nothing sets it for you; it is there for whoever adds it. The same spellings
+ * and the same reading of the value as `read-only`, for the same reasons.
+ */
+const HIDE_TASK_KEYS = ['hide-tasks', 'hidetasks', 'hide_tasks']
+
+export function tasksHidden(data: Record<string, FrontmatterValue>): boolean {
+  return flagOn(data, HIDE_TASK_KEYS)
 }
 
 /**

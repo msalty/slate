@@ -10,6 +10,7 @@ import {
   parseFrontmatter,
   codeRegions,
   scanHeadings,
+  tasksHidden,
   scanTags,
   resolveVars,
   scanTasks,
@@ -229,6 +230,23 @@ describe('$(property) references', () => {
     expect(varText('   ')).toBeUndefined()
     expect(varText([])).toBeUndefined()
     expect(varText(undefined)).toBeUndefined()
+  })
+})
+
+describe('the hide-tasks property', () => {
+  it('is the checkbox the properties form writes, and the words people type', () => {
+    expect(tasksHidden({ 'hide-tasks': true })).toBe(true)
+    expect(tasksHidden({ 'hide-tasks': 'yes' })).toBe(true)
+    expect(tasksHidden({ hidetasks: 'on' })).toBe(true)
+    expect(tasksHidden({ hide_tasks: 1 })).toBe(true)
+  })
+
+  it('hides nothing until somebody adds it', () => {
+    expect(tasksHidden({})).toBe(false)
+    expect(tasksHidden({ 'hide-tasks': false })).toBe(false)
+    expect(tasksHidden({ 'hide-tasks': 'no' })).toBe(false)
+    expect(tasksHidden({ 'hide-tasks': '' })).toBe(false)
+    expect(tasksHidden({ 'hide-tasks': ['true'] })).toBe(false)
   })
 })
 

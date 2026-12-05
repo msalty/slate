@@ -44,6 +44,33 @@ describe('a note of blank checkboxes', () => {
   })
 })
 
+describe('a note that hides its tasks', () => {
+  const GROCERIES = '---\nhide-tasks: true\n---\n# Groceries\n\n- [ ] Milk\n- [ ] Eggs 📅 2026-09-04\n'
+
+  it('keeps its checkboxes out of every task roll-up', async () => {
+    const v = await fresh()
+    const p = await v.createNote('', 'Groceries', GROCERIES)
+    await v.createNote('', 'Work', '# Work\n\n- [ ] Ship it\n')
+    expect(v.tasks.value.some((t) => t.path === p)).toBe(false)
+    expect(v.tasks.value.map((t) => t.text)).toEqual(['Ship it'])
+  })
+
+  it('still knows the tasks are there, so the note itself can tick them', async () => {
+    const v = await fresh()
+    const p = await v.createNote('', 'Groceries', GROCERIES)
+    const entry = v.notes.value.find((n) => n.path === p)
+    expect(entry?.hideTasks).toBe(true)
+    expect(entry?.tasks.map((t) => t.text)).toEqual(['Milk', 'Eggs'])
+  })
+
+  it('hands them back the moment the property is switched off', async () => {
+    const v = await fresh()
+    const p = await v.createNote('', 'Groceries', GROCERIES)
+    await v.saveNote(p, GROCERIES.replace('hide-tasks: true', 'hide-tasks: false'))
+    expect(v.tasks.value.filter((t) => t.path === p).map((t) => t.text)).toEqual(['Eggs', 'Milk'])
+  })
+})
+
 describe('setDue', () => {
   it('adds a date to the task on the given line and nothing else', async () => {
     const v = await fresh()

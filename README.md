@@ -245,6 +245,16 @@ worth having: a page whose every changeable part is a labelled field cannot be
 knocked out of shape by the person filling it in, and one built to be copied out
 of stays exactly as it was written.
 
+**`hide-tasks: true` keeps a note's checkboxes to itself.** A grocery list, a
+packing list, a one-off checklist: boxes worth ticking where they are, and not
+jobs you want to be reminded of. Add it as a checkbox in the properties panel —
+or by hand, where `hidetasks`, `hide_tasks` and `yes` are understood too — and
+that note's tasks drop out of the Tasks view, the rail's due list and the
+calendar's pips, the open-task counts, and every Tag Folder that gathers tasks.
+In the note itself nothing changes: they still tick, still take a date, still
+read as tasks. No note gets it unless you give it one; untick it, or delete it,
+and the tasks are back in the lists.
+
 **A note opens as a page to read.** No caret anywhere in it, which on a phone is
 the difference between opening a note and opening a note with a keyboard across
 the bottom half of it before you have read a word. Tap the text and that is
