@@ -78,11 +78,13 @@ import {
   isSealed,
   isSealedText,
   lockedError,
+  openInline,
   openNow,
   pendingInline,
   plainFor,
   remember as rememberPlain,
   requestOpen,
+  sealSecret,
   sealText,
   type SecretRange,
   searchView,
@@ -90,7 +92,7 @@ import {
   viewOf,
 } from './sealed'
 import { EncryptionError } from './crypto/errors'
-import { encryptNote } from './crypto/note'
+import { encryptNote, findEncryptedBody, findInlineTokens } from './crypto/note'
 import {
   buildSearchIndexSlice,
   dropNote as dropFromSearchIndex,
@@ -1683,6 +1685,101 @@ export async function setNoteEncrypted(
   return changed
 }
 
+/* ------------------------------------------------------- key rotation */
+
+/** The key a token was made with: `slate-enc:<v>:<kind>:<key id>:…`. */
+const keyOf = (token: string) => token.split(':')[3]
+
+/**
+ * Notes holding something encrypted under a key other than the current one,
+ * as far as can be seen. Backstage is left alone: the recovery kit only shows
+ * the format, and deleted notes stay readable because old keys are kept.
+ * What is looked at: a whole note's fence, its inline secrets, and the
+ * inline secrets inside an encrypted body that has been decrypted. What a
+ * locked body holds is found when it is re-encrypted.
+ */
+export function staleEncrypted(): string[] {
+  const current = vaultKeys.peek()?.current
+  if (!current) return []
+  const out: string[] = []
+  for (const f of files.values()) {
+    if (f.kind !== 'note' || f.deleted || isHidden(f.path) || !f.text?.includes('slate-enc:')) continue
+    const body = findEncryptedBody(f.text)
+    const stale =
+      (body !== undefined && keyOf(body.token) !== current) ||
+      findInlineTokens(viewOf(f)).some((t) => keyOf(t.token) !== current)
+    if (stale) out.push(f.path)
+  }
+  return out
+}
+
+/**
+ * Encrypt a note again under the current key (§3.4): its body, and every
+ * inline secret in it, whatever key each was made with. What it says does not
+ * change, so no version is kept. Resolves to whether anything was written;
+ * throws `locked`, or the error of a part that would not decrypt.
+ */
+export async function reencryptNote(path: string): Promise<boolean> {
+  return withPathLock(path, async () => {
+    const f = files.get(path)
+    if (!f || f.deleted || f.kind !== 'note') return false
+    const keys = vaultKeys.peek()
+    if (!keys) throw lockedError()
+    const stored = f.text ?? ''
+    const sealed = isSealed(f)
+    const view = sealed ? await openNow(f) : stored
+    let next = ''
+    let at = 0
+    for (const t of findInlineTokens(view)) {
+      next += view.slice(at, t.from)
+      next +=
+        keyOf(t.token) === keys.current ? view.slice(t.from, t.to) : await sealSecret(await openInline(t.token))
+      at = t.to
+    }
+    next += view.slice(at)
+    const bodyStale = sealed && keyOf(findEncryptedBody(stored)!.token) !== keys.current
+    const text = sealed ? (bodyStale || next !== view ? await encryptNote(next, keys) : stored) : next
+    if (text === stored) return false
+    const hash = await hashText(text)
+    await writeFile({ ...f, text, hash, size: text.length, mtime: Date.now(), dirty: true })
+    if (sealed) rememberPlain(path, hash, next)
+    reindex(path)
+    bump()
+    return true
+  })
+}
+
+/**
+ * Everything encrypted under an older key, encrypted again under the current
+ * one. A note that will not decrypt is skipped and counted; one that changes
+ * while this runs is simply done in its turn, under its lock. Stops if the
+ * vault locks, and can be run again to finish.
+ */
+export async function reencryptVault(
+  onProgress?: (done: number, total: number) => void,
+): Promise<{ changed: number; failed: number }> {
+  // Every note with anything encrypted in it, not only the ones known to be
+  // stale: an encrypted body not yet decrypted may hide older inline secrets.
+  // One already current costs a decryption and writes nothing.
+  const paths = [...files.values()]
+    .filter((f) => f.kind === 'note' && !f.deleted && !isHidden(f.path) && f.text?.includes('slate-enc:'))
+    .map((f) => f.path)
+  let changed = 0
+  let failed = 0
+  for (let i = 0; i < paths.length; i++) {
+    onProgress?.(i, paths.length)
+    if (!vaultKeys.peek()) throw lockedError()
+    try {
+      if (await reencryptNote(paths[i])) changed++
+    } catch (e) {
+      if (e instanceof EncryptionError && e.code === 'locked') throw e
+      failed++
+    }
+  }
+  onProgress?.(paths.length, paths.length)
+  return { changed, failed }
+}
+
 /**
  * The decrypted text of an encrypted note, now: from memory if it has been
  * decrypted, otherwise decrypted here. Throws `locked` while locked, and the
@@ -1698,6 +1795,19 @@ export async function openNote(path: string): Promise<string> {
     bump()
   }
   return text
+}
+
+/**
+ * Decrypt now every encrypted note the background queue hasn't reached yet,
+ * while unlocked, so what links to a file is known before it moves. Just
+ * after an unlock (the rename dialog's “Unlock and rename”) most of them
+ * still are. One that will not decrypt is left out, as it is while locked.
+ */
+async function openSealedNotes(): Promise<void> {
+  if (!vaultKeys.peek()) return
+  for (const e of indexMap.values()) {
+    if (e.encrypted === 'sealed') await openNote(e.path).catch(() => undefined)
+  }
 }
 
 /** Whether a note is stored encrypted. */
@@ -1923,6 +2033,7 @@ export async function renameNote(path: string, newTitle: string): Promise<string
 export async function relocate(moves: ReadonlyMap<string, string>): Promise<void> {
   if (!moves.size) return
   checkMoves(moves)
+  await openSealedNotes()
   const plan = planReferences({ moves })
   const landing = [...moves].filter(([from, to]) => from !== to).map(([, to]) => to)
   for (const to of landing) reservedPaths.add(to)

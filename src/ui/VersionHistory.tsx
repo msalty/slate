@@ -18,6 +18,8 @@ import { activePath, historyOpen, notify } from './state'
 import { formatBytes } from '../core/util'
 import { IconClose } from './Icons'
 import { claimEscape, useModalLayer } from './modal'
+import { isSealedText, openText, vaultKeys } from '../core/sealed'
+import { explain, whenUnlocked } from './encryptionUi'
 
 const REASON: Record<Version['reason'], string> = {
   edit: 'Edited',
@@ -32,6 +34,27 @@ export function VersionHistory() {
   const [list, setList] = useState<Version[]>([])
   const [sel, setSel] = useState<Version | undefined>()
   const path = activePath.value
+  /*
+   * What the selected version says. An encrypted version is decrypted to be
+   * read (docs/encryption.md §8.2), and only read: restoring writes back what
+   * was stored, which is still encrypted, under whichever key made it.
+   */
+  const keys = vaultKeys.value
+  const [shown, setShown] = useState<{ text?: string; problem?: string }>({})
+  useEffect(() => {
+    if (!sel) return setShown({})
+    if (!isSealedText(sel.text)) return setShown({ text: sel.text })
+    if (!keys) return setShown({ problem: 'locked' })
+    let live = true
+    setShown({})
+    openText(sel.text).then(
+      (text) => live && setShown({ text }),
+      (e) => live && setShown({ problem: explain(e, false) }),
+    )
+    return () => {
+      live = false
+    }
+  }, [sel, keys])
 
   useEffect(() => {
     if (!historyOpen.value || !path) return
@@ -114,6 +137,7 @@ export function VersionHistory() {
                     */}
                   {REASON[v.reason]}
                   {v.device ? ` · ${v.device}` : ''} · {formatBytes(v.text.length)}
+                  {isSealedText(v.text) ? ' · Encrypted' : ''}
                 </small>
               </button>
             ))}
@@ -130,8 +154,16 @@ export function VersionHistory() {
                 lineHeight: 1.6,
               }}
             >
-              {sel?.text ?? 'Select a version.'}
+              {!sel ? 'Select a version.' : shown.problem === 'locked' ? '' : (shown.text ?? shown.problem ?? '')}
             </pre>
+            {shown.problem === 'locked' && (
+              <div class="empty" style={{ padding: 20 }}>
+                <p>This version is encrypted. Unlock the vault to read it.</p>
+                <button class="btn" onClick={() => whenUnlocked(() => undefined)}>
+                  Unlock
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
@@ -146,7 +178,8 @@ export function VersionHistory() {
           </button>
           <button
             class="btn btn-primary"
-            disabled={!sel || sel.text === current?.text || !!owner}
+            // An encrypted version is restored only once it can be read.
+            disabled={!sel || sel.text === current?.text || !!owner || shown.problem === 'locked'}
             onClick={async () => {
               if (!sel) return
               /*
@@ -156,7 +189,12 @@ export function VersionHistory() {
                * of the meeting the importer has since written afresh. What is
                * restored is the text; whose it is was settled by the Detach.
                */
-              await saveNote(path, withoutOwner(sel.text))
+              try {
+                await saveNote(path, withoutOwner(sel.text))
+              } catch (e) {
+                notify(explain(e, false), 'error')
+                return
+              }
               historyOpen.value = false
               notify('Restored earlier version')
             }}

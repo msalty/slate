@@ -37,7 +37,9 @@ import { signal } from '@preact/signals'
 import type { RemoteAdapter, RemoteEntry, SyncMeta, SyncSlot, SyncStatus, VaultFile } from './types'
 import { isPreconditionFailed } from './types'
 import { type MergeResult, merge3 } from './merge'
-import { KEYRING_PATH, mergeKeyringTexts } from './crypto/keyring'
+import { KEYRING_PATH, type VaultKeys, mergeKeyringTexts } from './crypto/keyring'
+import { decryptNote, encryptNote } from './crypto/note'
+import { isSealedText, vaultKeys } from './sealed'
 import {
   acceptDeletion,
   addAttachment,
@@ -128,18 +130,63 @@ export interface EngineConfig {
  * password, or set up encryption before ever syncing, must not leave a conflict
  * copy that only one of them can unlock. That needs no common ancestor, so it
  * is tried even where the line merge has nothing to merge against.
+ *
+ * An encrypted note is merged by what it says, while the vault is unlocked
+ * (docs/encryption.md §8.1): every side is decrypted, the plaintexts merged,
+ * and a clean result encrypted again if either side was encrypted. Locked, or
+ * with a side that will not decrypt, the stored texts are merged line by line
+ * as they are: an edit to the front matter on one side and to the body on the
+ * other still merges, and two edits to the body, whose ciphertext is one line,
+ * keep a conflict copy.
  */
-function mergeFor(
+async function mergeFor(
   path: string,
   base: string | undefined,
   local: string,
   remote: string,
-): MergeResult | undefined {
+): Promise<MergeResult | undefined> {
   if (path === KEYRING_PATH) {
     const merged = mergeKeyringTexts(local, remote)
     if (merged !== undefined) return { merged, conflict: false, conflicts: 0 }
   }
-  return base === undefined ? undefined : merge3(base, local, remote)
+  if (base === undefined) return undefined
+  const keys = vaultKeys.peek()
+  if (keys && isNotePath(path) && (isSealedText(local) || isSealedText(remote) || isSealedText(base))) {
+    const [b, l, r] = await Promise.all([base, local, remote].map((t) => opened(t, keys)))
+    if (b !== undefined && l !== undefined && r !== undefined) {
+      const m = merge3(b, l, r)
+      if (m.conflict || !(isSealedText(local) || isSealedText(remote))) return m
+      return { ...m, merged: await encryptNote(m.merged, keys) }
+    }
+  }
+  return merge3(base, local, remote)
+}
+
+/** An encrypted note's text decrypted, any other as it is; undefined if it will not decrypt. */
+async function opened(text: string, keys: VaultKeys): Promise<string | undefined> {
+  if (!isSealedText(text)) return text
+  try {
+    return (await decryptNote(text, keys)).text
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * A conflict copy's text. The remote side of an encrypted note is copied
+ * encrypted: decrypted and encrypted again under the copy's own heading while
+ * the vault is unlocked, so the copy reads cleanly, and as it is otherwise.
+ */
+async function conflictCopyText(header: string, remote: string): Promise<string> {
+  const keys = vaultKeys.peek()
+  if (keys && isSealedText(remote)) {
+    try {
+      return await encryptNote(header + (await decryptNote(remote, keys)).text, keys)
+    } catch {
+      // Not ours to open: copied as it is, still encrypted.
+    }
+  }
+  return header + remote
 }
 
 export class SyncEngine {
@@ -834,7 +881,7 @@ export class SyncEngine {
       return
     }
 
-    const m = mergeFor(path, metaFor(L, slot).baseText, localText, remoteText)
+    const m = await mergeFor(path, metaFor(L, slot).baseText, localText, remoteText)
     if (m && !m.conflict) {
       // Clean merge: both sets of edits survive.
       const hash = await hashText(m.merged)
@@ -887,7 +934,7 @@ export class SyncEngine {
       `> This is the version that was on ${this.conflictSource()} when a conflicting edit\n` +
       `> was found. Your version is still in **${path}**. Merge whatever you need from\n` +
       `> here, then delete this file.\n\n`
-    const copyText = header + remoteText
+    const copyText = await conflictCopyText(header, remoteText)
     const copyHash = await hashText(copyText)
     await installFromRemote([
       {

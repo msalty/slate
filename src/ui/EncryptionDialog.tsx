@@ -13,6 +13,7 @@ import {
   type PendingKeyring,
   changeVaultPassword,
   prepareEncryption,
+  prepareKeyRotation,
   prepareNewRecoveryKey,
   unlockVault,
 } from '../core/encryption'
@@ -21,7 +22,7 @@ import { activeVault } from '../core/vaults'
 import { IconClose } from './Icons'
 import { claimEscape, useModalLayer } from './modal'
 import { notify } from './state'
-import { encryptNow, encryptionDialog, explain, passwordStrength } from './encryptionUi'
+import { encryptNow, encryptionDialog, explain, passwordStrength, runReencrypt } from './encryptionUi'
 import { editSecretIn } from '../editor/secrets'
 import type { EditorView } from '@codemirror/view'
 
@@ -46,6 +47,7 @@ export function EncryptionDialog() {
     'new-recovery': 'New recovery key',
     'encrypt-note': 'Encrypt note',
     'edit-secret': 'Edit encrypted text',
+    'rotate-key': 'Change the vault key',
   }[mode.kind]
 
   return (
@@ -73,6 +75,7 @@ export function EncryptionDialog() {
         {mode.kind === 'new-recovery' && <NewRecovery key="recovery" close={close} />}
         {mode.kind === 'encrypt-note' && <EncryptNote key={mode.path} close={close} path={mode.path} />}
         {mode.kind === 'edit-secret' && <EditSecret key={mode.token} close={close} {...mode} />}
+        {mode.kind === 'rotate-key' && <RotateKey key="rotate" close={close} />}
       </div>
     </div>
   )
@@ -457,8 +460,8 @@ function ChangePassword({ close, useRecovery: startWithRecovery }: Close & { use
         <NewPassword value={pw} confirm={again} onInput={setPw} onConfirm={setAgain} onEnter={() => void go()} />
         <div class="callout">
           Nothing is re-encrypted, so this is quick. Copies of the vault made before today still
-          open with the old password; if it may have leaked, rotating the vault key is the fix,
-          which comes in a later update.
+          open with the old password; if it may have leaked, change the vault key instead
+          (Settings → Encryption).
         </div>
         <Problem text={problem} />
       </div>
@@ -671,6 +674,84 @@ function EditSecret(props: Close & { token: string; pos: number; view: EditorVie
         </button>
         <button class="btn btn-primary" disabled={busy} onClick={() => void save()}>
           {busy ? 'Saving…' : 'Save'}
+        </button>
+      </div>
+    </>
+  )
+}
+
+/* ------------------------------------------------------------- rotate key */
+
+/**
+ * A new vault key (docs/encryption.md §3.4), for a password or recovery key
+ * that may have leaked: a new password, a new recovery key, and every note
+ * encrypted again under the new key once the recovery key has been saved.
+ */
+function RotateKey({ close }: Close) {
+  const [current, setCurrent] = useState('')
+  const [useRecovery, setUseRecovery] = useState(false)
+  const [pw, setPw] = useState('')
+  const [again, setAgain] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState('')
+  const [pending, setPending] = useState<PendingKeyring>()
+  const ready = current !== '' && pw !== '' && pw === again && !busy
+
+  if (pending) {
+    return (
+      <SaveRecoveryKey
+        pending={pending}
+        intro="This is the new recovery key. Once you confirm it, the new password and this key are the only ways in, and every encrypted note is re-encrypted under the new key."
+        done="The vault key is changed. Use the new password on every device."
+        close={close}
+        then={() => void runReencrypt()}
+      />
+    )
+  }
+
+  const next = async () => {
+    if (!ready) return
+    setBusy(true)
+    setProblem('')
+    try {
+      setPending(await prepareKeyRotation(toSecret(current, useRecovery), pw))
+    } catch (e) {
+      setProblem(explain(e, useRecovery))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <div class="dialog-body">
+        <p class="enc-text">
+          If your password or recovery key may have leaked, change the key itself: every encrypted
+          note is encrypted again under a new key, with a new password and a new recovery key.
+        </p>
+        <SecretField
+          label="Current password"
+          value={current}
+          onInput={setCurrent}
+          useRecovery={useRecovery}
+          onToggle={setUseRecovery}
+          onEnter={() => void next()}
+        />
+        <NewPassword value={pw} confirm={again} onInput={setPw} onConfirm={setAgain} onEnter={() => void next()} />
+        <div class="callout">
+          Copies made before now — backups, your sync service’s file history — stay encrypted
+          under the old key, and still open with the old password. This protects what comes after.
+          Other devices lock, and open again with the new password.
+        </div>
+        <Problem text={problem} />
+      </div>
+      <div class="dialog-foot">
+        <span style={{ flex: 1 }} />
+        <button class="btn" onClick={close}>
+          Cancel
+        </button>
+        <button class="btn btn-primary" disabled={!ready} onClick={() => void next()}>
+          {busy ? 'Securing…' : 'Continue'}
         </button>
       </div>
     </>

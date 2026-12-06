@@ -344,6 +344,19 @@ describe('writing to an encrypted note', () => {
     await d.sealed.whenOpened()
     expect(d.vault.getText(path)).toContain('See [[Accountant]]')
   })
+
+  it('updates links in an encrypted note renamed just after unlocking, before it has been decrypted', async () => {
+    const d = await makeDevice('a')
+    await setUp(d)
+    const target = await d.vault.createNote('', 'Accountant', 'Jo')
+    const path = await encryptedNote(d)
+    await d.enc.lockVault()
+    await d.enc.unlockVault({ password: 'pw' })
+    // What “Unlock and rename” does: rename at once, not after the background pass.
+    await d.vault.renameNote(target, 'Tax Adviser')
+    await d.sealed.whenOpened()
+    expect(d.vault.getText(path)).toContain('Owed to [[Tax Adviser]]')
+  })
 })
 
 describe('sync', () => {

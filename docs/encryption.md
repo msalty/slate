@@ -4,12 +4,11 @@ A specification for encrypting the bodies of notes, or selections within them,
 under one secret per vault — without giving up searchable front matter, and
 without making the notes depend on Slate to be read again.
 
-Status: **phase 4 built** (the crypto core; setup, unlock and lock; whole-note
-encryption; selections, §13). Encryption is offered in the interface: Settings →
-Encryption, *Encrypt this note…* and *Encrypt selection* in the command palette
-and the note menus, and a padlock button on the rich-text formatting bar. The
-sync, history and key-rotation work of phase 5 is still to come; until then,
-see the notes marked *Until phase 5* below.
+Status: **built**, all five phases of §13 (the crypto core; setup, unlock and
+lock; whole-note encryption; selections; sync, history, renames, pop-outs and
+key rotation). Encryption is offered in the interface: Settings → Encryption,
+*Encrypt this note…* and *Encrypt selection* in the command palette and the
+note menus, and a padlock button on the rich-text formatting bar.
 
 ---
 
@@ -260,6 +259,25 @@ and old backups remain readable. The ciphertext already in old backups was
 under the old key and stays readable to whoever has that old key; rotation
 protects what comes after.
 
+**As built** (`prepareKeyRotation` in `src/core/encryption.ts`,
+`reencryptVault` in `src/core/vault.ts`): Settings → Encryption → *Change vault
+key…* asks for the current password (or the recovery key) and a new password,
+then shows a new recovery key to save, as setup does. Saving it writes the new
+keyring, hands the new keys to the vault's other windows (§6), and starts the
+re-encryption. That re-encrypts every encrypted body, and every inline secret,
+inside an encrypted body or not, that is under an older key. It writes no
+version, because it changes no text. It goes on past a note that will not
+decrypt, counting it, and stops if the vault locks; the toast says how many it
+changed and how many it couldn't. Until every note is done, Settings →
+Encryption says how many are still under an older key and offers *Re-encrypt
+now*, which picks the job up where it left off. Files in `backstage/` are left
+alone: the recovery kit's README holds example tokens, not secrets.
+
+The old recovery key stops working: it wraps the old keyring, and the new one
+is wrapped only under the new recovery key. Another device holding the old
+keys locks when the new keyring reaches it (§6) and opens with the new
+password.
+
 ### 3.5 More than one vault
 
 Each vault has its own keyring and vault key. Nothing stops you using the same
@@ -463,13 +481,20 @@ outside the per-path write lock, so encryption costs them nothing.
   access to this browser profile can then read the vault.
 - **The keyring changed under us.** If a synced keyring no longer holds this
   device's current key (the key was rotated elsewhere), the vault locks and
-  says so; unlocking again picks up the new key.
+  says so; unlocking again picks up the new key. Before locking, a window asks
+  the vault's other windows for keys that fit, and waits 400 ms for them: in
+  the same browser, the window that rotated the key hands it over, and the new
+  keyring and the new keys can arrive in either order. Such a lock is not
+  broadcast. Each window decides for itself, so one that is merely behind
+  cannot lock a window that already holds the new keys.
 - **Pop-out windows and other tabs.** They share an origin, so the unlocking
   window hands its `CryptoKey`s to them over the existing BroadcastChannel
   (`CryptoKey`s are structured-cloneable; non-extractable ones stay
   non-extractable). A window that opens later asks for them, so a new tab or
   pop-out starts unlocked if any window is. Lock is broadcast the same way, and
-  every window drops its keys. The channel is per vault.
+  every window drops its keys. The channel is per vault. A popped-out encrypted
+  note shows the same locked panel as the main window, and unlocking from it
+  unlocks every window.
 
 All of these settings are per device, kept with the other device-local settings
 (not in `SHARED_KEYS`, `src/core/settings.ts`).
@@ -539,9 +564,17 @@ changes every byte on every save.
 Keeping each token on one line (§4.1) is the backstop: even a merge that
 somehow ran on ciphertext could not produce a spliced token, only a conflict.
 
-*Until phase 5:* the merge does not decrypt yet, so an encrypted note edited on
-two devices between syncs always keeps a conflict copy, even while unlocked. A
-note arriving from sync is decrypted and indexed like any other.
+**As built** (`mergeFor` in `src/core/engine.ts`): while unlocked, all three
+sides (base, local and remote) are decrypted, and the merge runs on what they
+say. The result is encrypted again if the local or the remote side was
+encrypted, so a note that one device decrypted while another edited it stays
+encrypted. While locked, the merge runs on the stored text, line by line. A
+property changed on one side and the body on the other therefore still merge
+cleanly, because the front matter is plain and the body is one token line. A
+conflict copy of an encrypted note is itself encrypted: while unlocked, its
+header and the remote text are encrypted together under the current key. While
+locked, the remote text is kept exactly as it came. A note arriving from sync
+is decrypted and indexed like any other.
 
 `rebase.ts`, which folds an incoming change into an open editor buffer, only
 ever sees an encrypted note while unlocked (the editor shows the locked panel
@@ -555,8 +588,10 @@ Restoring writes the old ciphertext back, still under the key it was made with,
 which is why old keys are never removed (§3.4). The next edit re-encrypts it
 under the current key.
 
-*Until phase 5:* restoring works, but the history view shows an encrypted
-version's ciphertext rather than decrypting it.
+**As built** (`src/ui/VersionHistory.tsx`): an encrypted version is marked
+*Encrypted* in the list, and is shown and diffed decrypted while unlocked.
+While locked, the view says so and offers to unlock, and *Restore* is off:
+restoring blind would replace the note with a version nobody has read.
 
 ### 8.3 Index-derived features
 
@@ -570,6 +605,15 @@ rebuilt from their unlocked structure views.
 unlocked, links inside encrypted notes are updated like any others. While
 locked, they cannot even be found, so the rename dialog says that links inside
 encrypted notes will be updated only if you unlock first, and offers to unlock.
+
+**As built** (`beforeRename` in `src/ui/encryptionUi.ts`): renaming a note or
+file while locked, if any note is encrypted, asks *Unlock first?* with
+*Unlock and rename*, *Rename anyway* and *Cancel*. This applies to renames from
+the title, the file list and the title-drift prompt. *Cancel* puts the old
+title back. A rename right after unlocking decrypts any encrypted note the
+background pass hasn't reached yet before it looks for links, so none is
+missed. After *Rename anyway* from the title, the toast says that links inside
+encrypted notes were left as they were.
 
 ### 8.4 Plaintext that already exists
 
@@ -753,8 +797,9 @@ breaks that rule.
 4. **Selections**, **done**: inline tokens, chips, the reveal/copy/edit dialog,
    masked snippets (`src/editor/secrets.ts`, `searchView` in
    `src/core/sealed.ts`).
-5. **The rest of Slate:** sync merge and rebase, version history, the rename
-   dialog's unlock offer, pop-outs, key rotation.
+5. **The rest of Slate**, **done**: sync merge and conflict copies
+   (`src/core/engine.ts`), version history, the rename dialog's unlock offer,
+   pop-outs, key rotation and the re-encryption batch.
 
 Each phase ships on its own. Encryption has been offered in the interface since
 phase 3.

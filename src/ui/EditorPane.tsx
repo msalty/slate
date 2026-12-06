@@ -105,6 +105,7 @@ import { detachAndOpen, openNotesAbout } from './meetingNotes'
 import { importKind } from '../core/imports'
 import { lockVault, onBeforeLock, vaultKeys } from '../core/encryption'
 import {
+  beforeRename,
   decryptNoteFlow,
   encryptNoteFlow,
   encryptSelectionFlow,
@@ -792,21 +793,31 @@ export function EditorPane() {
           class="editor-title-input"
           value={entry.title}
           aria-label="Note title"
-          onBlur={async (e) => {
-            const next = (e.target as HTMLInputElement).value.trim()
+          onBlur={(e) => {
+            const el = e.target as HTMLInputElement
+            const next = el.value.trim()
             if (!next || next === entry.title) return
             flush()
-            const p = await renameNote(path, next)
-            // The note reopens under its new path, which would otherwise put
-            // it back to being read: naming a note you are writing in should
-            // not take the pen out of your hand, and naming one you are
-            // reading should not put one in it.
-            openNote(p, { editing: !readingMode.peek() })
-            // Locked, links inside encrypted notes can't even be found (docs/encryption.md §8.3).
-            notify(
-              !vaultKeys.peek() && notes.peek().some((n) => n.encrypted === 'sealed')
-                ? 'Renamed — links updated, except inside encrypted notes: unlock before renaming to update those too'
-                : 'Renamed — links updated',
+            const rename = async () => {
+              const p = await renameNote(path, next)
+              // The note reopens under its new path, which would otherwise put
+              // it back to being read: naming a note you are writing in should
+              // not take the pen out of your hand, and naming one you are
+              // reading should not put one in it.
+              openNote(p, { editing: !readingMode.peek() })
+              // Renamed anyway while locked: links inside encrypted notes
+              // couldn't even be found (docs/encryption.md §8.3).
+              notify(
+                !vaultKeys.peek() && notes.peek().some((n) => n.encrypted === 'sealed')
+                  ? 'Renamed — links updated, except inside encrypted notes'
+                  : 'Renamed — links updated',
+              )
+            }
+            // Locked, ask first; the field shows the name it has until then.
+            beforeRename(
+              `“${entry.title}”`,
+              () => void rename(),
+              () => (el.value = entry.title),
             )
           }}
           onKeyDown={(e) => {

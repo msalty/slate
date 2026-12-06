@@ -15,6 +15,7 @@
  * without being asked.
  */
 
+import { beforeRename } from './encryptionUi'
 import { firstHeading, parseFrontmatter } from '../core/markdown'
 import { renameNote, UNTITLED } from '../core/vault'
 import { safeSegment, titleFromPath } from '../core/util'
@@ -44,13 +45,14 @@ export function offerTitleFromHeading(path: string, text: string): void {
   asked.add(path)
   notify(`Name this note “${clean}”?`, 'info', {
     label: 'Rename',
-    run: () => {
-      void renameNote(path, clean).then((next) => {
-        // Follow it, but only if it is still the note being looked at — the
-        // toast outlives the moment it was raised in.
-        if (activePath.peek() === path) openNote(next)
-        notify(`Renamed to “${titleFromPath(next)}”`)
-      })
-    },
+    run: () =>
+      beforeRename(`“${titleFromPath(path)}”`, () => {
+        void renameNote(path, clean).then((next) => {
+          // Follow it, but only if it is still the note being looked at — the
+          // toast outlives the moment it was raised in.
+          if (activePath.peek() === path) openNote(next)
+          notify(`Renamed to “${titleFromPath(next)}”`)
+        })
+      }),
   })
 }

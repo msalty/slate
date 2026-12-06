@@ -10,7 +10,7 @@ import { encryptionStatus } from '../core/encryption'
 import { EncryptionError } from '../core/crypto/errors'
 import { deleteVersions } from '../core/db'
 import { inlineFailure, openInline } from '../core/sealed'
-import { getEntry, isEncrypted, setNoteEncrypted } from '../core/vault'
+import { getEntry, isEncrypted, notes, reencryptVault, setNoteEncrypted } from '../core/vault'
 import { activeEditor, noteContext } from '../editor/context'
 import {
   type SecretMenuRequest,
@@ -30,6 +30,7 @@ export type EncryptionDialogMode =
   | { kind: 'new-recovery' }
   | { kind: 'encrypt-note'; path: string }
   | { kind: 'edit-secret'; token: string; pos: number; view: EditorView; plain: string }
+  | { kind: 'rotate-key' }
 
 export const encryptionDialog = signal<EncryptionDialogMode | null>(null)
 
@@ -101,6 +102,58 @@ export function decryptNoteFlow(path: string): void {
       },
     }),
   )
+}
+
+/* ---------------------------------------------------------- key rotation */
+
+/** Re-encrypting after a key rotation: how far it has got, while it runs. */
+export const reencrypting = signal<{ done: number; total: number } | null>(null)
+
+/**
+ * Encrypt every note again under the current key (docs/encryption.md §3.4).
+ * Run straight after a rotation, and again from Settings if it was cut short.
+ */
+export async function runReencrypt(): Promise<void> {
+  if (reencrypting.peek()) return
+  reencrypting.value = { done: 0, total: 0 }
+  try {
+    await flushEditors()
+    const { changed, failed } = await reencryptVault((done, total) => (reencrypting.value = { done, total }))
+    if (failed) {
+      notify(
+        `Re-encrypted ${changed} ${changed === 1 ? 'note' : 'notes'}. ${failed} couldn’t be decrypted and still use an older key.`,
+        'error',
+      )
+    } else {
+      notify(changed ? `Re-encrypted ${changed} ${changed === 1 ? 'note' : 'notes'} under the new key` : 'Everything already uses the new key')
+    }
+  } catch (e) {
+    notify(`Re-encrypting stopped: ${explain(e, false)} Settings → Encryption picks it up again.`, 'error')
+  } finally {
+    reencrypting.value = null
+  }
+}
+
+/* -------------------------------------------------------------- renames */
+
+/**
+ * Before a rename: locked, links inside encrypted notes can't be found, so
+ * they'd keep pointing at the old name (docs/encryption.md §8.3). Offer to
+ * unlock first; renaming anyway is still allowed.
+ */
+export function beforeRename(what: string, run: () => void, cancel?: () => void): void {
+  if (encryptionStatus.peek() !== 'locked' || !notes.peek().some((n) => n.encrypted === 'sealed')) {
+    run()
+    return
+  }
+  openConfirm({
+    title: 'Unlock first?',
+    body: `The vault is locked, so links to ${what} inside encrypted notes can’t be found, and would keep the old name. Unlock first to update those too.`,
+    confirm: 'Unlock and rename',
+    other: { label: 'Rename anyway', run },
+    onConfirm: () => whenUnlocked(run),
+    onCancel: cancel,
+  })
 }
 
 /* ------------------------------------------------------ inline secrets */

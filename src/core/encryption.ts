@@ -25,6 +25,7 @@ import {
   createKeyring,
   parseKeyring,
   replaceRecoveryKey,
+  rotateKey,
   serializeKeyring,
   unlock,
 } from './crypto/keyring'
@@ -207,7 +208,10 @@ export async function lockVault(reason: LockReason = 'manual'): Promise<void> {
   setKeys(null)
   lastLock.value = { reason, at: Date.now() }
   await forgetPersistedKeys()
-  if (reason !== 'other-window') post({ kind: 'lock' })
+  // A keyring that changed is every window's to notice for itself: one that
+  // has the new keys already (it rotated them) must not be locked by one
+  // that hasn't.
+  if (reason !== 'other-window' && reason !== 'keyring-changed') post({ kind: 'lock' })
 }
 
 async function adopt(keys: VaultKeys, opts: { broadcast: boolean }): Promise<void> {
@@ -248,6 +252,38 @@ export async function prepareNewRecoveryKey(secret: Secret): Promise<PendingKeyr
       if (currentKeyring() !== base) {
         throw new EncryptionError('not-allowed', 'The keyring changed while this was open. Try again.')
       }
+      await writeKeyring(made.keyring)
+    },
+  }
+}
+
+/* ---------------------------------------------------------- key rotation */
+
+/**
+ * Rotate the vault key (§3.4): a new current key, a new password and a new
+ * recovery key over every key, written only when `finish` is called, once the
+ * new recovery key has been saved. Old keys stay, so history and backups
+ * still open.
+ *
+ * `finish` adopts the new keys before writing the keyring: the other way
+ * round, this window would see a current key it does not hold and lock, as it
+ * should when the key is rotated on another device. Re-encrypting the notes is
+ * the caller's next step (`reencryptVault`).
+ */
+export async function prepareKeyRotation(
+  secret: Secret,
+  newPassword: string,
+  opts: KeyringOptions = {},
+): Promise<PendingKeyring> {
+  const base = currentKeyring()
+  const made = await rotateKey(base, secret, newPassword, opts)
+  return {
+    recoveryKey: made.recoveryKey,
+    async finish() {
+      if (currentKeyring() !== base) {
+        throw new EncryptionError('not-allowed', 'The keyring changed while this was open. Try again.')
+      }
+      await adopt(made.keys, { broadcast: true })
       await writeKeyring(made.keyring)
     },
   }
@@ -361,18 +397,31 @@ function shareKeys(): void {
   if (keys) post({ kind: 'keys', current: keys.current, keys: [...keys.keys], missing: keys.missing })
 }
 
+/**
+ * Keys another window sent that do not fit this window's keyring yet: it
+ * rotated the vault key, and the new keyring has not reached this window. They
+ * are taken up when it does, instead of locking.
+ */
+let offered: VaultKeys | undefined
+
+const fits = (keys: VaultKeys, keyring: Keyring | undefined) => !!keyring && keys.keys.has(keyring.current)
+
 function receive(message: Message): void {
   switch (message.kind) {
     case 'ask':
       shareKeys()
       return
     case 'keys': {
+      const keys: VaultKeys = { current: message.current, keys: new Map(message.keys), missing: message.missing }
       const keyring = keyringState.peek().keyring
-      if (vaultKeys.peek() || !keyring || keyring.current !== message.current) return
-      void adopt(
-        { current: message.current, keys: new Map(message.keys), missing: message.missing },
-        { broadcast: false },
-      )
+      const held = vaultKeys.peek()
+      if (!keyring) return
+      if (keyring.current !== message.current) {
+        offered = keys
+        return
+      }
+      // Locked here, or holding keys the keyring has moved on from.
+      if (!held || !fits(held, keyring)) void adopt(keys, { broadcast: false })
       return
     }
     case 'lock':
@@ -387,6 +436,9 @@ function receive(message: Message): void {
 /* ----------------------------------------------------------------- start */
 
 const ACTIVITY = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const
+
+/** How long a window whose keys no longer fit waits for another window's before locking. */
+const KEY_GRACE_MS = 400
 
 /**
  * Start watching: called once the vault is loaded. Returns a stop function,
@@ -419,14 +471,37 @@ export async function startEncryption(): Promise<() => void> {
     })
   }
 
-  // Keys this window holds that no longer fit the keyring (it was rotated, or
-  // removed, on another device) are dropped rather than used.
+  /*
+   * Keys this window holds that no longer fit the keyring (it was rotated, or
+   * removed, on another device) are dropped rather than used. Unless another
+   * window has the keys that do fit: one that rotated them sends them before
+   * it writes the keyring, and the two can arrive here in either order. So
+   * the other windows are asked, and given a moment to answer.
+   */
+  let grace: ReturnType<typeof setTimeout> | undefined
+  const review = (final: boolean) => {
+    const { keyring } = keyringState.peek()
+    const keys = vaultKeys.peek()
+    if (!keys || fits(keys, keyring)) return
+    if (offered && fits(offered, keyring)) {
+      const next = offered
+      offered = undefined
+      void adopt(next, { broadcast: false })
+    } else if (final) void lockVault('keyring-changed')
+    else {
+      post({ kind: 'ask' })
+      clearTimeout(grace)
+      grace = setTimeout(() => review(true), KEY_GRACE_MS)
+    }
+  }
   stops.push(
     effect(() => {
-      const { keyring } = keyringState.value
-      const keys = vaultKeys.value
-      if (keys && (!keyring || !keys.keys.has(keyring.current))) void lockVault('keyring-changed')
+      void keyringState.value
+      void vaultKeys.value
+      // Not from inside the effect: adopting or locking writes the signals it reads.
+      queueMicrotask(() => review(false))
     }),
+    () => clearTimeout(grace),
   )
 
   await restorePersistedKeys()

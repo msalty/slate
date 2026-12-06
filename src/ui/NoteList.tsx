@@ -60,7 +60,7 @@ import { TasksPanel } from './RightRail'
 import { canSummarise, openSummary } from './SummaryDialog'
 import { openAsk } from './AskDialog'
 import { canAsk } from '../app/ask'
-import { decryptNoteFlow, encryptNoteFlow } from './encryptionUi'
+import { beforeRename, decryptNoteFlow, encryptNoteFlow } from './encryptionUi'
 import { openMenu, useLongPress, type MenuItem } from './Menu'
 import { SwipeRow, type SwipeAction } from './SwipeRow'
 import { Highlight } from './Highlight'
@@ -753,10 +753,11 @@ function renameFilePrompt(path: string) {
     value: basename(path),
     confirm: 'Rename',
     hint: 'Every note that uses this file is updated to point at the new name.',
-    onSubmit: async (next) => {
-      const dest = await renameAttachment(path, next)
-      if (dest !== path) notify(`Renamed to ${basename(dest)}`)
-    },
+    onSubmit: (next) =>
+      beforeRename(basename(path), async () => {
+        const dest = await renameAttachment(path, next)
+        if (dest !== path) notify(`Renamed to ${basename(dest)}`)
+      }),
   })
 }
 

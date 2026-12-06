@@ -252,6 +252,23 @@ export async function openNow(f: VaultFile): Promise<string> {
 }
 
 /**
+ * Any stored text as it reads: an encrypted note's decrypted, anything else
+ * as it is. For text that is not a vault file's current content, such as a
+ * version in history, so nothing is remembered. Throws `locked` while locked,
+ * or the decryption's own error.
+ */
+export async function openText(text: string): Promise<string> {
+  if (!isSealedText(text)) return text
+  const keys = vaultKeys.peek()
+  if (!keys) throw lockedError()
+  try {
+    return (await decryptNote(text, keys)).text
+  } catch (e) {
+    throw asEncryptionError(e)
+  }
+}
+
+/**
  * Encrypt a note's text for storing, with the current key. Throws `locked`
  * while locked. Text that is already an encrypted note is returned as it is.
  */

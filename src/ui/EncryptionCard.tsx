@@ -6,7 +6,8 @@
 import { encryptionStatus, keyringState, lockVault, setStayUnlocked, vaultKeys } from '../core/encryption'
 import { settings, update } from '../core/settings'
 import { IconLock, IconLockOpen, IconWarn } from './Icons'
-import { explain, openEncryptionDialog } from './encryptionUi'
+import { explain, openEncryptionDialog, reencrypting, runReencrypt } from './encryptionUi'
+import { revision, staleEncrypted } from '../core/vault'
 
 const AUTO_LOCK: Array<[number, string]> = [
   [5, 'After 5 minutes'],
@@ -56,6 +57,10 @@ export function EncryptionCard() {
 
   const unlocked = status === 'unlocked'
   const missing = vaultKeys.value?.missing ?? []
+  // Read so the count follows the vault; a scan of notes holding a token.
+  void revision.value
+  const running = reencrypting.value
+  const stale = unlocked && !running ? staleEncrypted().length : 0
 
   return (
     <>
@@ -97,12 +102,39 @@ export function EncryptionCard() {
         </div>
       )}
 
+      {running && (
+        <div class="callout">
+          Re-encrypting under the new key… {running.total ? `${running.done} of ${running.total}` : ''}
+        </div>
+      )}
+      {stale > 0 && (
+        <div class="callout">
+          <strong>
+            {stale} {stale === 1 ? 'note is' : 'notes are'} still encrypted under an older key.
+          </strong>{' '}
+          The vault key was changed, and re-encrypting didn’t finish here.
+          <div class="enc-actions">
+            <button class="btn" onClick={() => void runReencrypt()}>
+              Re-encrypt now
+            </button>
+          </div>
+        </div>
+      )}
+
       <div class="enc-actions">
         <button class="btn" onClick={() => openEncryptionDialog({ kind: 'change-password' })}>
           Change password…
         </button>
         <button class="btn" onClick={() => openEncryptionDialog({ kind: 'new-recovery' })}>
           New recovery key…
+        </button>
+        <button
+          class="btn"
+          disabled={!unlocked || !!running}
+          title={unlocked ? undefined : 'Unlock the vault first'}
+          onClick={() => openEncryptionDialog({ kind: 'rotate-key' })}
+        >
+          Change vault key…
         </button>
       </div>
 
