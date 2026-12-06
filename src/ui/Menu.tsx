@@ -26,6 +26,8 @@ export interface MenuItem {
    * is a pressed button rather than a menu row.
    */
   checked?: boolean
+  /** A class for the label, for a row that should look like what it does. */
+  labelClass?: string
 }
 
 interface MenuState {
@@ -216,7 +218,7 @@ export function ContextMenu() {
           }}
         >
           {item.icon && <span class="menu-icon">{item.icon}</span>}
-          <span>{item.label}</span>
+          <span class={item.labelClass}>{item.label}</span>
           {item.checked && (
             <span class="menu-check">
               <IconCheck size={15} />

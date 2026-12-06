@@ -2134,15 +2134,34 @@ try {
   await page.keyboard.type('Toolbar line')
   await page.waitForTimeout(250)
 
-  await page.locator('.fmt-bar .fmt-style:text-is("Heading")').click()
+  /*
+   * The paragraph styles are one dropdown on the desktop bar, naming the style
+   * the caret is in and opening the four.
+   */
+  const stylePick = page.locator('.fmt-bar [data-fmt-styles]')
+  check('the bar names the current paragraph style', (await stylePick.innerText()).trim() === 'Body')
+  await stylePick.click()
+  await page.waitForTimeout(300)
+  check(
+    'and opens all four styles, the current one ticked',
+    JSON.stringify(await page.locator('.menu-item').allInnerTexts()) ===
+      JSON.stringify(['Title', 'Heading', 'Subheading', 'Body']) &&
+      (await page.locator('.menu-item[data-checked="1"]').innerText()).trim() === 'Body',
+    JSON.stringify(await page.locator('.menu-item').allInnerTexts()),
+  )
+  await page.locator('.menu-item', { hasText: /^Heading$/ }).click()
   await page.waitForTimeout(400)
   check(
-    'the Heading button writes "## " into the markdown',
+    'the Heading style writes "## " into the markdown',
     (await noteAfterEdit('Toolbar line', '## Toolbar line')).includes('## Toolbar line'),
   )
   check(
     'the bar reports Heading as the active style',
-    (await page.getAttribute('.fmt-bar .fmt-style:text-is("Heading")', 'aria-pressed')) === 'true',
+    (await stylePick.innerText()).trim() === 'Heading',
+  )
+  check(
+    'and the editor has its caret back to keep typing',
+    await page.evaluate(() => (document.activeElement?.className ?? '').includes('cm-content')),
   )
   check(
     'the heading marker itself stays hidden',
@@ -2177,13 +2196,37 @@ try {
     page.evaluate(() => {
       const bar = document.querySelector('.fmt-bar')
       if (!bar) return null
-      const groups = [...bar.querySelectorAll('[data-fmt-part="group"]')]
+      const controls = [...bar.querySelectorAll('[data-fmt-part="group"] > *')]
+      const on = controls.filter((c) => !c.closest('[data-overflow]'))
       const more = bar.querySelector('[data-fmt-more]')
+      // Every group still on the bar, past the first, is introduced by its
+      // separator; a hidden group takes its separator with it.
+      const parts = [...bar.querySelectorAll('[data-fmt-part]')]
+      const seps = parts.filter((p, i) => {
+        if (p.dataset.fmtPart !== 'sep') return false
+        const next = parts[i + 1]
+        return next.hasAttribute('data-overflow') !== p.hasAttribute('data-overflow')
+      })
+      const last = on.at(-1)?.getBoundingClientRect()
+      // A hidden control measures nothing, so show it for the reading — and
+      // its group, if the whole group went — then put both back.
+      const firstOff = controls.find((c) => c.closest('[data-overflow]'))
+      let nextNeeds = 0
+      if (firstOff) {
+        const off = [firstOff, firstOff.parentElement].filter((x) => x.hasAttribute('data-overflow'))
+        off.forEach((x) => x.removeAttribute('data-overflow'))
+        nextNeeds = firstOff.getBoundingClientRect().width
+        off.forEach((x) => x.setAttribute('data-overflow', '1'))
+      }
       return {
         clipped: bar.scrollWidth - bar.clientWidth,
-        shown: groups.filter((g) => !g.hasAttribute('data-overflow')).length,
-        hidden: groups.filter((g) => g.hasAttribute('data-overflow')).length,
+        shown: on.length,
+        hidden: controls.length - on.length,
         moreShown: !more.hasAttribute('data-overflow'),
+        sepsWrong: seps.length,
+        // The room the bar left empty, against what the next control needed.
+        slack: last ? more.getBoundingClientRect().left - last.right : 0,
+        nextNeeds,
       }
     })
 
@@ -2198,13 +2241,32 @@ try {
     narrow.hidden > 0 && narrow.moreShown,
     `${narrow.shown} shown, ${narrow.hidden} hidden`,
   )
+  check(
+    'every group on the bar keeps its separator, and none is left orphaned',
+    narrow.sepsWrong === 0,
+    `${narrow.sepsWrong} wrong`,
+  )
+  /*
+   * And it fills what it has. Controls go to the menu one at a time, so the
+   * space left by the "…" is never enough for the one that went — the bar used
+   * to send a whole group of three with two buttons' worth of empty bar beside
+   * it. (The control's own width is a floor on what it needs: there is a gap
+   * before it, and a separator too if it starts a group.)
+   */
+  check(
+    'and it never hides a control there was room for',
+    narrow.slack < narrow.nextNeeds + 8,
+    `${Math.round(narrow.slack)}px free, next needs ${Math.round(narrow.nextNeeds)}px`,
+  )
 
   await page.locator('.fmt-more').click()
   await page.waitForTimeout(300)
   const overflowRows = await page.locator('.menu-item').allInnerTexts()
   check(
     'and the menu holds exactly what the bar dropped',
-    overflowRows.includes('Insert table') && overflowRows.includes('Add link'),
+    overflowRows.length === narrow.hidden &&
+      overflowRows.includes('Insert table') &&
+      overflowRows.includes('Add link'),
     JSON.stringify(overflowRows),
   )
   check(
@@ -2237,16 +2299,16 @@ try {
   await page.screenshot({ path: join(SHOTS, '21-format-overflow.png') })
 
   /*
-   * Give the bar room and it takes its groups back — the measuring pass has to
-   * un-hide before it measures, or a group once dropped could never return.
+   * Give the bar room and it takes its controls back — the measuring pass has
+   * to un-hide before it measures, or a control once dropped could never return.
    */
   await page.setViewportSize({ width: 1800, height: 900 })
   await page.waitForTimeout(600)
   const wide = await barState()
   check(
-    'widening the pane brings the groups back',
+    'widening the pane brings the controls back',
     wide.shown > narrow.shown && wide.clipped === 0,
-    `${narrow.shown} → ${wide.shown} groups`,
+    `${narrow.shown} → ${wide.shown} controls`,
   )
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.waitForTimeout(500)
@@ -2254,7 +2316,7 @@ try {
   check(
     'and narrowing it hides them again',
     backAgain.shown === narrow.shown && backAgain.clipped === 0,
-    `${wide.shown} → ${backAgain.shown} groups`,
+    `${wide.shown} → ${backAgain.shown} controls`,
   )
 
   /* ---- rich text, where the caret is in markup it cannot see -------------

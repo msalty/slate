@@ -94,6 +94,12 @@ export const IconChevron = (p: P) => (
   </Svg>
 )
 
+export const IconChevronDown = (p: P) => (
+  <Svg {...p}>
+    <path d="m6 9 6 6 6-6" />
+  </Svg>
+)
+
 export const IconChevronLeft = (p: P) => (
   <Svg {...p}>
     <path d="m15 5-7 7 7 7" />
