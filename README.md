@@ -35,9 +35,12 @@ until you set up a backend in Settings (⌘,).
 so nothing is ever silently rewritten:
 
 - **Rich text** — a word processor. No `#`, no `**`, ever: a formatting bar
-  (Title / Heading / Subheading / Body, **B** *I* <u>U</u> ~~S~~, highlight,
-  monospace, lists, checklists, indent, quote) applies the markdown for you and
-  lights up to show what the caret is sitting in. On a phone the same controls
+  (a paragraph-style dropdown for Title / Heading / Subheading / Body, then
+  **B** *I* <u>U</u> ~~S~~, highlight, monospace, lists, checklists, indent,
+  quote, link, table) applies the markdown for you and lights up to show what
+  the caret is sitting in. When the pane is too narrow for all of it, the
+  controls that don't fit go into a **…** menu one at a time, from the end, so
+  the bar always shows as many as it has room for. On a phone the same controls
   ride on top of the keyboard as one floating row that scrolls sideways, the
   way Notes does it, so formatting never costs more than a line of the note. Markdown still works while you
   type — `# ` at the start of a line is still a Title, and the marker vanishes
@@ -3123,10 +3126,11 @@ from it.
 
 The formatting bar's overflow is asserted as a property rather than a button
 count, because the count is a function of the window: at every width the bar
-must have no content it cannot show, and everything it cannot show must be in
-the **…** menu. It is checked in both directions — widening the pane has to
-bring the groups back, which is the failure mode of measuring a bar whose parts
-are already hidden and therefore measure zero.
+must have no content it cannot show, everything it cannot show must be in the
+**…** menu, and the room left beside the **…** must be too little for the
+control that went into it. It is checked in both directions — widening the pane
+has to bring the controls back, which is the failure mode of measuring a bar
+whose parts are already hidden and therefore measure zero.
 
 If Chromium isn't on the default path:
 
