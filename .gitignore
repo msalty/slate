@@ -5,3 +5,4 @@ node_modules/
 # not: `sourcemap: true` emits them next to the bundles on every build, and
 # they have never been part of what ships.
 dist/**/*.map
+__pycache__/
