@@ -30,7 +30,8 @@ import {
 } from './crypto/keyring'
 import { settings, update } from './settings'
 import { BACKSTAGE } from './types'
-import { getRaw, revision, writeBackstageText } from './vault'
+import { forgetAll, vaultKeys } from './sealed'
+import { getRaw, reviewEncrypted, revision, writeBackstageText } from './vault'
 import { activeVaultId } from './vaults'
 
 /** The folder under backstage/ that holds the keyring and the recovery kit. */
@@ -72,8 +73,7 @@ export const keyringState = computed<KeyringState>(() => {
   return parsed
 })
 
-/** The keys, while the vault is unlocked. */
-export const vaultKeys = signal<VaultKeys | null>(null)
+export { vaultKeys }
 
 export type EncryptionStatus = 'off' | 'locked' | 'unlocked' | 'unreadable'
 
@@ -88,6 +88,17 @@ export type LockReason = 'manual' | 'idle' | 'keyring-changed' | 'other-window'
 
 /** Why the vault last locked, for the interface to say so. */
 export const lastLock = signal<{ reason: LockReason; at: number } | null>(null)
+
+/**
+ * Hold these keys, or none. Every encrypted note is indexed again to match:
+ * from its decrypted body once that is ready, or from its front matter alone.
+ */
+function setKeys(keys: VaultKeys | null): void {
+  if (keys === vaultKeys.peek()) return
+  vaultKeys.value = keys
+  if (!keys) forgetAll()
+  reviewEncrypted()
+}
 
 /* ------------------------------------------------------------ the keyring */
 
@@ -193,14 +204,14 @@ export async function lockVault(reason: LockReason = 'manual'): Promise<void> {
       console.warn('[slate] before-lock handler failed', e)
     }
   }
-  vaultKeys.value = null
+  setKeys(null)
   lastLock.value = { reason, at: Date.now() }
   await forgetPersistedKeys()
   if (reason !== 'other-window') post({ kind: 'lock' })
 }
 
 async function adopt(keys: VaultKeys, opts: { broadcast: boolean }): Promise<void> {
-  vaultKeys.value = keys
+  setKeys(keys)
   markActive()
   await persistKeys()
   if (opts.broadcast) shareKeys()
@@ -322,7 +333,7 @@ async function restorePersistedKeys(): Promise<void> {
   const idle = minutes > 0 && Date.now() - kept.lastActive >= minutes * 60_000
   if (!fits || idle) return forgetPersistedKeys()
   lastActive = Math.max(lastActive, kept.lastActive)
-  vaultKeys.value = { current: kept.current, keys: new Map(kept.keys), missing: kept.missing }
+  setKeys({ current: kept.current, keys: new Map(kept.keys), missing: kept.missing })
   markActive()
 }
 

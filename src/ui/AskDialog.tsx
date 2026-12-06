@@ -18,6 +18,7 @@ import { canAsk, startConversation } from '../app/ask'
 import { ALL, noteScopeRule, sourceDescription } from '../core/ask'
 import { settings } from '../core/settings'
 import { titleFromPath } from '../core/util'
+import { aiMayRead, aiRefusal } from '../core/aitext'
 import { notify, openNote, scope, scopeLabel, scopeRule, visibleNotes } from './state'
 import { pendingQuestion } from './Composer'
 import { IconClose } from './Icons'
@@ -84,6 +85,9 @@ export function openAsk(opts: { path?: string } = {}) {
  * being asked for.
  */
 export function askAboutNote(path: string) {
+  // Asking about an encrypted note means sending what it says (docs/encryption.md §7).
+  const may = aiMayRead(path)
+  if (may !== 'yes') return notify(aiRefusal(may), 'error')
   openAsk({ path })
 }
 

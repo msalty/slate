@@ -1,16 +1,16 @@
 /**
  * The padlock: whether the vault is locked, and the quickest way to change
- * that. Shown only once encryption is set up (or, for now, in preview).
+ * that. Shown only once encryption is set up.
  */
 
 import { encryptionStatus, lockVault } from '../core/encryption'
 import { IconLock, IconLockOpen, IconWarn } from './Icons'
-import { encryptionOffered, openEncryptionDialog } from './encryptionUi'
+import { openEncryptionDialog } from './encryptionUi'
 import { openSettings } from './state'
 
 export function VaultLock({ size = 16 }: { size?: number }) {
   const status = encryptionStatus.value
-  if (!encryptionOffered.value || status === 'off') return null
+  if (status === 'off') return null
 
   if (status === 'unreadable') {
     return (

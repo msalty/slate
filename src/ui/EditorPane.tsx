@@ -13,9 +13,14 @@ import {
 import { FormatBar } from './FormatBar'
 import { Properties } from './Properties'
 import {
+  encryptionFailure,
   getEntry,
   getRaw,
+  getText,
+  isEncrypted,
+  openNote as openEncryptedNote,
   isTrashed,
+  notes,
   renameNote,
   restoreFromTrash,
   revision,
@@ -98,6 +103,9 @@ import { insertVaultFiles } from '../editor/paste'
 import { LinkedMentions } from './LinkedMentions'
 import { detachAndOpen, openNotesAbout } from './meetingNotes'
 import { importKind } from '../core/imports'
+import { lockVault, onBeforeLock, vaultKeys } from '../core/encryption'
+import { decryptNoteFlow, encryptNoteFlow, explain, onFlushRequest, openEncryptionDialog } from './encryptionUi'
+import { IconLockOpen } from './Icons'
 
 /**
  * A save that did not land.
@@ -196,6 +204,25 @@ export function EditorPane() {
   // first. Reading one is how you decide whether you want it back.
   const trashed = !!path && isTrashed(path)
 
+  /*
+   * An encrypted note (docs/encryption.md §5, §9). The editor only ever holds
+   * its decrypted text, and only while the vault is unlocked; locked, or when
+   * the body will not decrypt, the note is its properties and a panel saying
+   * so, and there is no editor to type into at all.
+   */
+  const encrypted = !!path && !!file && !file.deleted && isEncrypted(path)
+  const keys = vaultKeys.value
+  const failure = encrypted && keys ? encryptionFailure(path!) : undefined
+  const sealedView = encrypted && (!keys || !!failure)
+  /**
+   * Whether the note in the editor is saved encrypted. Kept through a deletion
+   * from elsewhere, so the buffer saved as the note goes is encrypted too.
+   */
+  const sealedRef = useRef(false)
+  if (path && pathRef.current === path && file && !file.deleted) sealedRef.current = encrypted
+  /** Bumped when a note waiting to be decrypted has been, to build its editor. */
+  const [opened, setOpened] = useState(0)
+
   /**
    * The text the buffer and the vault last agreed on — the base for folding in
    * a version that arrives from somewhere else while the note is open.
@@ -208,10 +235,10 @@ export function EditorPane() {
    * The flush on note change and on unmount is what makes it safe.
    */
   const saveRef = useRef(
-    debounce((p: string, text: string) => {
+    debounce((p: string, text: string, sealed: boolean) => {
       if (importerOwns(p, text)) return
       baseRef.current = text
-      void saveNote(p, text).then(() => {
+      void saveNote(p, text, { sealed }).then(() => {
         syncSoon()
         offerTitleFromHeading(p, text)
       }, reportSaveFailure)
@@ -231,7 +258,7 @@ export function EditorPane() {
     const text = view.state.doc.toString()
     if (importerOwns(p, text)) return Promise.resolve()
     baseRef.current = text
-    return saveNote(p, text).catch(reportSaveFailure)
+    return saveNote(p, text, { sealed: sealedRef.current }).catch(reportSaveFailure)
   }
 
   /**
@@ -269,11 +296,27 @@ export function EditorPane() {
        * having got there first — then the newer text is next door, and saving
        * this one over it would undo somebody's typing to keep our own.
        */
-      if (pathRef.current && baseRef.current === getRaw(pathRef.current)?.text) flush()
+      if (pathRef.current && baseRef.current === getText(pathRef.current)) flush()
       viewRef.current?.destroy()
       viewRef.current = null
       pathRef.current = undefined
       activeEditor.value = null
+      return
+    }
+    /*
+     * An encrypted note with no editor: locked (whatever was typed was saved,
+     * encrypted, before the keys went — see onBeforeLock below), not yet
+     * decrypted, or not decryptable. The pane shows its panel instead.
+     */
+    const waiting = !!path && !sealedView && isEncrypted(path) && getEntry(path)?.encrypted !== 'open'
+    if (sealedView || waiting) {
+      if (pathRef.current && pathRef.current !== path) leave(pathRef.current)
+      viewRef.current?.destroy()
+      viewRef.current = null
+      pathRef.current = undefined
+      activeEditor.value = null
+      readingMode.value = true
+      if (waiting) void openEncryptedNote(path!).catch(() => undefined).finally(() => setOpened((n) => n + 1))
       return
     }
     if (!hostRef.current) return
@@ -284,9 +327,10 @@ export function EditorPane() {
     pathRef.current = path
     if (!path) return
 
-    const f = getRaw(path)
-    const text = f?.text ?? ''
+    // The note as it reads: an encrypted note's decrypted text.
+    const text = getText(path) ?? ''
     baseRef.current = text
+    sealedRef.current = isEncrypted(path)
 
     /*
      * A note opens as a page to read: no caret in it, so a phone has no reason
@@ -334,7 +378,7 @@ export function EditorPane() {
        */
       caret: writing ? (caret ?? text.length) : undefined,
       onChange: (text) => {
-        saveRef.current(path, text)
+        saveRef.current(path, text, sealedRef.current)
         // The lock lives in the note's own properties, so it can be put on and
         // taken off from the form while the note is open. Read from the buffer
         // rather than from the vault, which is a debounce behind it.
@@ -389,7 +433,7 @@ export function EditorPane() {
       stopTaps()
       render(null, footer)
     }
-  }, [path, popped])
+  }, [path, popped, sealedView, opened])
 
   /**
    * Fold a version that arrived from elsewhere into the open buffer.
@@ -401,7 +445,13 @@ export function EditorPane() {
   useEffect(() => {
     const view = viewRef.current
     if (!path || !view || pathRef.current !== path) return
-    const incoming = getRaw(path)?.text
+    /*
+     * As it reads: for an encrypted note, its decrypted text. One whose new
+     * text has not been decrypted yet is waited for: the decryption bumps the
+     * revision, and this runs again.
+     */
+    if (getEntry(path)?.encrypted === 'sealed') return
+    const incoming = getText(path)
     if (incoming === undefined || incoming === baseRef.current) return
 
     const buffer = view.state.doc.toString()
@@ -412,7 +462,9 @@ export function EditorPane() {
     setDoc(view, r.text, path)
     // A merge produced text neither side had; the vault needs it too, and the
     // debounced save the dispatch just scheduled would be 400ms late.
-    if (r.text !== incoming) void saveNote(path, r.text).then(() => syncSoon(), reportSaveFailure)
+    if (r.text !== incoming) {
+      void saveNote(path, r.text, { sealed: sealedRef.current }).then(() => syncSoon(), reportSaveFailure)
+    }
     if (r.conflicted)
       notify('This note changed elsewhere while you were typing — both edits are marked in place')
   }, [path, rev])
@@ -513,11 +565,16 @@ export function EditorPane() {
      * worth waiting on properly, so it asks and waits instead.
      */
     const unhook = onBeforeVaultSwitch(() => flush())
+    // An encrypted note's buffer is saved while it can still be encrypted.
+    const unhookLock = onBeforeLock(() => (sealedRef.current ? flush() : undefined))
+    const unhookFlush = onFlushRequest(() => flush())
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') flush()
     })
     return () => {
       unhook()
+      unhookLock()
+      unhookFlush()
       removeEventListener('pagehide', onHide)
       removeEventListener('beforeunload', onHide)
       if (pathRef.current) leave(pathRef.current)
@@ -597,7 +654,8 @@ export function EditorPane() {
    * coincidence, and goes stale the moment the view is rebuilt underneath it.
    */
   void rev
-  const noteText = getRaw(path)?.text ?? ''
+  // As it reads: an encrypted note's front matter alone, while it is locked.
+  const noteText = getText(path) ?? ''
   const mode = settings.value.editorMode
   const rich = mode === 'rich'
   // Reading: the note is a page. Nothing that needs a caret to mean anything —
@@ -737,7 +795,12 @@ export function EditorPane() {
             // not take the pen out of your hand, and naming one you are
             // reading should not put one in it.
             openNote(p, { editing: !readingMode.peek() })
-            notify('Renamed — links updated')
+            // Locked, links inside encrypted notes can't even be found (docs/encryption.md §8.3).
+            notify(
+              !vaultKeys.peek() && notes.peek().some((n) => n.encrypted === 'sealed')
+                ? 'Renamed — links updated, except inside encrypted notes: unlock before renaming to update those too'
+                : 'Renamed — links updated',
+            )
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
@@ -749,7 +812,41 @@ export function EditorPane() {
         />
         )}
         <span class="spacer" />
-        {reading && !trashed && !locked && !owner && (
+        {/*
+          * The padlock of an encrypted note: open while it can be read, shut
+          * while it cannot, and the way to change either.
+          */}
+        {encrypted && !trashed && (
+          <button
+            class="icon-btn note-enc"
+            data-open={sealedView ? '0' : '1'}
+            aria-label={sealedView ? 'Encrypted note, locked' : 'Encrypted note'}
+            title={
+              sealedView
+                ? failure
+                  ? 'Encrypted, and it can’t be decrypted'
+                  : 'Encrypted — unlock the vault to read it'
+                : 'Saved encrypted'
+            }
+            onClick={(e) =>
+              openMenu(
+                e,
+                sealedView
+                  ? failure
+                    ? [{ label: 'Version history', onSelect: () => (historyOpen.value = true) }]
+                    : [{ label: 'Unlock vault…', onSelect: () => openEncryptionDialog({ kind: 'unlock' }) }]
+                  : [
+                      { label: 'Lock vault', onSelect: () => void lockVault() },
+                      { label: 'Remove encryption…', separated: true, onSelect: () => decryptNoteFlow(path) },
+                    ],
+                'Encrypted note',
+              )
+            }
+          >
+            {sealedView ? <IconLock size={16} /> : <IconLockOpen size={16} />}
+          </button>
+        )}
+        {reading && !trashed && !locked && !owner && !sealedView && (
           <button
             class="icon-btn"
             aria-label="Edit note"
@@ -775,7 +872,7 @@ export function EditorPane() {
             <IconLock />
           </button>
         )}
-        {!reading && !trashed && (
+        {!reading && !trashed && !sealedView && (
           <button
             class="icon-btn"
             aria-label="Done editing"
@@ -785,7 +882,7 @@ export function EditorPane() {
             <IconCheck />
           </button>
         )}
-        {!reading && !trashed && (
+        {!reading && !trashed && !sealedView && (
           <button
             class="icon-btn"
             onClick={insertMenu}
@@ -819,7 +916,7 @@ export function EditorPane() {
           * there. What the ✦ says now is "the model, about this note", which is
           * a more honest label for a button than a single hidden verb.
           */}
-        {!trashed && canTransform() && (
+        {!trashed && !sealedView && canTransform() && (
           <button
             class="icon-btn"
             data-id="note-ai"
@@ -885,13 +982,24 @@ export function EditorPane() {
                         },
                       ]
                     : []),
-                  {
-                    // On a phone the print sheet is also where a PDF comes
-                    // from: Save to Files, or share it on.
-                    label: 'Print or save as PDF',
-                    separated: true,
-                    onSelect: () => void printNote(path),
-                  },
+                  ...(owner
+                    ? []
+                    : [
+                        encrypted
+                          ? { label: 'Remove encryption…', separated: true, onSelect: () => decryptNoteFlow(path) }
+                          : { label: 'Encrypt note…', separated: true, onSelect: () => encryptNoteFlow(path) },
+                      ]),
+                  ...(sealedView
+                    ? []
+                    : [
+                        {
+                          // On a phone the print sheet is also where a PDF comes
+                          // from: Save to Files, or share it on.
+                          label: 'Print or save as PDF',
+                          separated: true,
+                          onSelect: () => void printNote(path),
+                        },
+                      ]),
                   {
                     label: 'Version history',
                     onSelect: () => {
@@ -1081,7 +1189,11 @@ export function EditorPane() {
         </div>
       )}
 
-      {rich && !trashed && propertiesOpen.value && (
+      {/*
+        * A locked note's properties are all of it that can be read or changed,
+        * so they are shown open, in every editor mode.
+        */}
+      {!trashed && ((rich && propertiesOpen.value) || sealedView) && (
         <Properties
           key="properties"
           path={path}
@@ -1102,7 +1214,11 @@ export function EditorPane() {
         * would rebuild it. A key at each end of the mix-up is what prevents it.
         */}
       <div key="body" class="editor-body">
-        <div class="editor-host" ref={hostRef} />
+        {sealedView ? (
+          <SealedPanel failure={failure} />
+        ) : (
+          <div class="editor-host" ref={hostRef} />
+        )}
       </div>
 
       {floatBar && <FormatBar variant="float" getView={() => viewRef.current} />}
@@ -1127,9 +1243,38 @@ export function EditorPane() {
         * note itself has the keyboard, and two strips on top of the keys would
         * leave next to nothing of the conversation.
         */}
-      {!trashed && !owner && canAsk() && isConversation(noteText) && !floatBar && (
+      {!trashed && !owner && !sealedView && canAsk() && isConversation(noteText) && !floatBar && (
           <Composer getView={() => viewRef.current} text={noteText} path={path} />
         )}
+    </div>
+  )
+}
+
+/**
+ * Where an encrypted note's body would be, while it cannot be read: the vault
+ * is locked, or the body will not decrypt (docs/encryption.md §9).
+ */
+function SealedPanel({ failure }: { failure?: unknown }) {
+  return (
+    <div class="popped-card sealed-card">
+      <IconLock size={24} />
+      <h3>{failure ? 'This note can’t be decrypted' : 'Encrypted'}</h3>
+      <p>
+        {failure
+          ? explain(failure, false)
+          : 'Unlock the vault to read and edit this note. Its properties can be changed while it’s locked.'}
+      </p>
+      <div class="popped-actions">
+        {failure ? (
+          <button class="row-action" onClick={() => (historyOpen.value = true)}>
+            Version history
+          </button>
+        ) : (
+          <button class="row-action" onClick={() => openEncryptionDialog({ kind: 'unlock' })}>
+            Unlock
+          </button>
+        )}
+      </div>
     </div>
   )
 }

@@ -1,43 +1,22 @@
 /**
  * What the interface needs to know about encryption, beyond the core's state:
- * whether to offer it at all yet, and which dialog is open.
- *
- * **Offered behind a preview switch until notes can be encrypted** (phase 3 of
- * docs/encryption.md). Before then, setting a password that protects nothing
- * would be a promise the app cannot keep. `?preview=encryption` turns it on for
- * this browser and `?preview=off` turns it off again. A vault that already has
- * a keyring (set up in a preview on another device, say) always shows it, so
- * nobody is left with a locked vault and no way to see why.
+ * which dialog is open, and the flows that start from a command or a menu —
+ * each of which sets encryption up, or unlocks, first if it has to.
  */
 
-import { computed, signal } from '@preact/signals'
+import { signal } from '@preact/signals'
 import { encryptionStatus } from '../core/encryption'
 import { EncryptionError } from '../core/crypto/errors'
-
-const PREVIEW_KEY = 'slate:preview'
-
-function readPreview(): boolean {
-  try {
-    const asked = new URLSearchParams(location.search).get('preview')
-    if (asked === 'encryption') localStorage.setItem(PREVIEW_KEY, 'encryption')
-    else if (asked === 'off') localStorage.removeItem(PREVIEW_KEY)
-    return localStorage.getItem(PREVIEW_KEY) === 'encryption'
-  } catch {
-    return false
-  }
-}
-
-export const encryptionPreview = signal(readPreview())
-
-export const encryptionOffered = computed(
-  () => encryptionPreview.value || encryptionStatus.value !== 'off',
-)
+import { getEntry, isEncrypted, setNoteEncrypted } from '../core/vault'
+import { openConfirm } from './ConfirmDialog'
+import { notify } from './state'
 
 export type EncryptionDialogMode =
-  | { kind: 'setup' }
+  | { kind: 'setup'; then?: () => void }
   | { kind: 'unlock'; then?: () => void }
   | { kind: 'change-password'; useRecovery?: boolean }
   | { kind: 'new-recovery' }
+  | { kind: 'encrypt-note'; path: string }
 
 export const encryptionDialog = signal<EncryptionDialogMode | null>(null)
 
@@ -45,10 +24,70 @@ export function openEncryptionDialog(mode: EncryptionDialogMode): void {
   encryptionDialog.value = mode
 }
 
-/** Do something that needs the vault unlocked, asking for the password first if it is not. */
+/**
+ * Do something that needs the vault unlocked: set encryption up first if it
+ * is not, and ask for the password if it is locked.
+ */
 export function whenUnlocked(run: () => void): void {
-  if (encryptionStatus.value === 'unlocked') run()
-  else openEncryptionDialog({ kind: 'unlock', then: run })
+  const status = encryptionStatus.peek()
+  if (status === 'unlocked') run()
+  else if (status === 'off') openEncryptionDialog({ kind: 'setup', then: run })
+  else if (status === 'locked') openEncryptionDialog({ kind: 'unlock', then: run })
+  else notify('This vault’s encryption keyring can’t be read. See Settings → Encryption.', 'error')
+}
+
+/* ------------------------------------------------------ the open editor */
+
+const flushers = new Set<() => Promise<void>>()
+
+/**
+ * Registered by each editor: write its buffer now. Encrypting or decrypting a
+ * note starts from what is stored, so an edit still waiting on autosave has to
+ * be stored first.
+ */
+export function onFlushRequest(fn: () => Promise<void>): () => void {
+  flushers.add(fn)
+  return () => flushers.delete(fn)
+}
+
+async function flushEditors(): Promise<void> {
+  await Promise.all([...flushers].map((fn) => fn().catch(() => undefined)))
+}
+
+/* ------------------------------------------------- encrypt, decrypt a note */
+
+/** "Encrypt note": set up or unlock first if need be, then ask how. */
+export function encryptNoteFlow(path: string): void {
+  if (isEncrypted(path)) return notify('This note is already encrypted.')
+  whenUnlocked(() => openEncryptionDialog({ kind: 'encrypt-note', path }))
+}
+
+/** Encrypt it, once the dialog has been answered. */
+export async function encryptNow(path: string, dropPlainVersions: boolean): Promise<void> {
+  await flushEditors()
+  await setNoteEncrypted(path, true, { dropPlainVersions })
+}
+
+/** "Remove encryption": confirmed, since it writes plain text that then syncs everywhere. */
+export function decryptNoteFlow(path: string): void {
+  if (!isEncrypted(path)) return notify('This note isn’t encrypted.')
+  const title = getEntry(path)?.title ?? 'this note'
+  whenUnlocked(() =>
+    openConfirm({
+      title: 'Remove encryption?',
+      body: `“${title}” will be saved as plain text, here and on every device it syncs to, and your sync service will be able to read it.`,
+      confirm: 'Remove encryption',
+      onConfirm: async () => {
+        try {
+          await flushEditors()
+          await setNoteEncrypted(path, false)
+          notify('Encryption removed')
+        } catch (e) {
+          notify(explain(e, false), 'error')
+        }
+      },
+    }),
+  )
 }
 
 /** What to tell somebody when a secret did not work. */
@@ -65,6 +104,12 @@ export function explain(e: unknown, usingRecovery: boolean): string {
       return usingRecovery ? `${e.message} It’s 14 groups of 4.` : e.message
     case 'newer-format':
       return 'This vault’s encryption was set up by a newer version of Slate. Update Slate on this device.'
+    case 'locked':
+      return 'The vault is locked. Unlock it and try again.'
+    case 'unknown-key':
+      return 'It was encrypted with a key this password doesn’t open. Setting the password again with your recovery key fixes this (Settings → Encryption).'
+    case 'corrupt':
+      return 'Its encrypted text has been damaged, so it can’t be decrypted. Version history may hold an intact copy.'
     default:
       return e.message
   }

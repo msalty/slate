@@ -45,6 +45,7 @@ import {
   search,
 } from '../core/vault'
 import type { NoteIndexEntry } from '../core/types'
+import { aiMayRead, aiRefusal, aiText, frontMatterText } from '../core/aitext'
 
 /** Is there anywhere to send a question? The composer is absent without one. */
 export function canAsk(): boolean {
@@ -88,6 +89,13 @@ export interface TurnOptions {
    * for the same wrong terms is the one thing that cannot help.
    */
   terms?: string[]
+  /**
+   * Called once the notes to send are chosen and before anything is sent, with
+   * whether any of them is an encrypted note's decrypted text. The answer is
+   * then made from it, so the note it is written into has to be encrypted
+   * first (docs/encryption.md §7): awaited before the answer starts.
+   */
+  onSources?: (decrypted: boolean) => Promise<void> | void
 }
 
 /**
@@ -245,28 +253,44 @@ export function resolvePins(titles: string[], self: string): ResolvedPins {
  */
 type Gathered = AskSource & { path: string; id: number | undefined }
 
-/** Fill the budget with whole notes, best first. */
+/**
+ * Fill the budget with whole notes, best first.
+ *
+ * An encrypted note goes as `aiText` allows: decrypted, or as its front matter
+ * alone, which is counted so the callout can say so.
+ */
 function gather(
   found: NoteIndexEntry[],
   budgetTokens: number,
   limit: number,
-): { sources: Gathered[]; tokens: number } {
+): { sources: Gathered[]; tokens: number; decrypted: boolean; withheld: { locked: number; notAllowed: number } } {
   // Room for the instructions, the conversation so far and the answer itself.
   const room = Math.max(500, Math.floor(budgetTokens * 0.6))
   const sources: Gathered[] = []
   let tokens = 0
+  let decrypted = false
+  const withheld = { locked: 0, notAllowed: 0 }
   for (const entry of found.slice(0, limit)) {
-    const text = getText(entry.path)
-    if (text === undefined) continue
-    const body = text.slice(parseFrontmatter(text).bodyStart).trim()
+    const read = aiText(entry.path)
+    if (read === undefined) continue
+    const text = read.text
+    const body =
+      read.kind === 'withheld'
+        ? frontMatterText(text)
+        : text.slice(parseFrontmatter(text).bodyStart).trim()
+    if (read.kind === 'withheld') {
+      if (read.why === 'locked') withheld.locked++
+      else withheld.notAllowed++
+    }
     if (!body) continue
+    if (read.kind === 'decrypted') decrypted = true
     const cost = estimateTokens(body) + 8
     if (sources.length && tokens + cost > room) break
     const { path, title } = entry
     sources.push({ title, cite: linkNameFor(path), body, path, id: noteId(path) })
     tokens += cost
   }
-  return { sources, tokens }
+  return { sources, tokens, decrypted, withheld }
 }
 
 /**
@@ -284,6 +308,9 @@ export async function askTurn(
   opts: TurnOptions = {},
 ): Promise<TurnResult> {
   const ai = settings.value.ai
+  // An encrypted conversation is itself sent, as its history.
+  const self = aiMayRead(selfPath)
+  if (self !== 'yes') throw new LlmError(aiRefusal(self).replace('This note', 'This conversation'))
   const limit = Math.max(1, ai.notesPerQuestion || 6)
   const history = historyFor(readTurns(noteText))
   const pins = resolvePins(pinsOf(noteText), selfPath)
@@ -321,7 +348,12 @@ export async function askTurn(
    * that they sit at the top of the material, where a model reading a long
    * prompt is most likely to use them.
    */
-  const { sources, tokens } = gather([...pins.entries, ...found], ai.contextTokens, limit)
+  const { sources, tokens, decrypted, withheld } = gather(
+    [...pins.entries, ...found],
+    ai.contextTokens,
+    limit,
+  )
+  await opts.onSources?.(decrypted)
 
   const sentPaths = new Set(sources.map((s) => s.path))
   const pinsSent = pins.entries.filter((e) => sentPaths.has(e.path))
@@ -385,6 +417,7 @@ export async function askTurn(
       pinsSkipped: pins.entries.length - pinsSent.length,
       citedNotRead: unread.filter((t) => !!resolveLink(t)),
       citedNotFound: unread.filter((t) => !resolveLink(t)),
+      ...(withheld.locked || withheld.notAllowed ? { encryptedWithheld: withheld } : {}),
     },
   }
 }

@@ -23,6 +23,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { signal } from '@preact/signals'
 import { EditorView } from '@codemirror/view'
 import { askTurn, searchesAnything } from '../app/ask'
+import { encryptNow } from './encryptionUi'
 import {
   dropLastTurn,
   lastTurn,
@@ -39,7 +40,7 @@ import {
 import { setFrontmatterKey } from '../core/markdown'
 import { isConfigured } from '../core/llm'
 import { settings } from '../core/settings'
-import { linkNameFor, resolveLink } from '../core/vault'
+import { isEncrypted, linkNameFor, resolveLink } from '../core/vault'
 import { openMenu, type MenuItem } from './Menu'
 import { openNotePicker } from './pickNote'
 import { openPrompt } from './PromptDialog'
@@ -354,6 +355,16 @@ export function Composer({ getView, text, path }: ComposerProps) {
         terms: opts.terms,
         signal: controller.signal,
         onStatus: setStatus,
+        /*
+         * An answer drawn from decrypted notes is a secret too: the
+         * conversation is encrypted before a word of it is written
+         * (docs/encryption.md §7).
+         */
+        onSources: async (decrypted) => {
+          if (!decrypted || isEncrypted(path)) return
+          await encryptNow(path, false)
+          notify('This conversation is now encrypted, as its answers draw on encrypted notes.')
+        },
         onChunk: (c) => {
           streamed += c
           paint(streamed)

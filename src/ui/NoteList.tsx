@@ -60,6 +60,7 @@ import { TasksPanel } from './RightRail'
 import { canSummarise, openSummary } from './SummaryDialog'
 import { openAsk } from './AskDialog'
 import { canAsk } from '../app/ask'
+import { decryptNoteFlow, encryptNoteFlow } from './encryptionUi'
 import { openMenu, useLongPress, type MenuItem } from './Menu'
 import { SwipeRow, type SwipeAction } from './SwipeRow'
 import { Highlight } from './Highlight'
@@ -67,7 +68,7 @@ import { openPrompt } from './PromptDialog'
 import { movedNotice, noteDragProps } from './dragNote'
 import { layoutMode, toggleSidebar } from './layout'
 import { MobileScopeBar } from './Mobile'
-import { IconImage, IconNewNote, IconPin, IconPlus, IconSearch, IconSidebar, IconClose, IconDots } from './Icons'
+import { IconImage, IconLock, IconNewNote, IconPin, IconPlus, IconSearch, IconSidebar, IconClose, IconDots } from './Icons'
 import { settings, update } from '../core/settings'
 import { newNoteInFolder } from './EditorPane'
 import { canShareFiles, shareNote } from './shareNote'
@@ -127,6 +128,8 @@ function NoteRow({ entry }: { entry: NoteIndexEntry }) {
           <span class="note-row-excerpt">
             {snippet ? (
               <Highlight text={snippet} terms={hl} />
+            ) : entry.encrypted === 'sealed' ? (
+              'Encrypted note'
             ) : (
               entry.excerpt || 'No additional text'
             )}
@@ -135,6 +138,7 @@ function NoteRow({ entry }: { entry: NoteIndexEntry }) {
       </span>
       <span class="note-row-badges">
         {entry.pinned && <IconPin />}
+        {entry.encrypted && <IconLock aria-label="Encrypted" />}
         {!thumb && entry.embeds.length > 0 && <IconImage />}
       </span>
       {thumb && <img class="note-row-thumb" src={thumb} alt="" loading="lazy" />}
@@ -304,6 +308,13 @@ export function noteMenu(entry: NoteIndexEntry): MenuItem[] {
               openNote(await createNote(entry.folder, `${entry.title} copy`, f.text ?? ''))
             },
           },
+        ]),
+    ...(imported
+      ? []
+      : [
+          entry.encrypted
+            ? { label: 'Remove encryption…', separated: true, onSelect: () => decryptNoteFlow(entry.path) }
+            : { label: 'Encrypt…', separated: true, onSelect: () => encryptNoteFlow(entry.path) },
         ]),
     {
       /*

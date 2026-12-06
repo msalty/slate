@@ -79,6 +79,13 @@ export interface AiSettings {
    * produces a better answer from the best eight.
    */
   notesPerQuestion: number
+  /**
+   * Whether Ask, Summarise and Transform may read encrypted notes while the
+   * vault is unlocked, and so send their decrypted text to the provider
+   * (docs/encryption.md §7). Off by default, and device-local like the rest of
+   * these: sending secrets to a third party is a choice made per device.
+   */
+  sendDecrypted?: boolean
 }
 
 /** What a given request needs the model to be able to do. */

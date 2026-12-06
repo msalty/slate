@@ -16,11 +16,12 @@ import {
   prepareNewRecoveryKey,
   unlockVault,
 } from '../core/encryption'
+import { getEntry } from '../core/vault'
 import { activeVault } from '../core/vaults'
 import { IconClose } from './Icons'
 import { claimEscape, useModalLayer } from './modal'
 import { notify } from './state'
-import { encryptionDialog, explain, passwordStrength } from './encryptionUi'
+import { encryptNow, encryptionDialog, explain, passwordStrength } from './encryptionUi'
 
 export function EncryptionDialog() {
   const mode = encryptionDialog.value
@@ -41,6 +42,7 @@ export function EncryptionDialog() {
     unlock: 'Unlock vault',
     'change-password': 'Change encryption password',
     'new-recovery': 'New recovery key',
+    'encrypt-note': 'Encrypt note',
   }[mode.kind]
 
   return (
@@ -60,12 +62,13 @@ export function EncryptionDialog() {
             <IconClose />
           </button>
         </div>
-        {mode.kind === 'setup' && <Setup key="setup" close={close} />}
+        {mode.kind === 'setup' && <Setup key="setup" close={close} then={mode.then} />}
         {mode.kind === 'unlock' && <Unlock key="unlock" close={close} then={mode.then} />}
         {mode.kind === 'change-password' && (
           <ChangePassword key="change" close={close} useRecovery={!!mode.useRecovery} />
         )}
         {mode.kind === 'new-recovery' && <NewRecovery key="recovery" close={close} />}
+        {mode.kind === 'encrypt-note' && <EncryptNote key={mode.path} close={close} path={mode.path} />}
       </div>
     </div>
   )
@@ -197,6 +200,8 @@ function SaveRecoveryKey(props: {
   intro: string
   done: string
   close: () => void
+  /** What setup was started for, carried on once it is done. */
+  then?: () => void
 }) {
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
@@ -236,6 +241,7 @@ function SaveRecoveryKey(props: {
       await props.pending.finish()
       notify(props.done)
       props.close()
+      props.then?.()
     } catch (e) {
       setProblem(explain(e, false))
       setBusy(false)
@@ -292,7 +298,7 @@ function SaveRecoveryKey(props: {
 
 /* ------------------------------------------------------------------ modes */
 
-function Setup({ close }: Close) {
+function Setup({ close, then }: Close & { then?: () => void }) {
   const [pw, setPw] = useState('')
   const [again, setAgain] = useState('')
   const [busy, setBusy] = useState(false)
@@ -306,6 +312,7 @@ function Setup({ close }: Close) {
         intro="This is your recovery key. If you ever forget your password, it is the only other way into your encrypted notes."
         done="Encryption is set up, and the vault is unlocked."
         close={close}
+        then={then}
       />
     )
   }
@@ -515,6 +522,84 @@ function NewRecovery({ close }: Close) {
         </button>
         <button class="btn btn-primary" disabled={!current || busy} onClick={() => void go()}>
           {busy ? 'Checking…' : 'Continue'}
+        </button>
+      </div>
+    </>
+  )
+}
+
+/* ---------------------------------------------------------- encrypt a note */
+
+const TOLD_KEY = 'slate:enc-history-told'
+
+/**
+ * Encrypt one note: what it does, and the one choice there is to make, which
+ * is whether this device's plain-text history of it goes too (§8.4). The sync
+ * service's own history is out of Slate's reach, and the first time this
+ * dialog opens it says so.
+ */
+function EncryptNote({ close, path }: Close & { path: string }) {
+  const [drop, setDrop] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState('')
+  const [firstTime] = useState(() => {
+    try {
+      return localStorage.getItem(TOLD_KEY) !== '1'
+    } catch {
+      return false
+    }
+  })
+  const ref = useAutofocus<HTMLButtonElement>()
+  const title = getEntry(path)?.title ?? 'This note'
+
+  const go = async () => {
+    if (busy) return
+    setBusy(true)
+    setProblem('')
+    try {
+      await encryptNow(path, drop)
+      try {
+        localStorage.setItem(TOLD_KEY, '1')
+      } catch {
+        // Told again next time, which is harmless.
+      }
+      close()
+      notify('Encrypted. Its properties stay readable.')
+    } catch (e) {
+      setProblem(explain(e, false))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <div class="dialog-body">
+        <p class="enc-text">
+          <strong>{title}</strong> will be stored and synced encrypted. Its properties — tags,
+          aliases, dates — stay readable so it can still be found, and so does its name.
+        </p>
+        <label class="check">
+          <input type="checkbox" checked={drop} onChange={(e) => setDrop((e.target as HTMLInputElement).checked)} />
+          <span>
+            Delete its earlier versions on this device
+            <small>Version history keeps copies of the note as it was, and those aren’t encrypted.</small>
+          </span>
+        </label>
+        {firstTime && (
+          <div class="callout">
+            Copies made before now aren’t affected: your sync service may keep its own history of
+            the file (Google Drive and Nextcloud both do), and Slate can’t reach that.
+          </div>
+        )}
+        <Problem text={problem} />
+      </div>
+      <div class="dialog-foot">
+        <span style={{ flex: 1 }} />
+        <button class="btn" onClick={close}>
+          Cancel
+        </button>
+        <button ref={ref} class="btn btn-primary" disabled={busy} onClick={() => void go()}>
+          {busy ? 'Encrypting…' : 'Encrypt'}
         </button>
       </div>
     </>

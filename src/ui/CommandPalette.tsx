@@ -61,7 +61,7 @@ import { askAboutNote, openAsk } from './AskDialog'
 import { canAsk } from '../app/ask'
 import { claimEscape, useModalLayer } from './modal'
 import { encryptionStatus, lockVault } from '../core/encryption'
-import { encryptionOffered, openEncryptionDialog } from './encryptionUi'
+import { decryptNoteFlow, encryptNoteFlow, openEncryptionDialog } from './encryptionUi'
 
 interface Cmd {
   id: string
@@ -338,7 +338,14 @@ export function CommandPalette() {
        * The padlock is in the sidebar, which a compact layout hides; the
        * palette is everywhere. One row for whichever way the lock can go.
        */
-      ...(!encryptionOffered.value || encryptionStatus.value === 'unreadable'
+      ...(openEntry && !openEntry.source
+        ? [
+            openEntry.encrypted
+              ? { id: 'enc-note-off', label: 'Remove encryption from this note…', run: () => decryptNoteFlow(openEntry.path) }
+              : { id: 'enc-note', label: 'Encrypt this note…', run: () => encryptNoteFlow(openEntry.path) },
+          ]
+        : []),
+      ...(encryptionStatus.value === 'unreadable'
         ? []
         : encryptionStatus.value === 'off'
           ? [{ id: 'enc-setup', label: 'Set up encryption…', run: () => openEncryptionDialog({ kind: 'setup' }) }]
@@ -458,6 +465,8 @@ export function CommandPalette() {
       folderName.value,
       vaults.value,
       activeVaultId.value,
+      encryptionStatus.value,
+      openEntry?.encrypted,
     ],
   )
 

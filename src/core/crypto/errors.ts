@@ -22,6 +22,8 @@ export type EncryptionErrorCode =
   | 'corrupt'
   /** A request the format rules refuse, such as encrypting the front matter. */
   | 'not-allowed'
+  /** Needs the vault unlocked: reading or changing an encrypted body while locked. */
+  | 'locked'
 
 export class EncryptionError extends Error {
   constructor(

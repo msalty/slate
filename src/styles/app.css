@@ -4039,3 +4039,15 @@ button.property-kind:hover {
 .vault-lock[data-unlocked='1'] {
   color: var(--accent);
 }
+
+/* An encrypted note: its padlock by the title, and the panel standing in for
+   its body while it can't be read (docs/encryption.md §9). */
+.note-enc {
+  color: var(--text-faint);
+}
+.note-enc[data-open='1'] {
+  color: var(--accent);
+}
+.sealed-card {
+  margin-top: 10vh;
+}

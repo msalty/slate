@@ -27,7 +27,8 @@ import {
   verdict,
 } from '../core/transform'
 import { activeEditor } from '../editor/context'
-import { notify } from './state'
+import { aiMayRead, aiRefusal } from '../core/aitext'
+import { activePath, notify } from './state'
 import { IconClose } from './Icons'
 import { claimEscape, useModalLayer } from './modal'
 
@@ -61,6 +62,12 @@ export function openTransform(): boolean {
    * still lets you select) was rewritten all the same, and on an import that
    * edit is a conflict copy on the importer's next run.
    */
+  // An encrypted note's passage is its decrypted text (docs/encryption.md §7).
+  const may = activePath.value ? aiMayRead(activePath.value) : 'yes'
+  if (may !== 'yes') {
+    notify(aiRefusal(may), 'error')
+    return false
+  }
   if (view.state.readOnly) {
     notify('This note is read-only, so nothing in it can be changed', 'error')
     return false

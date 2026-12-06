@@ -6,7 +6,7 @@
 import { encryptionStatus, keyringState, lockVault, setStayUnlocked, vaultKeys } from '../core/encryption'
 import { settings, update } from '../core/settings'
 import { IconLock, IconLockOpen, IconWarn } from './Icons'
-import { encryptionPreview, explain, openEncryptionDialog } from './encryptionUi'
+import { explain, openEncryptionDialog } from './encryptionUi'
 
 const AUTO_LOCK: Array<[number, string]> = [
   [5, 'After 5 minutes'],
@@ -41,13 +41,10 @@ export function EncryptionCard() {
           encrypted before they leave this device, so your sync service only ever holds the
           encrypted text.
         </p>
-        {encryptionPreview.value && (
-          <div class="callout">
-            <strong>Preview.</strong> Encrypting notes arrives in the next update. Until then,
-            setting up encryption creates the password, the recovery key and the recovery kit, and
-            encrypts nothing.
-          </div>
-        )}
+        <p class="enc-text">
+          Setting it up encrypts nothing by itself: choose <em>Encrypt note</em> from a note’s menu
+          or the command palette for each note you want kept private.
+        </p>
         <div class="enc-actions">
           <button class="btn btn-primary" onClick={() => openEncryptionDialog({ kind: 'setup' })}>
             Set up encryption…

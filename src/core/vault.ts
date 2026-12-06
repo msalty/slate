@@ -30,6 +30,7 @@ import {
 import {
   allFiles,
   deleteFileRow as dbDeleteFileRow,
+  deleteVersions,
   getFile,
   getFiles,
   putFile as dbPutFile,
@@ -68,6 +69,23 @@ import {
   pendingDeviceRecord,
   writerFor,
 } from './devices'
+import {
+  connectVault,
+  failureFor,
+  forget as forgetPlain,
+  isSealed,
+  isSealedText,
+  lockedError,
+  openNow,
+  plainFor,
+  remember as rememberPlain,
+  requestOpen,
+  sealText,
+  vaultKeys,
+  viewOf,
+} from './sealed'
+import { EncryptionError } from './crypto/errors'
+import { encryptNote } from './crypto/note'
 import {
   buildSearchIndexSlice,
   dropNote as dropFromSearchIndex,
@@ -112,6 +130,18 @@ const indexMap = new Map<string, NoteIndexEntry>()
 function bump() {
   revision.value = revision.value + 1
 }
+
+/*
+ * Encrypted notes decrypted in the background are indexed again from what they
+ * say, the way a note pulled in by sync would be. See core/sealed.ts.
+ */
+connectVault(
+  (path) => files.get(path),
+  (paths) => {
+    for (const p of paths) reindex(p)
+    bump()
+  },
+)
 
 /*
  * How many files are waiting to be pushed, kept as a running total.
@@ -503,7 +533,12 @@ function owner(
 
 function buildEntry(f: VaultFile): NoteIndexEntry | undefined {
   if (f.kind !== 'note' || f.deleted) return undefined
-  const text = f.text ?? ''
+  /*
+   * An encrypted note is indexed from its view: what its body says while that
+   * is known, and its front matter alone otherwise (docs/encryption.md §5.1).
+   */
+  const sealed = isSealed(f)
+  const text = sealed ? viewOf(f) : (f.text ?? '')
   const fm = parseFrontmatter(text)
   const tags = new Set(scanTags(text))
   const fmTags = fm.data.tags
@@ -574,6 +609,7 @@ function buildEntry(f: VaultFile): NoteIndexEntry | undefined {
     ...owner(fm.data),
     hasTasks: raw.length > 0,
     ...(tasksHidden(fm.data) ? { hideTasks: true } : {}),
+    ...(sealed ? { encrypted: plainFor(f) === undefined ? ('sealed' as const) : ('open' as const) } : {}),
     tasks: raw.map((t) => ({
       id: `${f.path}:${t.line}`,
       path: f.path,
@@ -593,6 +629,7 @@ function buildEntry(f: VaultFile): NoteIndexEntry | undefined {
 function reindex(path: string) {
   const f = files.get(path)
   const e = f ? buildEntry(f) : undefined
+  if (e?.encrypted === 'sealed' && !failureFor(f!)) requestOpen(path)
   if (e) {
     indexMap.set(path, e)
     // The search index follows the note index exactly, so that every path one
@@ -610,6 +647,7 @@ function reindexAll() {
   for (const f of files.values()) {
     const e = buildEntry(f)
     if (e) indexMap.set(f.path, e)
+    if (e?.encrypted === 'sealed' && !failureFor(f)) requestOpen(f.path)
   }
   // A whole vault arriving at once is cheaper to index again from nothing than
   // to fold in a note at a time — and cheapest of all not to, until asked.
@@ -623,7 +661,7 @@ function reindexAll() {
  * finds notes by it, so it has to be indexed alongside the body it isn't in.
  */
 function searchableText(entry: NoteIndexEntry, f: VaultFile | undefined): string {
-  return `${entry.title}\n${f?.text ?? ''}`
+  return `${entry.title}\n${f ? viewOf(f) : ''}`
 }
 
 /**
@@ -1205,8 +1243,14 @@ function inheritedSync(path: string): Pick<VaultFile, 'sync' | 'folder'> {
   return { sync: was.sync, folder: was.folder }
 }
 
+/**
+ * A note's text as it reads: for an encrypted note, the decrypted text while
+ * the vault is unlocked and its front matter alone while it is locked. What is
+ * stored is `getRaw(path).text`.
+ */
 export function getText(path: string): string | undefined {
-  return files.get(path)?.text
+  const f = files.get(path)
+  return f && f.text !== undefined ? viewOf(f) : undefined
 }
 
 export function exists(path: string): boolean {
@@ -1506,9 +1550,164 @@ function folderKey(dir: string): string {
   return `\u0000folder:${dir}`
 }
 
-/** Save note text. Called from the editor's debounced autosave. */
-export async function saveNote(path: string, text: string): Promise<void> {
-  await editNote(path, () => text, { revive: true })
+/**
+ * Save note text. Called from the editor's debounced autosave.
+ *
+ * `sealed` says the text is an encrypted note's decrypted body, which the
+ * editor knows and the vault, for a note deleted elsewhere in the meantime,
+ * might not: it is then encrypted whatever is stored.
+ */
+export async function saveNote(path: string, text: string, opts: { sealed?: boolean } = {}): Promise<void> {
+  await editNote(path, () => text, { revive: true, sealed: opts.sealed })
+}
+
+/* ------------------------------------------------------- encrypted notes */
+
+/**
+ * How a writer sees a note, and so how what it hands back is stored
+ * (docs/encryption.md §5.3):
+ *
+ * - `plain`: not encrypted. Stored as handed back.
+ * - `open`: encrypted, and decrypted for the writer. Encrypted again, with a
+ *   fresh nonce under the current key, before it is stored.
+ * - `sealed`: encrypted, and not readable now: the vault is locked, or the
+ *   body will not decrypt. The writer is handed the stored text, and may change
+ *   its front matter and nothing else.
+ */
+interface WriteView {
+  mode: 'plain' | 'open' | 'sealed'
+  text: string
+}
+
+async function writeView(f: VaultFile): Promise<WriteView> {
+  const stored = f.text ?? ''
+  if (!isSealed(f)) return { mode: 'plain', text: stored }
+  if (vaultKeys.peek()) {
+    try {
+      return { mode: 'open', text: await openNow(f) }
+    } catch {
+      // Damaged: treated as locked, so its properties can still be edited.
+    }
+  }
+  return { mode: 'sealed', text: stored }
+}
+
+/**
+ * The body, for telling whether a locked write touched it. Whitespace around
+ * it does not count: adding the first property puts a blank line after the
+ * new front matter, and that is not a change to what is encrypted.
+ */
+function bodyOf(text: string): string {
+  return text.slice(parseFrontmatter(text).bodyStart).trim()
+}
+
+/**
+ * What to store for `text`, handed back by a writer that was shown `view`.
+ * Throws `EncryptionError` for a change that would need the vault unlocked.
+ */
+async function toStore(view: WriteView, text: string, sealed = false): Promise<string> {
+  switch (view.mode) {
+    case 'plain':
+      return sealed ? sealText(text) : text
+    case 'open':
+      // Text that is already encrypted (an old version restored) is kept as it is.
+      return sealText(text)
+    case 'sealed':
+      if (bodyOf(text) !== bodyOf(view.text)) throw lockedError()
+      return text
+  }
+}
+
+/** The decrypted text to remember for what was stored, if it is an encrypted note. */
+function plainOf(view: WriteView, text: string, stored: string, sealed = false): string | undefined {
+  if (stored === text || !isSealedText(stored)) return undefined
+  return view.mode === 'open' || sealed ? text : undefined
+}
+
+/**
+ * Encrypt a note's body, or decrypt it for good. Resolves to whether anything
+ * changed. Encrypting needs the vault unlocked; so does decrypting, which
+ * throws `locked` otherwise.
+ *
+ * `dropPlainVersions` deletes the plain-text copies of the note kept in this
+ * device's version history, which encrypting does not otherwise touch (§8.4).
+ */
+export async function setNoteEncrypted(
+  path: string,
+  on: boolean,
+  opts: { dropPlainVersions?: boolean } = {},
+): Promise<boolean> {
+  const changed = await withPathLock(path, async () => {
+    const f = files.get(path)
+    if (!f || f.deleted || f.kind !== 'note') return false
+    const stored = f.text ?? ''
+    if (isSealed(f) === on) return false
+    const keys = vaultKeys.peek()
+    if (!keys) throw lockedError()
+    const plainText = on ? stored : await openNow(f)
+    const text = on ? await encryptNote(stored, keys) : plainText
+    const hash = await hashText(text)
+    await pushVersion({
+      path,
+      at: Date.now(),
+      text: stored,
+      hash: f.hash,
+      reason: 'edit',
+      device: localDeviceName(),
+    })
+    await writeFile({ ...f, text, hash, size: text.length, mtime: Date.now(), dirty: true })
+    if (on) rememberPlain(path, hash, plainText)
+    else forgetPlain(path)
+    reindex(path)
+    bump()
+    return true
+  })
+  if (changed && on && opts.dropPlainVersions) {
+    await deleteVersions(path, (v) => !isSealedText(v.text))
+  }
+  return changed
+}
+
+/**
+ * The decrypted text of an encrypted note, now: from memory if it has been
+ * decrypted, otherwise decrypted here. Throws `locked` while locked, and the
+ * decryption's own error for a body that will not decrypt.
+ */
+export async function openNote(path: string): Promise<string> {
+  const f = files.get(path)
+  if (!f || !isSealed(f)) return f?.text ?? ''
+  const text = await openNow(f)
+  // Indexed from it now, rather than when the background queue reaches it.
+  if (indexMap.get(path)?.encrypted === 'sealed' && files.get(path) === f) {
+    reindex(path)
+    bump()
+  }
+  return text
+}
+
+/** Whether a note is stored encrypted. */
+export function isEncrypted(path: string): boolean {
+  return isSealed(files.get(path))
+}
+
+/** Why an encrypted note will not decrypt, while unlocked. */
+export function encryptionFailure(path: string): EncryptionError | undefined {
+  const f = files.get(path)
+  return f ? failureFor(f) : undefined
+}
+
+/**
+ * Index every encrypted note again: called when the vault locks or unlocks,
+ * so each is read from its locked view, or queued to be decrypted.
+ */
+export function reviewEncrypted(): void {
+  let any = false
+  for (const f of files.values()) {
+    if (!isSealed(f)) continue
+    reindex(f.path)
+    any = true
+  }
+  if (any) bump()
 }
 
 /**
@@ -1534,15 +1733,25 @@ export async function editNote(
    * another device in the meantime is the newer truth; ticking a task on it
    * used to bring the note back, here and then everywhere.
    */
-  opts: { revive?: boolean } = {},
+  opts: {
+    revive?: boolean
+    /** The text handed back is an encrypted note's: see `saveNote`. */
+    sealed?: boolean
+  } = {},
 ): Promise<boolean> {
   let edited = false
   const plan = await withPathLock(path, async () => {
     const f = files.get(path)
     if (!f || (f.deleted && !opts.revive)) return undefined
-    const text = edit(f.text ?? '')
-    if (text === undefined) return undefined
+    // Decrypted for the writer, and encrypted again below: see `WriteView`.
+    const view = await writeView(f)
+    const handed = edit(view.text)
+    if (handed === undefined) return undefined
     edited = true
+    if (handed === view.text && !(opts.sealed && view.mode === 'plain' && !isSealedText(handed))) {
+      return undefined
+    }
+    const text = await toStore(view, handed, opts.sealed)
     if (f.text === text) return undefined
     const hash = await hashText(text)
     if (hash === f.hash) return undefined
@@ -1571,6 +1780,8 @@ export async function editNote(
     const renames = f.deleted || mayRename(f.text, text)
     const plan = renames ? planChange({ arrivals: [next] }) : undefined
     await writeFile(next)
+    const plain = plainOf(view, handed, text, opts.sealed)
+    if (plain !== undefined) rememberPlain(path, hash, plain)
     reindex(path)
     bump()
     return plan
@@ -2167,8 +2378,10 @@ function planReferences(change: Change, after = afterState(change)): Plan {
   const planned = new Map<string, Planned>()
   for (const f of files.values()) {
     if (f.kind !== 'note' || f.deleted || !f.text) continue
-    const text = rewrite(f.path, f.text)
-    if (text !== undefined) planned.set(f.path, { was: f.text, text })
+    // What the note says: an encrypted note's links are in its decrypted body.
+    const was = viewOf(f)
+    const text = rewrite(f.path, was)
+    if (text !== undefined) planned.set(f.path, { was, text })
   }
   return { notes: planned, rewrite }
 }
@@ -2195,7 +2408,12 @@ async function writePlanned(
     let { was, text } = first
     // Bounded, so a note being rewritten continuously cannot hold this forever.
     for (let tries = 0; tries < 8; tries++) {
-      const hash = await hashText(text)
+      /*
+       * Hashed before the lock, for a plain note, so the lock is held for as
+       * short a time as it can be. An encrypted note is encrypted under the
+       * lock instead: what it stores depends on its body as it is then.
+       */
+      const plainHash = isSealed(files.get(at)) ? undefined : await hashText(text)
       // Checked, written and made durable under the note's lock, one note at a time.
       const done = await withPathLock(at, async () => {
         const f = files.get(at)
@@ -2212,20 +2430,46 @@ async function writePlanned(
          * refreshes, rather than by parsing each note in the plan again.
          */
         if (indexMap.get(at)?.source !== undefined) return true
-        if (f.text !== was) return false
-        await writeFile({ ...f, text, hash, size: text.length, mtime: Date.now(), dirty: true })
+        if (viewOf(f) !== was) return false
+        const open = plainFor(f) !== undefined
+        let stored = text
+        let hash = plainHash
+        if (isSealed(f) || hash === undefined) {
+          try {
+            stored = await storedFromView(f, text)
+          } catch {
+            // Locked while this ran: the note keeps its links, as one locked throughout would.
+            return true
+          }
+          hash = await hashText(stored)
+        }
+        await writeFile({ ...f, text: stored, hash, size: stored.length, mtime: Date.now(), dirty: true })
+        if (open) rememberPlain(at, hash, text)
         reindex(at)
         wrote = true
         return true
       })
       if (done) break
-      was = files.get(at)?.text ?? ''
+      const now = files.get(at)
+      was = now ? viewOf(now) : ''
       const again = plan.rewrite(path, was)
       if (again === undefined) break
       text = again
     }
   }
   if (wrote) bump()
+}
+
+/**
+ * What to store for a note whose view (`viewOf`) is now `text`: encrypted
+ * again if it was decrypted, and for one that is not, the new front matter
+ * over the body as stored. Only ever called holding the note's lock.
+ */
+async function storedFromView(f: VaultFile, text: string): Promise<string> {
+  if (!isSealed(f)) return text
+  if (plainFor(f) !== undefined) return sealText(text)
+  const stored = f.text ?? ''
+  return text + stored.slice(viewOf(f).length)
 }
 
 /**
@@ -2699,7 +2943,7 @@ export function search(query: string, limit = 200): SearchHit[] {
   const hits: SearchHit[] = []
   for (const e of searchScope(terms)) {
     const f = files.get(e.path)
-    const text = f?.text ?? ''
+    const text = f ? viewOf(f) : ''
     const body = text.toLowerCase()
     const title = e.title.toLowerCase()
     let score = 0
@@ -2938,7 +3182,8 @@ async function editTaskLine(
     const t = scanTasks(l)[0]
     return t && stripInline(t.text)
   }
-  const now = files.get(path)?.text?.split('\n')[line]
+  const f = files.get(path)
+  const now = f?.text === undefined ? undefined : viewOf(f).split('\n')[line]
   if (now === undefined) return false
   if (expect !== undefined && shown(now) !== expect) return false
   return editNote(path, (text) => {

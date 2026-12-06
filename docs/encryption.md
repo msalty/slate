@@ -4,11 +4,11 @@ A specification for encrypting the bodies of notes, or selections within them,
 under one secret per vault — without giving up searchable front matter, and
 without making the notes depend on Slate to be read again.
 
-Status: **phase 2 built** (the crypto core, then setup, unlock and lock, §13).
-Nothing is encrypted yet, so the interface is behind a preview switch: open
-Slate with `?preview=encryption` to show it (remembered on that device;
-`?preview=off` hides it again). A vault that already has a keyring shows it
-regardless.
+Status: **phase 3 built** (the crypto core; setup, unlock and lock; whole-note
+encryption, §13). Encryption is offered in the interface: Settings →
+Encryption, and *Encrypt this note…* in the command palette and the note menus.
+Selections (phase 4) and the sync, history and key-rotation work of phase 5 are
+still to come; until then, see the notes marked *Until phase 5* below.
 
 ---
 
@@ -409,6 +409,23 @@ The editor never writes its buffer directly. When it saves an encrypted note,
 the buffer (plaintext) goes through the same encrypt-on-write step. A pending
 debounced save is flushed, encrypted, *before* the vault locks.
 
+As built (`src/core/sealed.ts`, `src/core/vault.ts`): a writer is handed the
+note's view (§5.1), never the stored text, and what it hands back is stored
+according to what it was handed:
+
+- **Plain note:** stored as returned.
+- **Encrypted, unlocked:** encrypted under the current key with a fresh nonce
+  and stored; the plaintext is remembered so nothing decrypts it again. Text
+  handed back already encrypted (restoring an old version) is stored as it is.
+- **Encrypted, locked or undecryptable:** the writer saw front matter only. If
+  the body it hands back is empty (ignoring whitespace, since adding a property
+  leaves a blank line), the new front matter is stored above the old fence.
+  Anything else is refused with `EncryptionError('locked')`.
+
+The editor's save carries a `sealed` flag, so a buffer revived after its note
+was deleted elsewhere is still stored encrypted. Plain notes keep hashing
+outside the per-path write lock, so encryption costs them nothing.
+
 ---
 
 ## 6. Unlock, lock, auto-lock
@@ -473,6 +490,16 @@ built from any decrypted content is saved as an encrypted note. Otherwise asking
 Vision features (OCR, transcription) read attachments, which this spec does not
 encrypt (§10), so they are unaffected.
 
+As built (`src/core/aitext.ts`): every AI feature reads a note through one
+function, which gives the plaintext of a plain note, the decrypted text of an
+encrypted note when the switch is on and the vault unlocked, and otherwise the
+front matter only. Ask's sources callout counts the encrypted notes that were
+left out, separately for "locked" and "the switch is off". A conversation that
+draws on decrypted text is encrypted before the answer starts to stream, and a
+summary built from decrypted text is saved encrypted. Transform and "Ask about
+this note" on an encrypted note the AI may not read are refused, pointing to
+the setting or to unlock. Inline secrets come with phase 4.
+
 ---
 
 ## 8. Sync, history and the rest of Slate
@@ -494,6 +521,10 @@ changes every byte on every save.
 Keeping each token on one line (§4.1) is the backstop: even a merge that
 somehow ran on ciphertext could not produce a spliced token, only a conflict.
 
+*Until phase 5:* the merge does not decrypt yet, so an encrypted note edited on
+two devices between syncs always keeps a conflict copy, even while unlocked. A
+note arriving from sync is decrypted and indexed like any other.
+
 `rebase.ts`, which folds an incoming change into an open editor buffer, only
 ever sees an encrypted note while unlocked (the editor shows the locked panel
 otherwise), so it decrypts the incoming side first.
@@ -505,6 +536,9 @@ versions are ciphertext. Viewing or diffing one needs the vault unlocked.
 Restoring writes the old ciphertext back, still under the key it was made with,
 which is why old keys are never removed (§3.4). The next edit re-encrypts it
 under the current key.
+
+*Until phase 5:* restoring works, but the history view shows an encrypted
+version's ciphertext rather than decrypting it.
 
 ### 8.3 Index-derived features
 
@@ -540,6 +574,8 @@ syncs everywhere. It asks for confirmation.
   Share its decrypted text?"). Locked, Share is disabled for it.
 - **Inline secrets** are never revealed by copying the surrounding text. Copying
   a line copies the token; the secret has its own Copy button (§9).
+
+Share and Print for whole encrypted notes were built in phase 3, as above.
 
 ---
 
@@ -646,7 +682,7 @@ What an unlock costs:
 | Step | Cost |
 | --- | --- |
 | Argon2id | about a second, once per unlock, by design |
-| Decrypting every encrypted note | AES-GCM is native and fast. Expected well under a second even for a thousand encrypted notes; phase 3 measures it |
+| Decrypting every encrypted note | AES-GCM is native and fast. Measured in phase 3 (`encryptednotes.test.ts`): unlocking a vault of 1,000 encrypted notes, decrypting all of them and rebuilding their entries took about a third of a second, Argon2id aside |
 | Rebuilding their index entries | the same work as a sync that pulled those notes in |
 | Adding them to the search index (large vaults only) | `indexNote` per note, the same call an edit makes |
 
@@ -677,16 +713,16 @@ breaks that rule.
 2. **Setup, unlock and lock**, **done**: settings UI, the padlock, auto-lock,
    stay unlocked, cross-window keys, recovery kit files
    (`src/core/encryption.ts`, `src/ui/Encryption*.tsx`, `src/ui/VaultLock.tsx`).
-   Behind the preview switch (Status, above).
-3. **Whole-note encryption:** structure and search views, `editNote` choke
-   point, editor locked panel, note list, search, the AI switch and sticky
-   outputs.
+3. **Whole-note encryption**, **done**: structure and search views, `editNote`
+   choke point, editor locked panel, note list, search, the AI switch and
+   sticky outputs (`src/core/sealed.ts`, `src/core/aitext.ts`). Share and print
+   of whole notes, from phase 5, came with it.
 4. **Selections:** inline tokens, chips, the reveal/copy/edit dialog, masked
    snippets.
-5. **The rest of Slate:** sync merge and rebase, version history, rename,
-   share, print, pop-outs, key rotation.
+5. **The rest of Slate:** sync merge and rebase, version history, the rename
+   dialog's unlock offer, pop-outs, key rotation.
 
-Each phase ships on its own; encryption is not offered in the interface until
+Each phase ships on its own. Encryption has been offered in the interface since
 phase 3.
 
 ---

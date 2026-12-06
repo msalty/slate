@@ -22,8 +22,8 @@ import { apply, BUILD_ID, check, reinstall, updateReady } from '../app/update'
 import { IconClose, IconWarn } from './Icons'
 import { FolderCard } from './FolderCard'
 import { VaultsCard } from './VaultsCard'
+import { encryptionStatus } from '../core/encryption'
 import { EncryptionCard } from './EncryptionCard'
-import { encryptionOffered } from './encryptionUi'
 import { vaults } from '../core/vaults'
 import { createFolder } from '../core/folders'
 import { createNote } from '../core/vault'
@@ -241,7 +241,6 @@ export function Settings() {
 
         <div class="tabs" role="tablist">
           {(['vaults', 'sync', 'editor', 'files', 'ai', 'encryption', 'about'] as Tab[])
-            .filter((t) => t !== 'encryption' || encryptionOffered.value)
             .map((t) => (
             <button
               key={t}
@@ -258,7 +257,7 @@ export function Settings() {
         <div class="dialog-body">
           {tab === 'vaults' && <VaultsCard />}
 
-          {tab === 'encryption' && encryptionOffered.value && <EncryptionCard />}
+          {tab === 'encryption' && <EncryptionCard />}
 
           {tab === 'sync' && (
             <>
@@ -896,6 +895,28 @@ export function Settings() {
                         takes — 8000 for a small local model, 100000+ for a hosted one.
                       </small>
                     </label>
+                    {/*
+                      * Only where there is something encrypted to send. Off by
+                      * default, and asked on each device (docs/encryption.md §7).
+                      */}
+                    {encryptionStatus.value !== 'off' && (
+                      <label class="check">
+                        <input
+                          type="checkbox"
+                          checked={!!s.ai.sendDecrypted}
+                          onChange={(e) => updateAi({ sendDecrypted: (e.target as HTMLInputElement).checked })}
+                        />
+                        <span>
+                          Send decrypted content to AI
+                          <small>
+                            Lets Ask, Summarise and Change this passage read encrypted notes while
+                            the vault is unlocked, which sends their text to the provider above.
+                            Anything made from them is saved encrypted. Off, encrypted notes are
+                            sent as their properties alone.
+                          </small>
+                        </span>
+                      </label>
+                    )}
                   </div>
 
                   {/*

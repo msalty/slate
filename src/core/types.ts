@@ -182,6 +182,13 @@ export interface NoteIndexEntry {
    */
   tasks: TaskItem[]
   size: number
+  /**
+   * Set on an encrypted note (docs/encryption.md §5.1): `open` while its body
+   * has been decrypted and everything above was read from it, `sealed` while
+   * only its front matter could be read, because the vault is locked or the
+   * body would not decrypt.
+   */
+  encrypted?: 'sealed' | 'open'
 }
 
 export interface TaskItem {

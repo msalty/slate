@@ -70,6 +70,7 @@ function defaults(): AppSettings {
       textModel: '',
       contextTokens: 16000,
       notesPerQuestion: 6,
+      sendDecrypted: false,
     },
     autoSync: true,
     syncIntervalSec: 60,
