@@ -57,6 +57,7 @@ import { isDevicePath, localDeviceName, recordWrite } from './devices'
 import { getMeta, pushVersion, setMeta } from './db'
 import { hashBlob, hashText, isNotePath, mimeForPath, ymd } from './util'
 import { isIgnoredPath } from './ignore'
+import { isProvisional } from './provisional'
 
 /**
  * The name this device signs conflict copies with. One value for every engine:
@@ -543,6 +544,13 @@ export class SyncEngine {
     // ---- local-only
     if (!R) {
       if (meta.baseHash === undefined) {
+        /*
+         * A note made a moment ago and not yet written in, which goes again if
+         * it is left that way — see core/provisional.ts. Sent now, every other
+         * device would get an empty Untitled and then lose it on the next run.
+         * The first word typed in it makes it a new file like any other.
+         */
+        if (isProvisional(path)) return
         // Never reconciled with this target: this is simply a new local file.
         return this.push(path, L, undefined)
       }

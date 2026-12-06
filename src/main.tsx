@@ -15,6 +15,7 @@ import { App } from './ui/App'
 import { PopoutWindow, preparePopout } from './ui/PopoutWindow'
 import { popoutRequest } from './ui/popout'
 import { initVault, applySharedSettingsSafe } from './app/boot'
+import { sweepProvisional } from './core/provisional'
 import { apply as applyUpdate, setPluginUpdater, updateReady } from './app/update'
 import './styles/app.css'
 
@@ -53,6 +54,13 @@ async function main() {
     render(<RelatedProbe />, root)
     return
   }
+
+  /*
+   * New notes the last session left without writing in — most often a phone
+   * closing the app behind somebody's back. Before the first render, so the
+   * list never shows one that is about to go. See core/provisional.ts.
+   */
+  if (!popout) await sweepProvisional().catch((e) => console.warn('[slate] sweep failed', e))
 
   if (popout) {
     preparePopout(popout)
