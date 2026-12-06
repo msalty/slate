@@ -1219,10 +1219,20 @@ export function EditorPane() {
         */}
       {!trashed && ((rich && propertiesOpen.value) || sealedView) && (
         <Properties
-          key="properties"
+          /*
+           * One panel per note, and the editor only while it holds this note.
+           * The render that switches notes comes before the effect that tears
+           * the old editor down, so an encrypted note opening without one
+           * (locked) read the note just left, and kept showing its properties.
+           */
+          key={`properties:${path}`}
           path={path}
-          getText={() => viewRef.current?.state.doc.toString() ?? getRaw(path)?.text ?? ''}
-          getView={() => viewRef.current}
+          getText={() =>
+            (pathRef.current === path ? viewRef.current?.state.doc.toString() : undefined) ??
+            getRaw(path)?.text ??
+            ''
+          }
+          getView={() => (pathRef.current === path ? viewRef.current : null)}
           readOnly={!!owner}
         />
       )}
