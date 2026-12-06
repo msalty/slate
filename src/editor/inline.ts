@@ -42,6 +42,15 @@ const RULES: Array<{
   {
     re: /^(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/,
     build: (m) => {
+      // An inline secret in a cell reads as one, never as its base64. The
+      // cell's own source (caret inside the table) is where it is edited.
+      if (/^slate-enc:\d+:inline:[0-9a-f]{8}:[A-Za-z0-9+/]+={0,2}$/.test(m[2])) {
+        const el = document.createElement('span')
+        el.className = 'cm-secret'
+        el.dataset.state = 'locked'
+        el.textContent = '🔒 Encrypted'
+        return el
+      }
       const el = document.createElement('code')
       el.textContent = m[2]
       return el

@@ -684,6 +684,40 @@ export const editorTheme = EditorView.theme({
   /* A finished task's date is history; it shouldn't shout. */
   '.cm-task-done .cm-due-chip': { opacity: '0.55', textDecoration: 'none' },
 
+  /*
+   * An inline secret (editor/secrets.ts): a quiet chip in the run of the
+   * text. Revealed, it is the text itself in a tinted box, wrapped like prose,
+   * so a long secret doesn't push the line off the page.
+   */
+  '.cm-secret': {
+    display: 'inline-flex',
+    alignItems: 'baseline',
+    gap: '0.3em',
+    padding: '0 0.45em',
+    borderRadius: '6px',
+    border: '1px solid var(--border)',
+    backgroundColor: 'var(--surface-2)',
+    color: 'var(--text-muted)',
+    fontSize: '0.9em',
+    lineHeight: '1.45',
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+    userSelect: 'none',
+  },
+  '.cm-secret-icon': { alignSelf: 'center', flex: 'none' },
+  '.cm-secret[data-state="hidden"] .cm-secret-text': { letterSpacing: '0.12em' },
+  '.cm-secret[data-state="shown"]': {
+    color: 'var(--text)',
+    borderColor: 'color-mix(in srgb, var(--accent) 45%, transparent)',
+    backgroundColor: 'color-mix(in srgb, var(--accent) 10%, transparent)',
+    whiteSpace: 'pre-wrap',
+    userSelect: 'text',
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.85em',
+  },
+  '.cm-secret[data-state="broken"]': { color: 'var(--danger)' },
+  '.cm-secret:hover': { borderColor: 'var(--border-strong)' },
+
   '.cm-embed': {
     /*
      * Inline-block, bottom-aligned, and this is the whole reason there is no

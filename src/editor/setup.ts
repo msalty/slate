@@ -56,6 +56,7 @@ import {
   focusSeeder,
   interactedField,
 } from './livePreview'
+import { secretsExtension } from './secrets'
 import { linkClicks } from './linkClicks'
 import {
   applyBlockStyle,
@@ -290,6 +291,7 @@ export function previewExtensions(mode: EditorMode): Extension {
     focusWatcher,
     focusSeeder,
     interactedField,
+    secretsExtension,
     livePreview,
     tableField,
     fenceField,

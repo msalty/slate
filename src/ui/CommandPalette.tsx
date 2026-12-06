@@ -61,7 +61,8 @@ import { askAboutNote, openAsk } from './AskDialog'
 import { canAsk } from '../app/ask'
 import { claimEscape, useModalLayer } from './modal'
 import { encryptionStatus, lockVault } from '../core/encryption'
-import { decryptNoteFlow, encryptNoteFlow, openEncryptionDialog } from './encryptionUi'
+import { decryptNoteFlow, encryptNoteFlow, encryptSelectionFlow, openEncryptionDialog } from './encryptionUi'
+import { activeEditor } from '../editor/context'
 
 interface Cmd {
   id: string
@@ -343,6 +344,11 @@ export function CommandPalette() {
             openEntry.encrypted
               ? { id: 'enc-note-off', label: 'Remove encryption from this note…', run: () => decryptNoteFlow(openEntry.path) }
               : { id: 'enc-note', label: 'Encrypt this note…', run: () => encryptNoteFlow(openEntry.path) },
+            // Read once, as the palette opens: the editor keeps its selection
+            // while the palette has focus.
+            ...(!openEntry.encrypted && activeEditor.peek()?.state.selection.main.empty === false
+              ? [{ id: 'enc-selection', label: 'Encrypt selection', run: () => encryptSelectionFlow() }]
+              : []),
           ]
         : []),
       ...(encryptionStatus.value === 'unreadable'

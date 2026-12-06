@@ -104,7 +104,14 @@ import { LinkedMentions } from './LinkedMentions'
 import { detachAndOpen, openNotesAbout } from './meetingNotes'
 import { importKind } from '../core/imports'
 import { lockVault, onBeforeLock, vaultKeys } from '../core/encryption'
-import { decryptNoteFlow, encryptNoteFlow, explain, onFlushRequest, openEncryptionDialog } from './encryptionUi'
+import {
+  decryptNoteFlow,
+  encryptNoteFlow,
+  encryptSelectionFlow,
+  explain,
+  onFlushRequest,
+  openEncryptionDialog,
+} from './encryptionUi'
 import { IconLockOpen } from './Icons'
 
 /**
@@ -988,6 +995,12 @@ export function EditorPane() {
                         encrypted
                           ? { label: 'Remove encryption…', separated: true, onSelect: () => decryptNoteFlow(path) }
                           : { label: 'Encrypt note…', separated: true, onSelect: () => encryptNoteFlow(path) },
+                        // A phone in live preview has no formatting row to
+                        // offer it from, and the editor keeps its selection
+                        // while this menu is open.
+                        ...(!encrypted && viewRef.current?.state.selection.main.empty === false
+                          ? [{ label: 'Encrypt selection', onSelect: () => encryptSelectionFlow(viewRef.current) }]
+                          : []),
                       ]),
                   ...(sealedView
                     ? []

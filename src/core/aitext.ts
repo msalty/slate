@@ -9,7 +9,8 @@
  */
 
 import { parseFrontmatter } from './markdown'
-import { lockedView } from './sealed'
+import { findInlineTokens } from './crypto/note'
+import { hasInlineSecrets, inlineFor, lockedView, vaultKeys } from './sealed'
 import { settings } from './settings'
 import { getEntry, getRaw, getText, isEncrypted } from './vault'
 
@@ -28,10 +29,33 @@ export interface AiText {
 export function aiText(path: string): AiText | undefined {
   const f = getRaw(path)
   if (!f || f.kind !== 'note' || f.deleted || f.text === undefined) return undefined
-  if (!isEncrypted(path)) return { text: getText(path) ?? '', kind: 'plain' }
+  const allowed = !!vaultKeys.peek() && !!settings.peek().ai.sendDecrypted
+  if (!isEncrypted(path)) return withSecrets(getText(path) ?? '', 'plain', allowed)
   const open = getEntry(path)?.encrypted === 'open'
-  if (open && settings.peek().ai.sendDecrypted) return { text: getText(path) ?? '', kind: 'decrypted' }
+  if (open && allowed) return withSecrets(getText(path) ?? '', 'decrypted', allowed)
   return { text: lockedView(f.text), kind: 'withheld', why: open ? 'not-allowed' : 'locked' }
+}
+
+/** What an inline secret is sent as when what it says may not go. */
+export const SECRET_PLACEHOLDER = '[encrypted]'
+
+/**
+ * Inline secrets (§4.2) go as what they say where that is allowed, which makes
+ * whatever is made from the note something to save encrypted, and as
+ * `[encrypted]` otherwise. Never as a token: base64 means nothing to a model.
+ */
+function withSecrets(text: string, kind: 'plain' | 'decrypted', allowed: boolean): AiText {
+  if (!hasInlineSecrets(text)) return { text, kind }
+  let out = ''
+  let at = 0
+  let revealed = false
+  for (const t of findInlineTokens(text)) {
+    const plain = allowed ? inlineFor(t.token) : undefined
+    if (plain !== undefined) revealed = true
+    out += text.slice(at, t.from) + (plain ?? SECRET_PLACEHOLDER)
+    at = t.to
+  }
+  return { text: out + text.slice(at), kind: revealed ? 'decrypted' : kind }
 }
 
 /**

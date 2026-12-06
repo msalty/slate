@@ -12,6 +12,7 @@
  * one people close and never open again.
  */
 
+import { hasInlineSecrets } from '../core/sealed'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { signal } from '@preact/signals'
 import { streamText } from '../adapters/llm'
@@ -77,7 +78,17 @@ export function openTransform(): boolean {
     notify('Select the text you want to change first', 'error')
     return false
   }
-  target.value = { from, to, text: view.state.sliceDoc(from, to) }
+  const text = view.state.sliceDoc(from, to)
+  /*
+   * An inline secret can't go to a model as its token — the rewrite would
+   * come back without it, or mangled — and sending what it says would be a
+   * decision this passage didn't ask for (docs/encryption.md §7).
+   */
+  if (hasInlineSecrets(text)) {
+    notify('The selection includes encrypted text. Select around it, or remove its encryption first.', 'error')
+    return false
+  }
+  target.value = { from, to, text }
   return true
 }
 

@@ -843,8 +843,22 @@ export function withDue(line: string, date: number | undefined): string {
  * raw syntax would be noise. The source is never modified — this is only ever
  * used for what's shown, so nothing round-trips through it.
  */
+/** What a one-line preview shows for an inline secret (docs/encryption.md §5.2). */
+export const SECRET_MARK = '🔒'
+
+/** An inline secret's code span, as `crypto/note.ts` finds it. */
+const SECRET_SPAN = /`slate-enc:\d+:inline:[0-9a-f]{8}:[A-Za-z0-9+/]+={0,2}`/g
+
+/**
+ * Inline secrets as a padlock: a list row, a snippet, a heading in an outline
+ * or a task in the Tasks view has no business reading out base64.
+ */
+export function maskSecrets(s: string): string {
+  return s.includes('slate-enc:') ? s.replace(SECRET_SPAN, SECRET_MARK) : s
+}
+
 export function stripInline(s: string): string {
-  return wikiAsText(s)
+  return wikiAsText(maskSecrets(s))
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/(\*\*|__|~~|\*|_|`)/g, '')
     .replace(DUE_CUT, '')
@@ -877,7 +891,7 @@ export function excerptOf(
      * would be reading out the punctuation. Taken off before the blockquote `>`
      * goes, so the pattern can still see which line it is on.
      */
-    const clean = wikiAsText(line.replace(/^>\s*\[![A-Za-z]+\][+-]?\s*/, ''))
+    const clean = wikiAsText(maskSecrets(line).replace(/^>\s*\[![A-Za-z]+\][+-]?\s*/, ''))
       .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
       .replace(/[*_~`>]/g, '')
       .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?/, '')

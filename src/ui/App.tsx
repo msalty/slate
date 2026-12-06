@@ -1,3 +1,5 @@
+import { openSecretMenu } from './encryptionUi'
+import type { SecretMenuRequest } from '../editor/secrets'
 import { useEffect } from 'preact/hooks'
 import { Sidebar } from './Sidebar'
 import { NoteList } from './NoteList'
@@ -258,6 +260,8 @@ export function App() {
       )
     }
     const onLinkDialog = () => editLinkAtCaret()
+    // An inline secret's chip: reveal, copy, edit, decrypt.
+    const onSecret = (e: Event) => openSecretMenu((e as CustomEvent<SecretMenuRequest>).detail)
     const onDue = (e: Event) => {
       const { x, y, pos, current } = (
         e as CustomEvent<{ x: number; y: number; pos: number; current?: number }>
@@ -277,6 +281,7 @@ export function App() {
     addEventListener('slate:uri', onUri)
     addEventListener('slate:link-dialog', onLinkDialog)
     addEventListener('slate:due', onDue)
+    addEventListener('slate:secret', onSecret)
     addEventListener('slate:table-band', onTableBandRequest)
     return () => {
       removeEventListener('slate:properties', onProperties)
@@ -286,6 +291,7 @@ export function App() {
       removeEventListener('slate:uri', onUri)
       removeEventListener('slate:link-dialog', onLinkDialog)
       removeEventListener('slate:due', onDue)
+      removeEventListener('slate:secret', onSecret)
       removeEventListener('slate:table-band', onTableBandRequest)
     }
   }, [])

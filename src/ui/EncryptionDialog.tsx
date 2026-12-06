@@ -22,6 +22,8 @@ import { IconClose } from './Icons'
 import { claimEscape, useModalLayer } from './modal'
 import { notify } from './state'
 import { encryptNow, encryptionDialog, explain, passwordStrength } from './encryptionUi'
+import { editSecretIn } from '../editor/secrets'
+import type { EditorView } from '@codemirror/view'
 
 export function EncryptionDialog() {
   const mode = encryptionDialog.value
@@ -43,6 +45,7 @@ export function EncryptionDialog() {
     'change-password': 'Change encryption password',
     'new-recovery': 'New recovery key',
     'encrypt-note': 'Encrypt note',
+    'edit-secret': 'Edit encrypted text',
   }[mode.kind]
 
   return (
@@ -69,6 +72,7 @@ export function EncryptionDialog() {
         )}
         {mode.kind === 'new-recovery' && <NewRecovery key="recovery" close={close} />}
         {mode.kind === 'encrypt-note' && <EncryptNote key={mode.path} close={close} path={mode.path} />}
+        {mode.kind === 'edit-secret' && <EditSecret key={mode.token} close={close} {...mode} />}
       </div>
     </div>
   )
@@ -600,6 +604,73 @@ function EncryptNote({ close, path }: Close & { path: string }) {
         </button>
         <button ref={ref} class="btn btn-primary" disabled={busy} onClick={() => void go()}>
           {busy ? 'Encrypting…' : 'Encrypt'}
+        </button>
+      </div>
+    </>
+  )
+}
+
+/* ------------------------------------------------------------ edit secret */
+
+/** An inline secret's text, to change: saving makes a new token in its place. */
+function EditSecret(props: Close & { token: string; pos: number; view: EditorView; plain: string }) {
+  const { close, token, pos, view } = props
+  const [value, setValue] = useState(props.plain)
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState('')
+  const ref = useAutofocus<HTMLTextAreaElement>()
+
+  const save = async () => {
+    if (busy) return
+    if (!value) return setProblem('Encrypted text can’t be empty. Use Remove encryption, or delete it in the note.')
+    if (value === props.plain) return close()
+    setBusy(true)
+    setProblem('')
+    try {
+      if (!(await editSecretIn(view, token, value, pos))) {
+        setProblem('It has changed in the note since this opened.')
+        setBusy(false)
+        return
+      }
+      close()
+    } catch (e) {
+      setProblem(explain(e, false))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <div class="dialog-body">
+        <label class="field">
+          <span>Encrypted text</span>
+          <textarea
+            ref={ref}
+            class="enc-secret-input"
+            rows={Math.min(8, Math.max(2, value.split('\n').length))}
+            autocapitalize="off"
+            autocomplete="off"
+            spellcheck={false}
+            value={value}
+            onInput={(e) => setValue((e.target as HTMLTextAreaElement).value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault()
+                void save()
+              }
+            }}
+          />
+          <small>Saved encrypted, in place of the old text.</small>
+        </label>
+        <Problem text={problem} />
+      </div>
+      <div class="dialog-foot">
+        <span style={{ flex: 1 }} />
+        <button class="btn" onClick={close}>
+          Cancel
+        </button>
+        <button class="btn btn-primary" disabled={busy} onClick={() => void save()}>
+          {busy ? 'Saving…' : 'Save'}
         </button>
       </div>
     </>

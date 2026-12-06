@@ -55,6 +55,7 @@ import {
   tasksHidden,
   scanWikiLinks,
   splitSizeFragment,
+  SECRET_MARK,
   stripInline,
   withDue,
 } from './markdown'
@@ -73,14 +74,18 @@ import {
   connectVault,
   failureFor,
   forget as forgetPlain,
+  hasInlineSecrets,
   isSealed,
   isSealedText,
   lockedError,
   openNow,
+  pendingInline,
   plainFor,
   remember as rememberPlain,
   requestOpen,
   sealText,
+  type SecretRange,
+  searchView,
   vaultKeys,
   viewOf,
 } from './sealed'
@@ -629,7 +634,7 @@ function buildEntry(f: VaultFile): NoteIndexEntry | undefined {
 function reindex(path: string) {
   const f = files.get(path)
   const e = f ? buildEntry(f) : undefined
-  if (e?.encrypted === 'sealed' && !failureFor(f!)) requestOpen(path)
+  if (e && needsOpening(e, f!)) requestOpen(path)
   if (e) {
     indexMap.set(path, e)
     // The search index follows the note index exactly, so that every path one
@@ -647,7 +652,7 @@ function reindexAll() {
   for (const f of files.values()) {
     const e = buildEntry(f)
     if (e) indexMap.set(f.path, e)
-    if (e?.encrypted === 'sealed' && !failureFor(f)) requestOpen(f.path)
+    if (e && needsOpening(e, f)) requestOpen(f.path)
   }
   // A whole vault arriving at once is cheaper to index again from nothing than
   // to fold in a note at a time — and cheapest of all not to, until asked.
@@ -655,13 +660,23 @@ function reindexAll() {
 }
 
 /**
- * What a note is searched over: its title and its text.
+ * Whether a note has something to decrypt: its body, or an inline secret
+ * (docs/encryption.md §5.1). Only acted on while unlocked.
+ */
+function needsOpening(e: NoteIndexEntry, f: VaultFile): boolean {
+  if (e.encrypted === 'sealed') return !failureFor(f)
+  return pendingInline(viewOf(f))
+}
+
+/**
+ * What a note is searched over: its title and its text, with any inline
+ * secret that has been decrypted in place of its token.
  *
  * The title is not in the file — it is the name of the file — and searching
  * finds notes by it, so it has to be indexed alongside the body it isn't in.
  */
 function searchableText(entry: NoteIndexEntry, f: VaultFile | undefined): string {
-  return `${entry.title}\n${f ? viewOf(f) : ''}`
+  return `${entry.title}\n${f ? searchView(f).text : ''}`
 }
 
 /**
@@ -1697,13 +1712,15 @@ export function encryptionFailure(path: string): EncryptionError | undefined {
 }
 
 /**
- * Index every encrypted note again: called when the vault locks or unlocks,
- * so each is read from its locked view, or queued to be decrypted.
+ * Index every note with anything encrypted in it again: called when the vault
+ * locks or unlocks, so each is read from its locked view, or queued to be
+ * decrypted. Notes with inline secrets are among them, so that what those say
+ * leaves the search index on lock.
  */
 export function reviewEncrypted(): void {
   let any = false
   for (const f of files.values()) {
-    if (!isSealed(f)) continue
+    if (!isSealed(f) && !(f.kind === 'note' && !f.deleted && hasInlineSecrets(f.text))) continue
     reindex(f.path)
     any = true
   }
@@ -2943,7 +2960,7 @@ export function search(query: string, limit = 200): SearchHit[] {
   const hits: SearchHit[] = []
   for (const e of searchScope(terms)) {
     const f = files.get(e.path)
-    const text = f ? viewOf(f) : ''
+    const { text, secrets } = f ? searchView(f) : { text: '', secrets: [] }
     const body = text.toLowerCase()
     const title = e.title.toLowerCase()
     let score = 0
@@ -2985,7 +3002,11 @@ export function search(query: string, limit = 200): SearchHit[] {
     if (!ok) continue
     // Recency is a mild tiebreaker, never enough to outrank a title match.
     score += Math.max(0, 10 - (Date.now() - e.mtime) / (86_400_000 * 30))
-    hits.push({ entry: e, score, snippet: snippetAt(text, snipAt, snipLen, Math.max(prose, 0)) })
+    hits.push({
+      entry: e,
+      score,
+      snippet: snippetAt(text, snipAt, snipLen, Math.max(prose, 0), secrets),
+    })
   }
   return hits.sort((a, b) => b.score - a.score).slice(0, limit)
 }
@@ -3054,9 +3075,14 @@ function proseStart(text: string): number {
  * `from` is the floor for the leading context. Without it the 40 characters
  * of run-up walk straight back out of the prose and into the frontmatter and
  * heading the match was deliberately found past.
+ *
+ * `secrets` are the stretches that came from inline secrets
+ * (docs/encryption.md §5.2): a match inside one says only that, and one
+ * passing through the window shows as a padlock.
  */
-function snippetAt(text: string, at: number, len: number, from = 0): string {
+function snippetAt(text: string, at: number, len: number, from = 0, secrets: SecretRange[] = []): string {
   if (at < 0) return ''
+  if (secrets.some(([a, b]) => a <= at && at < b)) return `${SECRET_MARK} Match in encrypted text`
   /*
    * A short run-up on purpose. The list pane is narrow — around forty
    * characters of preview before it ellipsises, shared with the date — so
@@ -3070,7 +3096,15 @@ function snippetAt(text: string, at: number, len: number, from = 0): string {
     if (sp >= 0 && sp < at) start = sp + 1
   }
   const end = Math.min(text.length, at + len + 80)
-  const clean = stripInline(text.slice(start, end).replace(/^#{1,6}\s+/gm, ''))
+  let window = ''
+  let p = start
+  for (const [a, b] of secrets) {
+    if (b < start || a > end) continue
+    window += text.slice(p, Math.max(p, a)) + ` ${SECRET_MARK} `
+    p = Math.max(p, Math.min(b, end))
+  }
+  window += text.slice(p, end)
+  const clean = stripInline(window.replace(/^#{1,6}\s+/gm, ''))
   if (!clean) return ''
   return `${start > from ? '…' : ''}${clean}${end < text.length ? '…' : ''}`
 }

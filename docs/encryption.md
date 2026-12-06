@@ -4,11 +4,12 @@ A specification for encrypting the bodies of notes, or selections within them,
 under one secret per vault — without giving up searchable front matter, and
 without making the notes depend on Slate to be read again.
 
-Status: **phase 3 built** (the crypto core; setup, unlock and lock; whole-note
-encryption, §13). Encryption is offered in the interface: Settings →
-Encryption, and *Encrypt this note…* in the command palette and the note menus.
-Selections (phase 4) and the sync, history and key-rotation work of phase 5 are
-still to come; until then, see the notes marked *Until phase 5* below.
+Status: **phase 4 built** (the crypto core; setup, unlock and lock; whole-note
+encryption; selections, §13). Encryption is offered in the interface: Settings →
+Encryption, *Encrypt this note…* and *Encrypt selection* in the command palette
+and the note menus, and a padlock button on the rich-text formatting bar. The
+sync, history and key-rotation work of phase 5 is still to come; until then,
+see the notes marked *Until phase 5* below.
 
 ---
 
@@ -318,6 +319,8 @@ Rules:
   offered: it would add nothing.
 - Inline secrets are meant for secrets, not structure: their contents never
   become tags, links or tasks, locked or unlocked (§5.2).
+- As built, whitespace at either end of the selection is left outside the
+  span, so selecting to the end of a line does not take the line break with it.
 
 ### 4.3 The token
 
@@ -392,6 +395,15 @@ search and nothing else.
 
 Search results never show an inline secret's plaintext in a snippet. A match
 inside one shows as "match in encrypted text".
+
+As built (`searchView` in `src/core/sealed.ts`): each token is replaced in the
+search view by what it says once that has been decrypted, and by nothing while
+locked, so its base64 never matches a query. Secrets are decrypted in the same
+background queue as whole notes, kept in memory by token, and dropped on lock.
+A snippet shows "🔒 Match in encrypted text" for a match inside one, and a 🔒
+wherever one falls inside the snippet's window. Excerpts in the note list, task
+rows and heading text show a 🔒 in place of a token too (`maskSecrets` in
+`src/core/markdown.ts`).
 
 ### 5.3 Writing to an encrypted note
 
@@ -498,7 +510,13 @@ left out, separately for "locked" and "the switch is off". A conversation that
 draws on decrypted text is encrypted before the answer starts to stream, and a
 summary built from decrypted text is saved encrypted. Transform and "Ask about
 this note" on an encrypted note the AI may not read are refused, pointing to
-the setting or to unlock. Inline secrets come with phase 4.
+the setting or to unlock.
+
+Inline secrets go through the same function: as what they say where decrypted
+content may be sent (which makes the note count as decrypted, so what is made
+from it is saved encrypted), and as `[encrypted]` otherwise, never as a token.
+Transform refuses a selection that includes a secret, since the rewrite would
+come back without it.
 
 ---
 
@@ -566,6 +584,11 @@ Encrypting a note that was plain text does not erase earlier plain copies:
 The same applies in reverse: "Remove encryption" writes plain text that then
 syncs everywhere. It asks for confirmation.
 
+For a selection, the toast that says it was encrypted offers to delete the
+note's local versions that still hold the selected text. Versions saved within
+two minutes of each other are merged, so a secret typed and encrypted straight
+away usually never reached one.
+
 ### 8.5 Share, print, export
 
 - **Print** prints what is on screen, so an unlocked encrypted note prints in
@@ -576,6 +599,8 @@ syncs everywhere. It asks for confirmation.
   a line copies the token; the secret has its own Copy button (§9).
 
 Share and Print for whole encrypted notes were built in phase 3, as above.
+Printing a note with inline secrets prints their chips, never what they say,
+even if one is revealed on screen. Share sends the note's text, tokens and all.
 
 ---
 
@@ -599,6 +624,14 @@ Share and Print for whole encrypted notes were built in phase 3, as above.
   Edit opens a small dialog; saving it re-encrypts just that token. The chip is
   replaced by the plaintext only while Reveal is held or toggled.
 - **Source mode** shows the raw tokens, as it shows all markdown.
+- **As built** (`src/editor/secrets.ts`): the chip is atomic in live preview and
+  rich text alike, so backspacing over it deletes the whole token. Its menu
+  also has *Remove encryption*, which puts the plain text back in place. A
+  reveal belongs to the editor it was made in and ends when the vault locks.
+  *Encrypt selection* is in the command palette, on the rich-text formatting
+  bar once encryption is set up, and in the note actions menu (for a phone in
+  live preview). A secret inside a table cell shows as a plain "Encrypted" chip
+  with no menu; reveal or edit it from outside the table, or in source mode.
 - **Note list:** an encrypted note's excerpt reads "Encrypted note" while locked
   and its real excerpt while unlocked.
 
@@ -717,8 +750,9 @@ breaks that rule.
    choke point, editor locked panel, note list, search, the AI switch and
    sticky outputs (`src/core/sealed.ts`, `src/core/aitext.ts`). Share and print
    of whole notes, from phase 5, came with it.
-4. **Selections:** inline tokens, chips, the reveal/copy/edit dialog, masked
-   snippets.
+4. **Selections**, **done**: inline tokens, chips, the reveal/copy/edit dialog,
+   masked snippets (`src/editor/secrets.ts`, `searchView` in
+   `src/core/sealed.ts`).
 5. **The rest of Slate:** sync merge and rebase, version history, the rename
    dialog's unlock offer, pop-outs, key rotation.
 

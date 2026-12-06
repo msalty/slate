@@ -19,7 +19,15 @@
 import { signal } from '@preact/signals'
 import { EncryptionError } from './crypto/errors'
 import type { VaultKeys } from './crypto/keyring'
-import { decryptNote, encryptNote, findEncryptedBody } from './crypto/note'
+import {
+  decryptInline,
+  decryptNote,
+  encryptNote,
+  encryptSelection,
+  findEncryptedBody,
+  findInlineTokens,
+} from './crypto/note'
+import { encryptText } from './crypto/token'
 import type { VaultFile } from './types'
 
 /** The keys, while the vault is unlocked. Set by `encryption.ts`. */
@@ -43,6 +51,14 @@ interface Failed {
 
 const plain = new Map<string, Opened>()
 const failed = new Map<string, Failed>()
+
+/*
+ * Inline secrets (§4.2), by token. A token is its own nonce and ciphertext, so
+ * the same token always says the same thing wherever it is pasted, and nothing
+ * has to track which note it sits in.
+ */
+const inlinePlain = new Map<string, string>()
+const inlineFailed = new Map<string, EncryptionError>()
 
 /* --------------------------------------------------------------- reading */
 
@@ -94,6 +110,118 @@ export function viewOf(f: VaultFile): string {
   const text = f.text ?? ''
   if (f.kind !== 'note' || !isSealedText(text)) return text
   return plainFor(f) ?? lockedView(text)
+}
+
+/* ---------------------------------------------------------- inline secrets */
+
+/** Cheap for every note without one: the token's prefix has to be in it. */
+const INLINE_HINT = /slate-enc:\d+:inline:/
+
+/** Whether text holds an inline secret. */
+export function hasInlineSecrets(text: string | undefined): boolean {
+  return !!text && INLINE_HINT.test(text) && findInlineTokens(text).length > 0
+}
+
+/** What an inline secret says, if it has been decrypted. */
+export function inlineFor(token: string): string | undefined {
+  return inlinePlain.get(token)
+}
+
+/** Why an inline secret will not decrypt, if it would not. */
+export function inlineFailure(token: string): EncryptionError | undefined {
+  return inlineFailed.get(token)
+}
+
+/** Whether text holds an inline secret nobody has tried to decrypt yet. */
+export function pendingInline(text: string): boolean {
+  if (!INLINE_HINT.test(text)) return false
+  return findInlineTokens(text).some((t) => !inlinePlain.has(t.token) && !inlineFailed.has(t.token))
+}
+
+/**
+ * Decrypt an inline secret now. Throws `locked` while locked, or the
+ * decryption's own error.
+ */
+export async function openInline(token: string): Promise<string> {
+  const known = inlinePlain.get(token)
+  if (known !== undefined) return known
+  const keys = vaultKeys.peek()
+  if (!keys) throw lockedError()
+  try {
+    const out = await decryptInline(token, keys)
+    if (vaultKeys.peek() === keys) {
+      inlinePlain.set(token, out)
+      inlineFailed.delete(token)
+    }
+    return out
+  } catch (e) {
+    const error = asEncryptionError(e)
+    if (vaultKeys.peek() === keys) inlineFailed.set(token, error)
+    throw error
+  }
+}
+
+/** Remember what a token just made says, so nothing has to decrypt it again. */
+export function rememberInline(token: string, text: string): void {
+  inlinePlain.set(token, text)
+  inlineFailed.delete(token)
+}
+
+/**
+ * Encrypt the selection `from`–`to` of a note's text, in place, with the
+ * current key. Refused (`not-allowed`) where `encryptSelection` refuses, and
+ * `locked` while locked. The new token's plaintext is remembered.
+ */
+export async function sealSelection(
+  text: string,
+  from: number,
+  to: number,
+): Promise<{ text: string; from: number; to: number; token: string }> {
+  const keys = vaultKeys.peek()
+  if (!keys) throw lockedError()
+  const out = await encryptSelection(text, from, to, keys)
+  const token = out.text.slice(out.from + 1, out.to - 1)
+  if (vaultKeys.peek() === keys) rememberInline(token, text.slice(from, to))
+  return { ...out, token }
+}
+
+/**
+ * A new inline token saying `text`, backticks included: what an edited secret
+ * is replaced with. Throws `locked` while locked.
+ */
+export async function sealSecret(text: string): Promise<string> {
+  const keys = vaultKeys.peek()
+  if (!keys) throw lockedError()
+  const token = await encryptText(keys, 'inline', text)
+  if (vaultKeys.peek() === keys) rememberInline(token, text)
+  return `\`${token}\``
+}
+
+/** A stretch of the search view that came from an inline secret. */
+export type SecretRange = [from: number, to: number]
+
+/**
+ * What search reads for a note (§5.1): its view, with every inline secret
+ * replaced by what it says while that is known, and by nothing otherwise, so
+ * a token's base64 never matches a query. `secrets` says where each one
+ * landed, so a snippet can be kept from showing it (§5.2).
+ */
+export function searchView(f: VaultFile): { text: string; secrets: SecretRange[] } {
+  const view = viewOf(f)
+  if (!INLINE_HINT.test(view)) return { text: view, secrets: [] }
+  const tokens = findInlineTokens(view)
+  if (!tokens.length) return { text: view, secrets: [] }
+  const secrets: SecretRange[] = []
+  let out = ''
+  let at = 0
+  for (const t of tokens) {
+    out += view.slice(at, t.from)
+    const from = out.length
+    out += inlinePlain.get(t.token) ?? ''
+    secrets.push([from, out.length])
+    at = t.to
+  }
+  return { text: out + view.slice(at), secrets }
 }
 
 /* ------------------------------------------------------------ decrypting */
@@ -149,6 +277,8 @@ export function forget(path: string): void {
 export function forgetAll(): void {
   plain.clear()
   failed.clear()
+  inlinePlain.clear()
+  inlineFailed.clear()
   queue.clear()
   opening.value = 0
 }
@@ -184,7 +314,7 @@ let running: Promise<void> | undefined
 /** Notes decrypted per slice: each is a fraction of a millisecond. */
 const SLICE = 64
 
-/** Decrypt this note soon, if the vault is unlocked and it needs it. */
+/** Decrypt this note, or the secrets in it, soon, if the vault is unlocked. */
 export function requestOpen(path: string): void {
   if (!vaultKeys.peek()) return
   queue.add(path)
@@ -214,13 +344,30 @@ async function drain(): Promise<void> {
     for (const path of batch) {
       queue.delete(path)
       const f = fileOf(path)
-      if (!f || !isSealed(f) || plainFor(f) !== undefined || failureFor(f)) continue
-      try {
-        await openNow(f)
-      } catch {
-        // Recorded by openNow; the note stays in its locked view.
+      if (!f) continue
+      let changed = false
+      if (isSealed(f) && plainFor(f) === undefined && !failureFor(f)) {
+        try {
+          await openNow(f)
+        } catch {
+          // Recorded by openNow; the note stays in its locked view.
+        }
+        changed = true
       }
-      done.push(path)
+      // Inline secrets, in a plain note or inside one just decrypted.
+      const view = viewOf(f)
+      if (pendingInline(view)) {
+        for (const t of findInlineTokens(view)) {
+          if (inlinePlain.has(t.token) || inlineFailed.has(t.token)) continue
+          try {
+            await openInline(t.token)
+          } catch {
+            // Recorded by openInline; search leaves this one out.
+          }
+        }
+        changed = true
+      }
+      if (changed) done.push(path)
     }
     opening.value = queue.size
     if (vaultKeys.peek() !== keys) break

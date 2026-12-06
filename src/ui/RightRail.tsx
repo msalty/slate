@@ -31,6 +31,7 @@ import { openMenu } from './Menu'
 import { DAILY_FOLDER, dailyNoteFor } from '../core/daily'
 import { monthGrid, searchTerms, startOfDay, ymd } from '../core/util'
 import { parseSearch } from '../core/searchquery'
+import { maskSecrets } from '../core/markdown'
 import { openConfirm } from './ConfirmDialog'
 import {
   calendarDayIntent,
@@ -505,7 +506,7 @@ function TaskRow({
         type="checkbox"
         class="task-check"
         checked={t.done}
-        aria-label={t.text}
+        aria-label={maskSecrets(t.text)}
         onChange={() =>
           void toggleTask(t.path, t.line, t.text).then((ok) => {
             // A note can refuse: one whose own properties say it is read-only
@@ -527,7 +528,7 @@ function TaskRow({
           }
         }}
       >
-        {t.text ? <Highlight text={t.text} terms={terms} /> : <em class="dim">Untitled task</em>}
+        {t.text ? <Highlight text={maskSecrets(t.text)} terms={terms} /> : <em class="dim">Untitled task</em>}
         {showNote && (
           <span class="task-meta">
             <span>
@@ -538,7 +539,7 @@ function TaskRow({
       </span>
       <DueChip
         due={t.due}
-        label={t.text || 'this task'}
+        label={maskSecrets(t.text) || 'this task'}
         onPick={(date) =>
           void setDue(t.path, t.line, date, t.text).then((ok) => {
             if (!ok) notify(`${t.noteTitle} is read-only`)

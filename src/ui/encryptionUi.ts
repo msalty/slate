@@ -5,10 +5,22 @@
  */
 
 import { signal } from '@preact/signals'
+import type { EditorView } from '@codemirror/view'
 import { encryptionStatus } from '../core/encryption'
 import { EncryptionError } from '../core/crypto/errors'
+import { deleteVersions } from '../core/db'
+import { inlineFailure, openInline } from '../core/sealed'
 import { getEntry, isEncrypted, setNoteEncrypted } from '../core/vault'
+import { activeEditor, noteContext } from '../editor/context'
+import {
+  type SecretMenuRequest,
+  decryptSecretIn,
+  encryptSelectionIn,
+  isRevealed,
+  setRevealed,
+} from '../editor/secrets'
 import { openConfirm } from './ConfirmDialog'
+import { openMenu } from './Menu'
 import { notify } from './state'
 
 export type EncryptionDialogMode =
@@ -17,6 +29,7 @@ export type EncryptionDialogMode =
   | { kind: 'change-password'; useRecovery?: boolean }
   | { kind: 'new-recovery' }
   | { kind: 'encrypt-note'; path: string }
+  | { kind: 'edit-secret'; token: string; pos: number; view: EditorView; plain: string }
 
 export const encryptionDialog = signal<EncryptionDialogMode | null>(null)
 
@@ -87,6 +100,102 @@ export function decryptNoteFlow(path: string): void {
         }
       },
     }),
+  )
+}
+
+/* ------------------------------------------------------ inline secrets */
+
+/**
+ * "Encrypt selection": the selected text becomes an inline secret
+ * (docs/encryption.md §4.2). Sets up or unlocks first if need be.
+ */
+export function encryptSelectionFlow(view: EditorView | null = activeEditor.peek()): void {
+  if (!view) return notify('Open a note and select the text to encrypt.')
+  if (view.state.selection.main.empty) return notify('Select the text to encrypt first.')
+  if (view.state.readOnly) return notify('This note can’t be changed.')
+  const path = view.state.facet(noteContext).path
+  if (isEncrypted(path)) return notify('This whole note is already encrypted.')
+  whenUnlocked(() => {
+    if (!view.dom.isConnected) return
+    void encryptSelectionIn(view).then(
+      (plain) => {
+        // The buffer holds the token now; earlier saves may not.
+        notify('Encrypted. Earlier versions of this note on this device may still hold it.', 'info', {
+          label: 'Delete those',
+          run: () => void dropVersionsHolding(path, plain),
+        })
+      },
+      (e) => notify(explain(e, false), 'error'),
+    )
+  })
+}
+
+/** Delete the versions of a note that hold `plain`, once the editor has saved. */
+async function dropVersionsHolding(path: string, plain: string): Promise<void> {
+  try {
+    await flushEditors()
+    const n = await deleteVersions(path, (v) => v.text.includes(plain))
+    notify(n ? `Deleted ${n} earlier ${n === 1 ? 'version' : 'versions'}` : 'No earlier version held it')
+  } catch (e) {
+    notify(explain(e, false), 'error')
+  }
+}
+
+/** The menu a secret's chip opens. */
+export function openSecretMenu(req: SecretMenuRequest): void {
+  const { view, token, pos } = req
+  const at = { clientX: req.x, clientY: req.y }
+  const status = encryptionStatus.peek()
+  if (status !== 'unlocked') {
+    openMenu(at, [{ label: 'Unlock to read…', onSelect: () => whenUnlocked(() => undefined) }], 'Encrypted text')
+    return
+  }
+  const failure = inlineFailure(token)
+  if (failure) {
+    notify(explain(failure, false), 'error')
+    return
+  }
+  const fail = (e: unknown) => notify(explain(e, false), 'error')
+  const shown = isRevealed(view.state, token)
+  const writable = !view.state.readOnly
+  openMenu(
+    at,
+    [
+      {
+        label: shown ? 'Hide' : 'Reveal',
+        onSelect: () => setRevealed(view, token, !shown).catch(fail),
+      },
+      {
+        label: 'Copy',
+        onSelect: () =>
+          openInline(token)
+            .then((plain) => navigator.clipboard.writeText(plain))
+            .then(() => notify('Copied'))
+            .catch(fail),
+      },
+      ...(writable
+        ? [
+            {
+              label: 'Edit…',
+              onSelect: () =>
+                openInline(token)
+                  .then((plain) => openEncryptionDialog({ kind: 'edit-secret', token, pos, view, plain }))
+                  .catch(fail),
+            },
+            {
+              label: 'Remove encryption',
+              separated: true,
+              onSelect: () =>
+                decryptSecretIn(view, token, pos)
+                  .then((ok) => {
+                    if (!ok) notify('It has changed since. Try again.')
+                  })
+                  .catch(fail),
+            },
+          ]
+        : []),
+    ],
+    'Encrypted text',
   )
 }
 
