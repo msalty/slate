@@ -473,6 +473,12 @@ export function CommandPalette() {
       activeVaultId.value,
       encryptionStatus.value,
       openEntry?.encrypted,
+      /*
+       * Rebuilt as it opens. The palette stays mounted, and "Encrypt selection"
+       * reads the editor's selection, which nothing above follows: the list
+       * last built while typing, with nothing selected, never offered it.
+       */
+      open,
     ],
   )
 

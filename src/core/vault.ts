@@ -1598,6 +1598,18 @@ interface WriteView {
 
 async function writeView(f: VaultFile): Promise<WriteView> {
   const stored = f.text ?? ''
+  /*
+   * A deleted note that was encrypted, read as what it said. The editor saves
+   * what it held for a note as it is renamed away (see `relocate`), and that
+   * save brings the note back unless it matches the tombstone. A tombstone
+   * keeps only the hash of what was stored, so an encrypted note's decrypted
+   * buffer never matched it, and renaming one left a second copy under its
+   * old name. Its decrypted text is still remembered, under the same hash.
+   */
+  if (f.deleted) {
+    const said = f.kind === 'note' ? plainFor(f) : undefined
+    return said === undefined ? { mode: 'plain', text: stored } : { mode: 'open', text: said }
+  }
   if (!isSealed(f)) return { mode: 'plain', text: stored }
   if (vaultKeys.peek()) {
     try {

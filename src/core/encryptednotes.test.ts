@@ -345,6 +345,31 @@ describe('writing to an encrypted note', () => {
     expect(d.vault.getText(path)).toContain('See [[Accountant]]')
   })
 
+  it('stays renamed when the editor saves what it held under the old name', async () => {
+    const d = await makeDevice('a')
+    await setUp(d)
+    const path = await encryptedNote(d)
+    const held = d.vault.getText(path)!
+    const next = await d.vault.renameNote(path, 'Tax Adviser')
+    // What the editor does as a rename lands: save its buffer for the path it had.
+    await d.vault.saveNote(path, held, { sealed: true })
+    expect(d.vault.getRaw(path)?.deleted).toBe(true)
+    expect(d.vault.notes.value.map((n) => n.path)).toEqual([next])
+  })
+
+  it('brings a renamed note back encrypted if the editor held edits it hadn’t saved', async () => {
+    const d = await makeDevice('a')
+    await setUp(d)
+    const path = await encryptedNote(d)
+    const held = d.vault.getText(path)! + 'Typed just before.\n'
+    await d.vault.renameNote(path, 'Tax Adviser')
+    await d.vault.saveNote(path, held, { sealed: true })
+    expect(d.vault.getRaw(path)?.deleted).toBe(false)
+    expect(stored(d, path)).toContain('```slate-encrypted')
+    expect(stored(d, path)).not.toContain('Typed just before')
+    expect(d.vault.getText(path)).toBe(held)
+  })
+
   it('updates links in an encrypted note renamed just after unlocking, before it has been decrypted', async () => {
     const d = await makeDevice('a')
     await setUp(d)
