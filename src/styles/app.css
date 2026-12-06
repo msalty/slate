@@ -3920,3 +3920,122 @@ button.property-kind:hover {
   padding-left: 18px;
   color: var(--text-faint);
 }
+
+/* ---- encryption ---------------------------------------------------------- */
+
+/* A button that reads as a link, for the quiet alternative under a field. */
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.link-btn:hover {
+  text-decoration: underline;
+}
+
+.enc-text {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-muted);
+  margin: 10px 0 4px;
+}
+
+.enc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.callout .enc-actions {
+  margin-top: 10px;
+}
+
+.enc-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.enc-status[data-unlocked='1'] > svg {
+  color: var(--accent);
+}
+.enc-status strong {
+  font-size: 13.5px;
+}
+.enc-status small {
+  display: block;
+  font-size: 12px;
+  color: var(--text-faint);
+  margin-top: 1px;
+}
+.enc-status .spacer {
+  flex: 1;
+}
+
+/* The recovery key, big enough to copy down by hand without misreading it. */
+.enc-key {
+  display: block;
+  margin: 12px 0 0;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px dashed var(--border);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 1.7;
+  letter-spacing: 0.04em;
+  text-align: center;
+  word-spacing: 0.2em;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.enc-key-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 10px;
+}
+
+.field input.enc-recovery-input {
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.enc-strength {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.enc-meter {
+  display: inline-flex;
+  gap: 3px;
+  flex: none;
+}
+.enc-meter i {
+  width: 18px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.enc-strength[data-level='1'] .enc-meter i:nth-child(-n + 1) {
+  background: var(--danger);
+}
+.enc-strength[data-level='2'] .enc-meter i:nth-child(-n + 2) {
+  background: #d4a017;
+}
+.enc-strength[data-level='3'] .enc-meter i {
+  background: var(--accent);
+}
+
+/* The padlock beside Settings: quiet when locked, the accent when it is open. */
+.vault-lock[data-unlocked='1'] {
+  color: var(--accent);
+}

@@ -479,6 +479,17 @@ export interface AppSettings {
   collapseTags: boolean
   deviceId: string
   deviceName: string
+  /**
+   * Minutes without input, in any window, before an unlocked vault locks
+   * itself (docs/encryption.md §6). 0 never locks. Per device, like the rest
+   * of what this device is trusted with.
+   */
+  autoLockMinutes: number
+  /**
+   * Keep the vault's keys in this browser's storage, so a reload does not ask
+   * for the password. Off unless somebody turns it on.
+   */
+  stayUnlocked: boolean
 }
 
 export const BACKSTAGE = 'backstage'

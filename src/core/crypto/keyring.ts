@@ -369,13 +369,20 @@ async function recoveryWraps(
   return { wraps, recoveryKey: recovery.text }
 }
 
-/** The keyring with each listed key's wraps of that type replaced by the new one. */
+/**
+ * The keyring with each listed key's wraps of that type replaced by the new
+ * one, in the place the old one held, so the file changes where it changed.
+ */
 function replaceWraps(keyring: Keyring, type: string, wraps: Map<string, Wrap>): Keyring {
   return {
     ...keyring,
     keys: keyring.keys.map((k) => {
       const next = wraps.get(k.id)
-      return next ? { ...k, wraps: [...k.wraps.filter((w) => w.type !== type), next] } : k
+      if (!next) return k
+      const at = k.wraps.findIndex((w) => w.type === type)
+      const rest = k.wraps.filter((w) => w.type !== type)
+      rest.splice(at < 0 ? rest.length : at, 0, next)
+      return { ...k, wraps: rest }
     }),
   }
 }
@@ -534,3 +541,21 @@ export function mergeKeyrings(a: Keyring, b: Keyring): Keyring {
 }
 
 export { isPasswordWrap, isRecoveryWrap }
+
+/* ------------------------------------------------------------- in the vault */
+
+/** Where the keyring lives: synced like the rest of backstage, hidden from every list. */
+export const KEYRING_PATH = 'backstage/encryption/keyring.json'
+
+/**
+ * Two copies of the keyring's text as one, for the sync engine. Undefined if
+ * either cannot be read, which leaves the decision to the ordinary merge: a
+ * keyring this version cannot parse is not one it should rewrite.
+ */
+export function mergeKeyringTexts(local: string, remote: string): string | undefined {
+  try {
+    return serializeKeyring(mergeKeyrings(parseKeyring(local), parseKeyring(remote)))
+  } catch {
+    return undefined
+  }
+}

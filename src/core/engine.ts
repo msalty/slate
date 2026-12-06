@@ -36,7 +36,8 @@
 import { signal } from '@preact/signals'
 import type { RemoteAdapter, RemoteEntry, SyncMeta, SyncSlot, SyncStatus, VaultFile } from './types'
 import { isPreconditionFailed } from './types'
-import { merge3 } from './merge'
+import { type MergeResult, merge3 } from './merge'
+import { KEYRING_PATH, mergeKeyringTexts } from './crypto/keyring'
 import {
   acceptDeletion,
   addAttachment,
@@ -117,6 +118,28 @@ export interface EngineConfig {
   describeIdle: (adapter: RemoteAdapter) => string
   /** What the status line says when nothing is attached. */
   idleDetail: string
+}
+
+/**
+ * Two edits of one file as one, or undefined when they cannot be combined.
+ *
+ * Line by line for everything but the encryption keyring, which is merged by
+ * what it means (docs/encryption.md §3.1): two devices that each changed the
+ * password, or set up encryption before ever syncing, must not leave a conflict
+ * copy that only one of them can unlock. That needs no common ancestor, so it
+ * is tried even where the line merge has nothing to merge against.
+ */
+function mergeFor(
+  path: string,
+  base: string | undefined,
+  local: string,
+  remote: string,
+): MergeResult | undefined {
+  if (path === KEYRING_PATH) {
+    const merged = mergeKeyringTexts(local, remote)
+    if (merged !== undefined) return { merged, conflict: false, conflicts: 0 }
+  }
+  return base === undefined ? undefined : merge3(base, local, remote)
 }
 
 export class SyncEngine {
@@ -811,52 +834,49 @@ export class SyncEngine {
       return
     }
 
-    const base = metaFor(L, slot).baseText
-    if (base !== undefined) {
-      const m = merge3(base, localText, remoteText)
-      if (!m.conflict) {
-        // Clean merge: both sets of edits survive.
-        const hash = await hashText(m.merged)
-        const now = Date.now()
-        await pushVersion({
-          path,
-          at: now,
-          text: localText,
-          hash: L.hash,
-          reason: 'conflict-merge',
-          device: localDeviceName(),
-        })
-        const stamped: SyncMeta = {
-          ...metaFor(L, slot),
-          remoteRev: R.rev,
-          remoteMtime: R.mtime,
-        }
-        const installed = await installFromRemote(
-          [
-            {
-              ...L,
-              text: m.merged,
-              hash,
-              size: m.merged.length,
-              mtime: now,
-              // Merged text is new to *both* targets, whichever one produced it.
-              dirty: true,
-              sync: slot === 'cloud' ? stamped : L.sync,
-              folder: slot === 'folder' ? stamped : L.folder,
-            },
-          ],
-          // The merge was of the local text as it was; an edit since means merging again.
-          (p) => getRaw(p)?.hash !== L.hash,
-        )
-        if (!installed) {
-          const fresh = getRaw(path)
-          if (fresh && !fresh.deleted) return this.resolve(path, fresh, R, conflicts, remoteText)
-          return
-        }
-        const merged = getRaw(path)
-        if (merged) await this.push(path, merged, R.rev)
+    const m = mergeFor(path, metaFor(L, slot).baseText, localText, remoteText)
+    if (m && !m.conflict) {
+      // Clean merge: both sets of edits survive.
+      const hash = await hashText(m.merged)
+      const now = Date.now()
+      await pushVersion({
+        path,
+        at: now,
+        text: localText,
+        hash: L.hash,
+        reason: 'conflict-merge',
+        device: localDeviceName(),
+      })
+      const stamped: SyncMeta = {
+        ...metaFor(L, slot),
+        remoteRev: R.rev,
+        remoteMtime: R.mtime,
+      }
+      const installed = await installFromRemote(
+        [
+          {
+            ...L,
+            text: m.merged,
+            hash,
+            size: m.merged.length,
+            mtime: now,
+            // Merged text is new to *both* targets, whichever one produced it.
+            dirty: true,
+            sync: slot === 'cloud' ? stamped : L.sync,
+            folder: slot === 'folder' ? stamped : L.folder,
+          },
+        ],
+        // The merge was of the local text as it was; an edit since means merging again.
+        (p) => getRaw(p)?.hash !== L.hash,
+      )
+      if (!installed) {
+        const fresh = getRaw(path)
+        if (fresh && !fresh.deleted) return this.resolve(path, fresh, R, conflicts, remoteText)
         return
       }
+      const merged = getRaw(path)
+      if (merged) await this.push(path, merged, R.rev)
+      return
     }
 
     // Overlapping edits, or no common ancestor to merge against. Keep both.

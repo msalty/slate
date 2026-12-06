@@ -22,6 +22,8 @@ import { apply, BUILD_ID, check, reinstall, updateReady } from '../app/update'
 import { IconClose, IconWarn } from './Icons'
 import { FolderCard } from './FolderCard'
 import { VaultsCard } from './VaultsCard'
+import { EncryptionCard } from './EncryptionCard'
+import { encryptionOffered } from './encryptionUi'
 import { vaults } from '../core/vaults'
 import { createFolder } from '../core/folders'
 import { createNote } from '../core/vault'
@@ -37,7 +39,7 @@ import { hasSnippets, snippets, SNIPPETS_NOTE } from '../core/snippets'
 import { openNote } from './state'
 import { claimEscape, useModalLayer } from './modal'
 
-type Tab = 'vaults' | 'sync' | 'editor' | 'files' | 'ai' | 'about'
+type Tab = 'vaults' | 'sync' | 'editor' | 'files' | 'ai' | 'encryption' | 'about'
 
 /**
  * The four features, and what each of them needs to be switched on.
@@ -60,6 +62,7 @@ const TAB_LABEL: Record<Tab, string> = {
   editor: 'Editor',
   files: 'Images',
   ai: 'AI',
+  encryption: 'Encryption',
   about: 'About',
 }
 
@@ -237,7 +240,9 @@ export function Settings() {
         </div>
 
         <div class="tabs" role="tablist">
-          {(['vaults', 'sync', 'editor', 'files', 'ai', 'about'] as Tab[]).map((t) => (
+          {(['vaults', 'sync', 'editor', 'files', 'ai', 'encryption', 'about'] as Tab[])
+            .filter((t) => t !== 'encryption' || encryptionOffered.value)
+            .map((t) => (
             <button
               key={t}
               class="tab"
@@ -252,6 +257,8 @@ export function Settings() {
 
         <div class="dialog-body">
           {tab === 'vaults' && <VaultsCard />}
+
+          {tab === 'encryption' && encryptionOffered.value && <EncryptionCard />}
 
           {tab === 'sync' && (
             <>

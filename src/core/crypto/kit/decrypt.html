@@ -1,0 +1,271 @@
+<!doctype html>
+<!-- slate-recovery-kit 1 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Decrypt Slate notes</title>
+<style>
+  :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
+  body { max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; }
+  h2 { font-size: 1.05rem; margin-top: 2rem; }
+  fieldset { border: 1px solid #8884; border-radius: 8px; padding: 1rem; }
+  label { display: block; margin: .5rem 0; }
+  input[type=password], input[type=text], textarea { width: 100%; box-sizing: border-box; font: inherit; padding: .4rem; }
+  textarea { font-family: ui-monospace, monospace; font-size: 13px; min-height: 8rem; }
+  button { font: inherit; padding: .35rem .9rem; }
+  .status { margin: .5rem 0; min-height: 1.5em; }
+  .error { color: #c62828; }
+  .ok { color: #2e7d32; }
+  .result { border-top: 1px solid #8884; padding: .75rem 0; }
+  .result h3 { font-size: .95rem; margin: 0 0 .4rem; word-break: break-all; }
+  small { opacity: .75; }
+</style>
+</head>
+<body>
+<h1>Decrypt Slate notes</h1>
+<p>Part of the recovery kit in your vault's <code>backstage/encryption/</code> folder.
+  Everything happens on this computer; nothing is sent anywhere, and nothing is saved
+  unless you save it.</p>
+
+<h2>1. Unlock</h2>
+<fieldset>
+  <label>The keyring, <code>backstage/encryption/keyring.json</code>
+    <input id="keyring" type="file" accept=".json,application/json">
+  </label>
+  <label>Password or recovery key
+    <input id="secret" type="password" autocomplete="off">
+  </label>
+  <label><input id="useRecovery" type="checkbox"> This is the recovery key</label>
+  <button id="unlock">Unlock</button>
+  <div id="unlockStatus" class="status" role="status"></div>
+</fieldset>
+
+<h2>2. Decrypt</h2>
+<fieldset>
+  <label>Notes (<code>.md</code> files)
+    <input id="notes" type="file" accept=".md,text/markdown" multiple>
+  </label>
+  <label>Or a whole folder
+    <input id="folder" type="file" webkitdirectory>
+  </label>
+  <label>Or paste a note
+    <textarea id="pasted" spellcheck="false"></textarea>
+  </label>
+  <button id="decrypt" disabled>Decrypt</button>
+  <div id="decryptStatus" class="status" role="status"></div>
+  <div id="results"></div>
+</fieldset>
+
+<p><small>The format is described in <code>README.md</code> beside this file.</small></p>
+
+<!--ARGON2-->
+<script>
+'use strict'
+;(function () {
+  var CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+  var PAD = { note: 256, inline: 32 }
+  var TOKEN = 'slate-enc:\\d+:[a-z]+:[0-9a-f]{8}:[A-Za-z0-9+/]+={0,2}'
+  var FRONT_MATTER = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/
+  var FENCE = new RegExp('(^|\\n)```slate-encrypted[ \\t]*\\r?\\n(' + TOKEN + ')\\r?\\n```[ \\t]*(?:\\r?\\n|$)', 'g')
+  var INLINE = /`(slate-enc:\d+:inline:[0-9a-f]{8}:[A-Za-z0-9+/]+={0,2})`/g
+  var subtle = window.crypto && window.crypto.subtle
+  var keys = null
+
+  function $(id) { return document.getElementById(id) }
+  function say(el, text, kind) { el.textContent = text; el.className = 'status ' + (kind || '') }
+  function utf8(s) { return new TextEncoder().encode(s) }
+  function b64(s) {
+    var bin = atob(s), out = new Uint8Array(bin.length)
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+    return out
+  }
+
+  function recoveryBytes(text) {
+    var chars = text.toUpperCase().replace(/[\s-]/g, '').replace(/[IL]/g, '1').replace(/O/g, '0')
+    if (chars.length !== 56) throw new Error('A recovery key has 56 characters; this has ' + chars.length + '.')
+    var bits = ''
+    for (var i = 0; i < 52; i++) {
+      var v = CROCKFORD.indexOf(chars[i])
+      if (v < 0) throw new Error('This recovery key has a typo in it.')
+      bits += ('0000' + v.toString(2)).slice(-5)
+    }
+    if (/1/.test(bits.slice(256))) throw new Error('This recovery key has a typo in it.')
+    var out = new Uint8Array(32)
+    for (var j = 0; j < 32; j++) out[j] = parseInt(bits.slice(j * 8, j * 8 + 8), 2)
+    return subtle.digest('SHA-256', out).then(function (hash) {
+      var h = new Uint8Array(hash), hb = ''
+      for (var k = 0; k < 3; k++) hb += ('0000000' + h[k].toString(2)).slice(-8)
+      var check = ''
+      for (var c = 0; c < 4; c++) check += CROCKFORD[parseInt(hb.slice(c * 5, c * 5 + 5), 2)]
+      if (check !== chars.slice(52)) throw new Error('This recovery key has a typo in it.')
+      return out
+    })
+  }
+
+  function aesKey(raw) {
+    return subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['decrypt'])
+  }
+
+  function kek(wrap, secret, recovery) {
+    var kdf = wrap.kdf
+    if (wrap.type === 'password') {
+      if (kdf.alg !== 'argon2id' || kdf.v !== 19) return Promise.reject(new Error('Unknown password KDF'))
+      return hashwasm.argon2id({
+        password: utf8(secret.normalize('NFC')), salt: b64(kdf.salt), iterations: kdf.t,
+        parallelism: kdf.p, memorySize: kdf.m, hashLength: 32, outputType: 'binary'
+      }).then(aesKey)
+    }
+    if (kdf.alg !== 'hkdf-sha256') return Promise.reject(new Error('Unknown recovery KDF'))
+    return subtle.importKey('raw', recovery, 'HKDF', false, ['deriveBits']).then(function (base) {
+      return subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: b64(kdf.salt), info: utf8(kdf.info) }, base, 256)
+    }).then(aesKey)
+  }
+
+  function openWrap(k, raw, aad) {
+    var sealed = b64(raw.nonce)
+    return subtle.decrypt({ name: 'AES-GCM', iv: sealed, additionalData: utf8(aad) }, k, b64(raw.wrapped))
+  }
+
+  async function openKeyring(keyring, secret, useRecovery) {
+    if (keyring.format !== 'slate-keyring' || keyring.version !== 1) throw new Error('This is not a keyring this page can read.')
+    var type = useRecovery ? 'recovery' : 'password'
+    var recovery = useRecovery ? await recoveryBytes(secret) : null
+    var keks = {}, opened = {}
+    for (var i = 0; i < keyring.keys.length; i++) {
+      var key = keyring.keys[i]
+      var wraps = key.wraps.filter(function (w) { return w.type === type })
+        .sort(function (a, b) { return a.created < b.created ? 1 : a.created > b.created ? -1 : 0 })
+      for (var j = 0; j < wraps.length; j++) {
+        var id = JSON.stringify(wraps[j].kdf)
+        if (!keks[id]) keks[id] = kek(wraps[j], secret, recovery)
+        try {
+          var raw = await openWrap(await keks[id], wraps[j], 'slate-keyring:1:' + key.id + ':' + type)
+          opened[key.id] = await aesKey(raw)
+          break
+        } catch (e) { /* the next wrap, if any */ }
+      }
+    }
+    if (!opened[keyring.current]) throw new Error('That ' + (useRecovery ? 'recovery key' : 'password') + ' does not unlock this vault.')
+    return opened
+  }
+
+  async function decryptToken(token, kind) {
+    var parts = token.split(':')
+    if (parts.length !== 5 || parts[1] !== '1' || parts[2] !== kind) throw new Error('not a version 1 ' + kind + ' token')
+    var key = keys[parts[3]]
+    if (!key) throw new Error('key ' + parts[3] + ' is not unlocked')
+    var plain
+    try {
+      var data = b64(parts[4])
+      plain = new Uint8Array(await subtle.decrypt(
+        { name: 'AES-GCM', iv: data.subarray(0, 12), additionalData: utf8(parts.slice(0, 4).join(':')) },
+        key, data.subarray(12)))
+    } catch (e) { throw new Error('damaged: it does not decrypt with key ' + parts[3]) }
+    var end = plain.length - 1
+    while (end >= 0 && plain[end] === 0) end--
+    if (end < 0 || plain[end] !== 0x80 || plain.length % PAD[kind]) throw new Error('damaged: bad padding')
+    try {
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(plain.subarray(0, end))
+    } catch (e) { throw new Error('damaged: not UTF-8 text') }
+  }
+
+  async function decryptNote(text, problems) {
+    var m = text.indexOf('---') === 0 ? FRONT_MATTER.exec(text) : null
+    var start = m ? m[0].length : 0
+    var body = text.slice(start)
+    FENCE.lastIndex = 0
+    var f
+    while ((f = FENCE.exec(body))) {
+      try {
+        var plain = await decryptToken(f[2], 'note')
+        var from = start + f.index + f[1].length
+        text = text.slice(0, from) + plain + text.slice(start + f.index + f[0].length)
+        break
+      } catch (e) { problems.push('encrypted body: ' + e.message) }
+    }
+    var out = '', at = 0, t
+    INLINE.lastIndex = 0
+    while ((t = INLINE.exec(text))) {
+      var replacement = t[0]
+      try { replacement = await decryptToken(t[1], 'inline') } catch (e) { problems.push('encrypted selection: ' + e.message) }
+      out += text.slice(at, t.index) + replacement
+      at = t.index + t[0].length
+    }
+    return out + text.slice(at)
+  }
+
+  // FENCE and INLINE are global regexes, so test() would start where the last search left off.
+  function hasEncryptedParts(text) {
+    FENCE.lastIndex = 0
+    INLINE.lastIndex = 0
+    var found = FENCE.test(text) || INLINE.test(text)
+    FENCE.lastIndex = 0
+    INLINE.lastIndex = 0
+    return found
+  }
+
+  function show(name, text, problems) {
+    var div = document.createElement('div')
+    div.className = 'result'
+    var h = document.createElement('h3')
+    h.textContent = name
+    var area = document.createElement('textarea')
+    area.readOnly = true
+    area.value = text
+    var link = document.createElement('a')
+    link.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }))
+    link.download = name.split('/').pop()
+    link.textContent = 'Save decrypted copy'
+    div.append(h, area, link)
+    if (problems.length) {
+      var p = document.createElement('div')
+      p.className = 'error'
+      p.textContent = problems.join('; ')
+      div.append(p)
+    }
+    $('results').append(div)
+  }
+
+  $('unlock').onclick = async function () {
+    var status = $('unlockStatus')
+    if (!subtle || typeof hashwasm === 'undefined') return say(status, 'This browser cannot run the decryption. Try another.', 'error')
+    var file = $('keyring').files[0]
+    if (!file) return say(status, 'Choose keyring.json first.', 'error')
+    say(status, 'Unlocking… this takes a second or two.')
+    try {
+      keys = await openKeyring(JSON.parse(await file.text()), $('secret').value, $('useRecovery').checked)
+      say(status, 'Unlocked.', 'ok')
+      $('decrypt').disabled = false
+    } catch (e) {
+      keys = null
+      $('decrypt').disabled = true
+      say(status, e.message, 'error')
+    }
+  }
+
+  $('decrypt').onclick = async function () {
+    $('results').textContent = ''
+    var picked = [].slice.call($('notes').files).concat([].slice.call($('folder').files))
+      .filter(function (f) { return /\.md$/i.test(f.name) })
+    var count = 0
+    for (var i = 0; i < picked.length; i++) {
+      var text = await picked[i].text()
+      if (!hasEncryptedParts(text)) continue
+      var problems = []
+      show(picked[i].webkitRelativePath || picked[i].name, await decryptNote(text, problems), problems)
+      count++
+    }
+    if ($('pasted').value.trim()) {
+      var pasteProblems = []
+      show('Pasted note.md', await decryptNote($('pasted').value, pasteProblems), pasteProblems)
+      count++
+    }
+    say($('decryptStatus'), count ? 'Decrypted ' + count + (count === 1 ? ' note.' : ' notes.') :
+      'Nothing encrypted was found in what you chose.', count ? 'ok' : 'error')
+  }
+})()
+</script>
+</body>
+</html>

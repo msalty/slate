@@ -60,6 +60,8 @@ import { canSummarise, openSummary } from './SummaryDialog'
 import { askAboutNote, openAsk } from './AskDialog'
 import { canAsk } from '../app/ask'
 import { claimEscape, useModalLayer } from './modal'
+import { encryptionStatus, lockVault } from '../core/encryption'
+import { encryptionOffered, openEncryptionDialog } from './encryptionUi'
 
 interface Cmd {
   id: string
@@ -332,6 +334,24 @@ export function CommandPalette() {
           run: () => void switchToVault(v.id),
         })),
       { id: 'settings', label: 'Open settings', hint: '⌘,', run: () => (settingsOpen.value = true) },
+      /*
+       * The padlock is in the sidebar, which a compact layout hides; the
+       * palette is everywhere. One row for whichever way the lock can go.
+       */
+      ...(!encryptionOffered.value || encryptionStatus.value === 'unreadable'
+        ? []
+        : encryptionStatus.value === 'off'
+          ? [{ id: 'enc-setup', label: 'Set up encryption…', run: () => openEncryptionDialog({ kind: 'setup' }) }]
+          : [
+              encryptionStatus.value === 'unlocked'
+                ? { id: 'enc-lock', label: 'Lock vault', run: () => void lockVault() }
+                : { id: 'enc-unlock', label: 'Unlock vault…', run: () => openEncryptionDialog({ kind: 'unlock' }) },
+              {
+                id: 'enc-password',
+                label: 'Change encryption password…',
+                run: () => openEncryptionDialog({ kind: 'change-password' }),
+              },
+            ]),
       {
         id: 'mode',
         label: `Editor mode: ${editorModeLabel(settings.value.editorMode)} — switch to ${editorModeLabel(

@@ -87,6 +87,7 @@ import {
   extname,
   hashBlob,
   hashText,
+  isNotePath,
   joinPath,
   mimeForPath,
   normPath,
@@ -2635,27 +2636,40 @@ export async function readBackstage<T>(name: string): Promise<T | undefined> {
 
 /** Write a JSON file into backstage/. Synced like any other file, hidden in UI. */
 export async function writeBackstage(name: string, value: unknown): Promise<void> {
+  await writeBackstageText(name, JSON.stringify(value, null, 2))
+}
+
+/**
+ * Write a text file into backstage/, replacing whatever is there.
+ *
+ * Stored the way sync will bring it back on another device: markdown, plain
+ * text and JSON as text, anything else (the recovery kit's `.py` and `.html`)
+ * as bytes. Written as anything else, a pull would turn it into the other kind
+ * and every device would see a change that was not one.
+ */
+export async function writeBackstageText(name: string, text: string): Promise<void> {
   const path = joinPath(BACKSTAGE, name)
-  const text = JSON.stringify(value, null, 2)
-  const hash = await hashText(text)
+  const asText = isNotePath(path) || path.endsWith('.json')
+  const blob = asText ? undefined : new Blob([text], { type: mimeForPath(path) })
+  const hash = blob ? await hashBlob(blob) : await hashText(text)
   // Compared and merged with the file as it is under its lock, like any other write.
   await withPathLock(path, async () => {
     const existing = files.get(path)
-    if (existing?.text === text) return
+    if (existing && !existing.deleted && existing.hash === hash) return
     const now = Date.now()
-    await writeFile({
+    const common = {
       path,
-      kind: 'note',
-      text,
-      mime: 'application/json',
-      size: text.length,
-      hash,
       mtime: now,
       ctime: existing?.ctime ?? now,
       dirty: true,
       sync: existing?.sync ?? {},
       folder: existing?.folder,
-    })
+    }
+    await writeFile(
+      blob
+        ? { ...common, kind: 'attachment', blob, mime: blob.type, size: blob.size, hash }
+        : { ...common, kind: 'note', text, mime: mimeForPath(path), size: text.length, hash },
+    )
   })
 }
 

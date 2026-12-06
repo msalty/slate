@@ -13,6 +13,9 @@ import { LinkDialog } from './LinkDialog'
 import { FilePicker } from './FilePicker'
 import { NotePicker } from './NotePicker'
 import { PromptDialog } from './PromptDialog'
+import { EncryptionDialog } from './EncryptionDialog'
+import { VaultLock } from './VaultLock'
+import { lastLock } from '../core/encryption'
 import { ConfirmDialog } from './ConfirmDialog'
 import { escapeClaimed, modalOpen } from './modal'
 import { NewEventDialog } from './NewEventDialog'
@@ -139,6 +142,23 @@ export function App() {
     installMirror()
     resumePopouts()
   }, [])
+
+  /*
+   * The vault locking itself is worth a word: the next encrypted note will ask
+   * for the password, and without this nobody would know why.
+   */
+  useEffect(
+    () =>
+      lastLock.subscribe((lock) => {
+        if (!lock) return
+        if (lock.reason === 'idle') {
+          notify(`Vault locked after ${settings.peek().autoLockMinutes} minutes without use.`)
+        } else if (lock.reason === 'keyring-changed') {
+          notify('This vault’s encryption keys changed on another device. Unlock again to carry on.', 'error')
+        }
+      }),
+    [],
+  )
 
   /* ---- theme ------------------------------------------------------- */
   useEffect(() => {
@@ -498,6 +518,7 @@ export function App() {
             <div class="pane-head">
               <VaultSwitcher />
               <span class="spacer" />
+              <VaultLock />
               <button
                 class="icon-btn"
                 onClick={() => (settingsOpen.value = true)}
@@ -637,6 +658,7 @@ export function App() {
       <FilePicker />
       <NotePicker />
       <PromptDialog />
+      <EncryptionDialog />
       <ConfirmDialog />
       <NewEventDialog />
       <Lightbox />

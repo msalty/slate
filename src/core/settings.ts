@@ -98,6 +98,8 @@ function defaults(): AppSettings {
     collapseTags: false,
     deviceId: uid(8),
     deviceName: guessDeviceName(),
+    autoLockMinutes: 15,
+    stayUnlocked: false,
   }
 }
 

@@ -4,8 +4,11 @@ A specification for encrypting the bodies of notes, or selections within them,
 under one secret per vault — without giving up searchable front matter, and
 without making the notes depend on Slate to be read again.
 
-Status: **phase 1 built** (the crypto core, §13). Nothing is in the interface
-yet.
+Status: **phase 2 built** (the crypto core, then setup, unlock and lock, §13).
+Nothing is encrypted yet, so the interface is behind a preview switch: open
+Slate with `?preview=encryption` to show it (remembered on that device;
+`?preview=off` hides it again). A vault that already has a keyring shows it
+regardless.
 
 ---
 
@@ -417,17 +420,27 @@ debounced save is flushed, encrypted, *before* the vault locks.
   saves, drops every key and all decrypted text, rebuilds the affected entries
   from their locked views, and replaces any open encrypted note with its locked
   panel.
-- **Auto-lock** after a period without input (device setting, default 15
-  minutes), and after the app has been in the background for the same period.
+- **Auto-lock** after a period without input (device setting: 5, 15, 30 or 60
+  minutes, 4 hours, or never; default 15). Input in any window of the vault
+  counts, so a pop-out in use keeps the main window unlocked. The clock keeps
+  running while the app is in the background and is checked again when it
+  comes back.
 - **Stay unlocked on this device** (device setting, default **off**). When on,
-  the non-extractable vault key is stored in IndexedDB `meta`, so a reload
-  doesn't ask for the password. Auto-lock still applies. The setting explains
-  that anyone with access to this browser profile can then read the vault.
+  the non-extractable vault keys are stored in IndexedDB `meta` with the time of
+  the last input, so a reload doesn't ask for the password. Auto-lock still
+  applies: keys whose last input is older than the auto-lock period, or that no
+  longer fit the keyring, are discarded at startup instead of restored. Turning
+  it off, or locking, deletes them. The setting explains that anyone with
+  access to this browser profile can then read the vault.
+- **The keyring changed under us.** If a synced keyring no longer holds this
+  device's current key (the key was rotated elsewhere), the vault locks and
+  says so; unlocking again picks up the new key.
 - **Pop-out windows and other tabs.** They share an origin, so the unlocking
   window hands its `CryptoKey`s to them over the existing BroadcastChannel
   (`CryptoKey`s are structured-cloneable; non-extractable ones stay
-  non-extractable). Lock is broadcast the same way, and every window drops its
-  keys.
+  non-extractable). A window that opens later asks for them, so a new tab or
+  pop-out starts unlocked if any window is. Lock is broadcast the same way, and
+  every window drops its keys. The channel is per vault.
 
 All of these settings are per device, kept with the other device-local settings
 (not in `SHARED_KEYS`, `src/core/settings.ts`).
@@ -534,8 +547,10 @@ syncs everywhere. It asks for confirmation.
 
 - **Setup:** Settings → Encryption → "Set up encryption". Choose a password
   (twice, with a strength meter that warns but does not refuse), save the
-  recovery key (§3.3), done. This writes the keyring and the recovery kit
-  (§11).
+  recovery key (§3.3), done. Saving the recovery key is confirmed by typing its
+  last group, and nothing is written until then: this writes the keyring and
+  the recovery kit (§11). Change password and New recovery key are in the same
+  tab, with the device's auto-lock and stay-unlocked settings.
 - **Commands**, in the command palette and the selection menu: *Encrypt
   selection*, *Encrypt note*, *Remove encryption*, *Lock vault*,
   *Unlock vault*. Any of them before setup starts setup.
@@ -568,8 +583,8 @@ syncs everywhere. It asks for confirmation.
 
 ## 11. Durability: the recovery kit
 
-Written into the vault at setup, and refreshed whenever Slate's format version
-moves:
+Written into the vault at setup, and refreshed when a newer Slate ships a newer
+kit:
 
 ```
 backstage/encryption/
@@ -578,7 +593,13 @@ backstage/encryption/
   decrypt.html   a single offline page: open it in any browser, pick the vault
                  folder or paste a note, type the password or recovery key
   decrypt.py     the same in Python, using only `cryptography` (44 or later)
+  test-vectors.json  Appendix A, for checking either of them, or a rewrite
 ```
+
+The README's first line is a marker, `<!-- slate-recovery-kit N -->`, and the
+README is written last. A device writes the kit only when the vault's is older
+than its own (or missing), so two devices on different Slate versions never
+take turns rewriting it.
 
 Together these mean the notes outlive Slate. A copy of the vault folder, plus
 the password or recovery key, is all that is ever needed. `decrypt.html`
@@ -599,12 +620,15 @@ exactly that kind of file, and the recovery kit is something you read only when
 you are outside Slate, browsing the vault folder on disk, which is where
 `backstage/` is plainly visible.
 
-Two things that need code:
+Two things this needed, both built in phase 2:
 
-- `writeBackstage` writes JSON only. The README, HTML and Python files need a
-  plain-text variant.
+- `writeBackstage` wrote JSON only. `writeBackstageText` writes any text file:
+  Markdown and JSON as notes, the HTML and Python as attachments, which is how
+  sync already treats those extensions.
 - The keyring needs the semantic merge from §3.1 rather than the default
-  textual one.
+  textual one. The sync engine's merge step (`mergeFor` in `engine.ts`) uses
+  `mergeKeyringTexts` for `backstage/encryption/keyring.json`, even when there
+  is no common base, as when two devices set up encryption independently.
 
 ---
 
@@ -650,8 +674,10 @@ breaks that rule.
    merge; Argon2id and HKDF; wrap and unwrap; token encode and decode; padding;
    recovery-key encoding; finding and replacing tokens in a note. Tests, the
    Appendix A test vectors, and the recovery kit's `decrypt.py`.
-2. **Setup, unlock and lock:** settings UI, the padlock, auto-lock, stay
-   unlocked, cross-window keys, recovery kit files.
+2. **Setup, unlock and lock**, **done**: settings UI, the padlock, auto-lock,
+   stay unlocked, cross-window keys, recovery kit files
+   (`src/core/encryption.ts`, `src/ui/Encryption*.tsx`, `src/ui/VaultLock.tsx`).
+   Behind the preview switch (Status, above).
 3. **Whole-note encryption:** structure and search views, `editNote` choke
    point, editor locked panel, note list, search, the AI switch and sticky
    outputs.
