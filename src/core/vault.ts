@@ -2398,6 +2398,39 @@ export async function tombstone(path: string): Promise<void> {
   bump()
 }
 
+/**
+ * Take back a note that was made and never written in — see core/provisional.ts.
+ *
+ * Not `deleteNote`: there is nothing in it to recover, so it does not go to
+ * Deleted and leaves no version behind. A note nobody wrote in is a note that
+ * was never really there, and a Deleted list that filled up with empty Untitleds
+ * every time somebody changed their mind would be a list nobody reads.
+ *
+ * Only while it still holds exactly the bytes it was made with (`hash`), checked
+ * under the note's lock: an edit that got in first — a save, a sync pull, a task
+ * ticked from a list — means it is not untouched any more, and it stays.
+ *
+ * A tombstone rather than dropping the row, so a sync that already sent it up
+ * takes it back down; one that never did just forgets it. Resolves to whether it
+ * went.
+ */
+export async function discardUntouched(path: string, hash: string): Promise<boolean> {
+  // Its name goes back to whatever else may carry it, as it would on a delete.
+  const plan = planChange({ departures: [path] })
+  const done = await withPathLock(path, async () => {
+    const f = files.get(path)
+    if (!f || f.deleted || f.kind !== 'note' || f.hash !== hash) return false
+    return tombstoneHeld(path)
+  })
+  if (!done) return false
+  indexMap.delete(path)
+  dropFromSearchIndex(path)
+  releaseUrl(path)
+  bump()
+  if (plan) await writePlanned(plan, () => true, (p) => p)
+  return true
+}
+
 /** `tombstone`, for a caller already holding the path's lock. */
 async function tombstoneHeld(path: string): Promise<boolean> {
   const f = files.get(path)

@@ -42,6 +42,7 @@ import {
   closeMobileEditor,
   editorMaximized,
   historyOpen,
+  mobileEditorOpen,
   notify,
   openNote,
   opensForWriting,
@@ -63,6 +64,7 @@ import { beginEditing, endEditing, installTapToEdit } from '../editor/reading'
 import { templateBodyFor } from '../core/templates'
 import { offerTitleFromHeading } from './titleDrift'
 import { UNTITLED } from '../core/vault'
+import { holdProvisional, settleProvisional } from '../core/provisional'
 import { externalSource, isLocked, parseFrontmatter } from '../core/markdown'
 import { layoutMode, railState, toggleRail } from './layout'
 import { debounce, longDateTime } from '../core/util'
@@ -232,6 +234,24 @@ export function EditorPane() {
     return saveNote(p, text).catch(reportSaveFailure)
   }
 
+  /**
+   * The editor has let go of `p`: save what was typed, then — if it was a new
+   * note nobody wrote in — let it go (core/provisional.ts).
+   *
+   * Asked again once the save has landed, because letting go of a note is not
+   * always leaving it. Turning a phone into a tablet swaps one editor for
+   * another on the same note; this one going is not the note going, and it is
+   * still the note on screen when the question comes.
+   */
+  const leave = (p: string) => {
+    void flush().then(() => {
+      const showing =
+        activePath.peek() === p &&
+        (detached || layoutMode.peek() !== 'compact' || mobileEditorOpen.peek())
+      if (!showing) void settleProvisional(p)
+    })
+  }
+
   // Rebuild the editor when the open note changes. A fresh state per note means
   // undo history is scoped to the note, which is what people expect.
   useLayoutEffect(() => {
@@ -257,7 +277,7 @@ export function EditorPane() {
       return
     }
     if (!hostRef.current) return
-    if (pathRef.current && pathRef.current !== path) flush()
+    if (pathRef.current && pathRef.current !== path) leave(pathRef.current)
 
     viewRef.current?.destroy()
     viewRef.current = null
@@ -500,7 +520,7 @@ export function EditorPane() {
       unhook()
       removeEventListener('pagehide', onHide)
       removeEventListener('beforeunload', onHide)
-      void flush()
+      if (pathRef.current) leave(pathRef.current)
       viewRef.current?.destroy()
       viewRef.current = null
       activeEditor.value = null
@@ -1206,6 +1226,8 @@ export async function newNoteInFolder(
   const t = templateBodyFor(folder, title)
   const body = `${t ? t.text : (opts.fallback ?? '')}${opts.seed ?? ''}`
   const p = await createNote(folder, title, body)
+  // Until something is written in it: left as it was made, it goes again.
+  holdProvisional(p)
   openNote(p, { editing: true, caret: t?.caret })
   return p
 }
