@@ -1403,6 +1403,11 @@ the device it came from, so a version pulled from the server says *which*
 machine wrote it. Conflicting edits are merged when possible and kept as two
 files when not.
 
+**Encryption.** A whole note, or just a selection in one, can be encrypted
+under one password for the vault. The front matter stays readable, so tags,
+properties and keywords keep working while the vault is locked. See
+[Encryption](#encryption).
+
 ---
 
 ## The optional model
@@ -2089,6 +2094,162 @@ compared on its own for exactly that reason.
 
 ---
 
+## Encryption
+
+Some notes hold things that should not sit in plain text on a sync provider's
+disk: an account number, a medical history, a password typed into a meeting
+note. Slate can encrypt them. You can encrypt a whole note or one selection
+inside a note, and one password per vault unlocks all of them.
+
+It is built around one trade. Encrypting whole files would hide everything,
+and it would also break tags, properties, events and search, which all live in
+the front matter. So the line is drawn inside the file: **the front matter
+stays readable, and the body, or the part of it you select, does not.** A note
+tagged `#finance` with `keywords: [1099]` still shows under its tag and turns
+up in a search for `1099` while the vault is locked, and its body is ciphertext
+everywhere it is stored.
+
+**Setting it up.** Settings → Encryption → *Set up encryption*. Choose a
+password, then save the **recovery key** that Slate shows you. Setup doesn't
+finish until you've typed back its last group. The recovery key opens the
+vault if the password is forgotten, and Slate never stores it. Lose both and
+the encrypted notes are gone for good; no one can reset them, Slate included.
+
+**Using it.**
+
+- *Encrypt this note…* is in the command palette and the note menu. The body
+  becomes one encrypted block under the front matter:
+
+  ~~~markdown
+  ---
+  tags: [finance, taxes]
+  keywords: [1099, brokerage]
+  ---
+  ```slate-encrypted
+  slate-enc:1:note:7f3a9c2e:q3V0Ia…
+  ```
+  ~~~
+
+- *Encrypt selection* is in the command palette, on the rich-text formatting
+  bar and in the note menu. The selection becomes a token in a code span,
+  shown as a 🔒 chip with *Reveal*, *Copy* and *Edit*:
+
+  ```markdown
+  Bank login: `slate-enc:1:inline:7f3a9c2e:Zx9…` — ask first.
+  ```
+
+- *Remove encryption…* turns a note or a secret back into plain text, after
+  asking. Nothing else ever does: a merge with an encrypted side, an AI
+  summary of encrypted notes and a conflict copy of an encrypted note are all
+  saved encrypted.
+
+**Locked and unlocked.** The padlock at the head of the sidebar (on a phone,
+at the top of More) shows the vault's state, and is how you lock and
+unlock it. The whole vault is locked or unlocked together; there is no
+per-note password.
+
+| | Locked | Unlocked |
+| --- | --- | --- |
+| An encrypted note | a panel reading "Encrypted", with Unlock; properties can still be edited | opens and edits like any note, with a small padlock by the title |
+| An inline secret | a "🔒 Encrypted" chip | a "🔒 ••••••" chip you can reveal, copy or edit |
+| Search | finds titles and front matter | finds what the notes say too; a match inside a secret shows as "🔒 Match in encrypted text", never the secret |
+| Tags, links, tasks, headings in the body | not seen | work as usual |
+
+Decrypted text lives only in memory. It is never written to the vault,
+IndexedDB, version history or the search index, and locking drops it. Unlocking
+decrypts in the background, in idle-time slices. A vault of a thousand
+encrypted notes is readable and searchable about a third of a second after
+the password check, which itself takes about a second on purpose.
+
+The vault locks itself after 15 minutes without input. That is a per-device
+setting from 5 minutes to never, and input in any window of the vault counts.
+*Stay unlocked on this device*, off by default, keeps the keys across a reload
+on a device you trust. Pop-out windows and other tabs share one unlock: unlock
+in any window and every window of that vault unlocks, and the same goes for
+locking.
+
+**What it uses.** AES-256-GCM to encrypt, Argon2id (64 MiB, 3 passes) to turn
+the password into a key, HKDF-SHA-256 for the recovery key, all from WebCrypto
+except Argon2id, which is bundled as WASM. Notes are encrypted with a random
+256-bit **vault key**, never directly with the password. The vault key is
+stored wrapped twice, once under the password and once under the recovery key,
+in `backstage/encryption/keyring.json`, which syncs like any other file and
+reveals nothing without one of the two. So changing the password re-wraps the
+key and touches no note. Plaintext is padded before encryption, so a token's
+length gives away only roughly how long its secret is.
+
+All of it is symmetric, which is why it is already **post-quantum**: the best
+known quantum attack halves a 256-bit key's strength to 128 bits, still out of
+reach, and the post-quantum standards replace public-key algorithms this design
+doesn't use.
+
+**Built to outlive Slate.** Setup writes a recovery kit into
+`backstage/encryption/`, beside the keyring:
+
+```
+backstage/encryption/
+├─ keyring.json        the wrapped keys
+├─ README.md           the format in full, and how to decrypt by hand
+├─ decrypt.html        one offline page: open it in any browser, pick the vault
+│                      folder or paste a note, type the password or recovery key
+├─ decrypt.py          the same in Python, needing only `cryptography`
+└─ test-vectors.json   for checking either of them, or a rewrite
+```
+
+A copy of the vault folder and the password or recovery key is all that will
+ever be needed. The test vectors come from an independent Python
+implementation, and Slate's tests and `decrypt.py --self-test` both check
+them.
+
+**Sync, history and renames.**
+
+- **Sync** sees only ciphertext, plus the readable front matter. A note edited
+  on two devices is merged on its decrypted text while unlocked and saved
+  encrypted again. While locked, a change to the properties on one device
+  still merges cleanly with a change to the body on the other. Overlapping
+  edits leave a conflict copy, encrypted like the note.
+- **Version history** keeps versions as they were stored, so encrypted. They
+  are shown and compared decrypted while unlocked. While locked, the history
+  offers to unlock, and Restore is off until you do.
+- **Renaming** a note updates `[[links]]` inside encrypted notes while
+  unlocked. While locked, those links can't be found, so the rename asks
+  *Unlock first?* and offers *Unlock and rename*.
+
+**Changing the password versus changing the key.** *Change password…* is
+instant, but someone holding an old copy of the keyring (from a backup or the
+sync provider's file history) can still open the vault with the old password.
+If a password may have leaked, use *Change vault key…* instead. It makes a new
+key, a new password and a new recovery key, then re-encrypts every encrypted
+note and secret. Old keys stay in the keyring, so older versions and backups
+still open. Other windows on the same device take the new key over and stay
+unlocked. Other devices lock when the new keyring syncs to them and open with
+the new password. If the re-encryption is interrupted, Settings → Encryption
+says how many notes are left and offers to finish.
+
+**AI.** Encrypted text is not sent to a model unless you turn on *Send
+decrypted content to AI* in Settings → AI. The switch is per device and off by
+default. Off, encrypted notes contribute only their title and front matter, and
+inline secrets go as `[encrypted]`. On, they go as plain text while the vault
+is unlocked, and anything made from them, a summary or an Ask conversation, is
+saved encrypted.
+
+**What it does not protect against.**
+
+- Anyone using the device while the vault is unlocked.
+- Malware, a malicious browser extension or a tampered build of Slate.
+- A weak password. Argon2id makes each guess slow, not the password strong.
+- Metadata: file names, front matter and timestamps are plain text. Front
+  matter is not authenticated either, so a change to it goes unnoticed.
+- Copies made before a note was encrypted. Encrypting a note offers to delete
+  its earlier local versions, but Google Drive's revisions and a WebDAV
+  server's version history are out of Slate's reach.
+- Attachments, which are not encrypted.
+
+The full specification, including the token format, the keyring merge and test
+vectors, is [docs/encryption.md](docs/encryption.md).
+
+---
+
 ## Setting up sync
 
 All of this is per **vault**, and a device can have several — see
@@ -2457,6 +2618,7 @@ Vault/
 └─ backstage/                 ← app's own files, hidden in the UI
    ├─ config.json             ← shared preferences
    ├─ devices/                ← one file per device: its name and recent writes
+   ├─ encryption/             ← the keyring and recovery kit, once set up
    └─ trash/                  ← soft-deleted notes
 ```
 
@@ -2953,8 +3115,10 @@ Being honest about what isn't done, roughly in the order I'd tackle it:
   no "and anything related". The token figure is an estimate from character
   count rather than a real tokeniser: near enough to decide how many passes to
   make, not a billing forecast.
-- **No encryption at rest.** Notes are plain files on your server. Per-file
-  encryption before upload would fit cleanly behind the adapter interface.
+- **Encryption covers note bodies, not everything.** File names, front matter
+  and attachments stay plain, and a note is only encrypted if you encrypt it.
+  That is the trade that keeps tags and search working while locked; see
+  [Encryption](#encryption).
 - **iOS PWA storage can be evicted** after ~7 days of not opening the app, which
   is a Safari policy, not something the app can override. With sync configured
   this costs a re-download, not data. It is the strongest argument for setting up
@@ -2983,7 +3147,9 @@ Being honest about what isn't done, roughly in the order I'd tackle it:
   say. The number to look at is **how many notes get nothing**: it should be
   most of them.
 - **Publish a note** as a read-only shared link, straight from the adapter.
-- **Encrypted vaults**, as above — a clean fit behind `RemoteAdapter`.
+- **Encrypted attachments**, and encrypting a note on a device that has never
+  been unlocked. The second needs a public-key wrap (a hybrid ML-KEM one, to
+  stay post-quantum), which the keyring format already leaves room for.
 - **Tag Folder rules over dates** — `created:<2026-01-01`, `due:overdue` — which
   the parser is already shaped to accept.
 - **Calendar and contacts from the systems that already own them.** Events are
