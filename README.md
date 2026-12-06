@@ -21,6 +21,7 @@ npm run build          # typecheck + production build into dist/
 npm run preview        # serve the production build
 npm test               # 1412 unit, two-device sync and folder round-trip tests
 node scripts/smoke.mjs # 869-check browser smoke test against dist/
+node scripts/encryption-smoke.mjs # encryption, end to end, in the browser
 ```
 
 The app works immediately with no configuration — it just stays on one device
@@ -3183,8 +3184,20 @@ and that is a better argument for the rail than the outline ever was.
 ```bash
 npm test                # 1412 unit + two-device sync + folder round-trip tests
 node scripts/smoke.mjs  # 869 checks in headless Chromium against dist/
+node scripts/encryption-smoke.mjs  # encryption, end to end, from an empty vault
 node scripts/shots.mjs  # regenerate screenshots/
 ```
+
+`encryption-smoke.mjs` is separate from the smoke test because it needs a vault
+of its own, starting empty, and takes about a minute. It sets encryption up
+through the real dialogs, then encrypts a whole note and a selection, locks and
+unlocks, and checks search, properties, version history, renaming, a
+popped-out window, a key change and removing encryption. Where it matters it
+reads IndexedDB directly, because "the body is never stored readable" is a
+claim about storage, not about the screen. Several checks are there for bugs
+it has already caught: a properties panel showing the last note's values, a
+renamed encrypted note coming back under its old name, and *Encrypt
+selection* missing from the palette.
 
 One thing here is deliberately not a test. The related-notes scoring can be
 checked for everything that would make a good ranking *impossible* — and is,
