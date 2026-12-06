@@ -95,9 +95,6 @@ export const activePath = signal<string | undefined>(undefined)
 export const selectedDay = signal<number>(startOfDay(Date.now()))
 export const calendarMonth = signal<number>(startOfDay(Date.now()))
 
-/** Open state of the phone's Format sheet (rich mode). */
-export const formatSheetOpen = signal(false)
-
 /**
  * Whether the note's properties form is showing (rich text only).
  *
@@ -390,9 +387,7 @@ export function dayNotesDuplicated(s: Scope, day: number): boolean {
 
 export function closeMobileEditor() {
   mobileEditorOpen.value = false
-  // Leaving the note leaves formatting too; otherwise the sheet is waiting,
-  // still open, the next time a note is opened. The same goes for properties.
-  formatSheetOpen.value = false
+  // Properties belong to the note being left, not the next one opened.
   propertiesOpen.value = false
 }
 

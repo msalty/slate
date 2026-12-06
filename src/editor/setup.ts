@@ -260,8 +260,8 @@ const formatWatcher = ViewPlugin.fromClass(
  * it would be drawn at the edge of the table block where it means nothing, and
  * the marked cell is shown. Driving it from the signal rather than from the
  * cell's focus events is what keeps it right while the cell is *blurred* but
- * still the target — which is the whole of formatting a table on a phone, where
- * the Format sheet only opens once the keyboard has gone.
+ * still the target — which is what changing a table from its handles on a
+ * phone, with the keyboard down, consists of.
  */
 const cellTargetWatcher = ViewPlugin.fromClass(
   class {

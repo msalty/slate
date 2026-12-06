@@ -306,9 +306,9 @@ export function bandIs(from: number, kind: TableAxis, index: number): boolean {
  * the new DOM picks up, not a DOM reference held across the change.
  *
  * `focus` is what separates typing from formatting. Tab and Enter want the cell
- * focused so the next character lands in it; the phone's Format sheet wants it
+ * focused so the next character lands in it; the phone's table menu wants it
  * *marked* and nothing focused, because focus there means the keyboard sliding
- * back up over the sheet the user is still working in.
+ * back up over the menu the user is still working in.
  */
 let pendingFocus: { from: number; row: number; col: number; focus: boolean } | null = null
 
@@ -552,11 +552,10 @@ export interface TableEditOptions {
   /**
    * Put focus back where typing would continue once the edit is made.
    *
-   * The phone's Format sheet passes false. It runs with the editor blurred on
-   * purpose — the sheet and the keyboard never share a phone screen — so
-   * focusing a cell here would bring the keyboard straight back up over the
-   * buttons the user is still pressing. The cell stays *marked* instead, which
-   * is what the next button press acts on.
+   * The phone's table menu passes false when the keyboard was down (see
+   * ui/tableMenu.ts): focusing a cell here would bring it straight back up
+   * over the table the user is still rearranging. The cell stays *marked* instead, which is what the next
+   * operation acts on.
    */
   refocus?: boolean
 }

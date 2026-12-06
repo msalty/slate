@@ -758,7 +758,7 @@ export class TableWidget extends WidgetType {
     } else if (this.typeable) {
       /*
        * Nothing to focus, but the toolbar may still be aimed at a cell in this
-       * table: an edit made from the phone's Format sheet, or the commit that
+       * table: an edit made from the phone's table menu, or the commit that
        * happens when a cell blurs to open it. The new DOM has to show which
        * cell that is, or the buttons act on something invisible.
        */

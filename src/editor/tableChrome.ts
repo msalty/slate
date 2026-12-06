@@ -2,8 +2,8 @@
  * The handles on a rendered table: pick a row or a column, or drag it somewhere
  * else, without going anywhere near a menu.
  *
- * Everything a table can do was already reachable — from the toolbar's ⊞, from
- * the Format sheet on a phone — but all of it through a menu, aimed at whatever
+ * Everything a table can do was already reachable — from the toolbar's ⊞, on
+ * a desktop or a phone — but all of it through a menu, aimed at whatever
  * cell you happened to be in. That is a lot of steps for "this row goes above
  * that one", and reordering was not offered at all: you retyped both rows.
  *
