@@ -4,7 +4,8 @@ A specification for encrypting the bodies of notes, or selections within them,
 under one secret per vault — without giving up searchable front matter, and
 without making the notes depend on Slate to be read again.
 
-Status: **proposed**. Nothing here is built yet.
+Status: **phase 1 built** (the crypto core, §13). Nothing is in the interface
+yet.
 
 ---
 
@@ -147,18 +148,18 @@ every note ever encrypted stays readable.
   "keys": [
     {
       "id": "7f3a9c2e",
-      "created": "2026-12-06T18:04:11Z",
+      "created": "2026-12-06T18:04:11.000Z",
       "wraps": [
         {
           "type": "password",
-          "created": "2026-12-06T18:04:11Z",
+          "created": "2026-12-06T18:04:11.000Z",
           "kdf": { "alg": "argon2id", "v": 19, "m": 65536, "t": 3, "p": 1, "salt": "base64…" },
           "nonce": "base64…",
           "wrapped": "base64…"
         },
         {
           "type": "recovery",
-          "created": "2026-12-06T18:04:11Z",
+          "created": "2026-12-06T18:04:11.000Z",
           "kdf": { "alg": "hkdf-sha256", "salt": "base64…", "info": "slate recovery v1" },
           "nonce": "base64…",
           "wrapped": "base64…"
@@ -178,6 +179,12 @@ every note ever encrypted stays readable.
 - A wrong password fails the GCM tag check. Nothing else is needed to verify a
   password.
 - `current` is the key new encryptions use. Old keys are never removed (§3.4).
+- `created` is an ISO 8601 UTC time with milliseconds, which sort as text.
+- Every operation that writes password wraps writes one for every key, all
+  under one new salt. However many keys a keyring holds, unlocking runs Argon2id
+  once. The same goes for recovery wraps.
+- Wraps of a `type` this version does not know are kept exactly as found, so an
+  older Slate rewriting the keyring never deletes a newer one's wraps.
 
 The keyring is not secret: without the password or the recovery key it reveals
 nothing. That is why it can sync, and it has to, because a vault whose keyring
@@ -187,16 +194,27 @@ vault.
 **Merging.** Two devices can edit the keyring concurrently (say, a password
 changed on both while offline). The merge is semantic, not textual: take the
 union of keys by `id`, and for each key keep the newest wrap of each `type`.
-Every wrap protects the same vault key, so whichever one survives is valid.
+Every wrap protects the same vault key, so whichever one survives is valid. The
+current key is the newer of the two sides' current keys.
+
+One case needs a second look: a key rotated in on one device while the password
+was changed on another. If the password change is newer, the older keys end up
+wrapped under the second password and the new current key under the first. The
+first password then unlocks with the older keys missing, and the second does
+not unlock at all. The rotation's recovery key still opens every key, and a
+password change made with it re-wraps them all. Phase 2 has to make this
+situation visible, not leave it silent.
 
 ### 3.2 Unlocking
 
-1. Read the keyring and take the `current` key's password wrap.
-2. Run Argon2id on the NFC-normalized password with the stored parameters.
-3. Unwrap the vault key. If the tag check fails, the password is wrong. If this
-   device's keyring may be stale, the message suggests syncing first.
-4. Unwrap every other key in the keyring the same way, and import each as a
-   **non-extractable** WebCrypto `CryptoKey`.
+1. For each key, take its password wraps, newest first.
+2. Run Argon2id on the NFC-normalized password with each wrap's stored
+   parameters, at most once per distinct salt and parameters (normally once in
+   all).
+3. Unwrap each key. If the `current` key's tag check fails, the password is
+   wrong. If this device's keyring may be stale, the message suggests syncing
+   first. Other keys that fail are reported as missing (§3.1).
+4. Import each key as a **non-extractable** WebCrypto `CryptoKey`.
 5. The vault is now unlocked (§6).
 
 ### 3.3 The recovery key
@@ -269,8 +287,12 @@ slate-enc:1:note:7f3a9c2e:q3V0Ia…base64…
   `encrypted: true` key to disagree with the content.
 - **Stray text.** If anything other than whitespace sits outside the fence (say,
   another program appended a line), Slate treats it as unencrypted text that
-  belongs to the body. On unlock it appears after the decrypted body with a
-  warning, and the next save encrypts it with the rest.
+  belongs to the body. On unlock it stays where it was, before or after the
+  decrypted body, with a warning, and the next save encrypts it with the rest.
+- **Examples are not notes.** Only a fence holding a well-formed token counts,
+  and not one inside another code block. So a note that *shows* this format,
+  like this document, is not mistaken for an encrypted one. The same rule
+  applies to inline tokens.
 
 The token is kept on one line so the line-based sync merge (§8.1) can never
 splice two ciphertexts together; editors soft-wrap it.
@@ -555,20 +577,18 @@ backstage/encryption/
   README.md      this format, in full, and how to decrypt by hand
   decrypt.html   a single offline page: open it in any browser, pick the vault
                  folder or paste a note, type the password or recovery key
-  decrypt.py     the same in Python, using `cryptography` and `argon2-cffi`
+  decrypt.py     the same in Python, using only `cryptography` (44 or later)
 ```
 
 Together these mean the notes outlive Slate. A copy of the vault folder, plus
 the password or recovery key, is all that is ever needed. `decrypt.html`
-inlines its Argon2 WASM, so it needs no network. The Python script uses two
-long-established libraries and could be rewritten from `README.md` in an
-afternoon in any language.
+inlines its Argon2 WASM, so it needs no network. The Python script needs one
+long-established library and could be rewritten from `README.md` in an
+afternoon in any language. Its source is `src/core/crypto/kit/decrypt.py`.
 
-**Test vectors.** Phase 1 (§13) produces a fixed set of known-answer vectors: a
-password, salt, parameters, vault key, plaintexts and the resulting keyring and
-tokens. They go in Appendix A here and in `README.md`, and both Slate's tests
-and `decrypt.py` check them. This is what keeps independent implementations
-honest.
+**Test vectors** (Appendix A) are generated by an independent Python
+implementation, and both Slate's tests and `decrypt.py --self-test` check them.
+This is what keeps the implementations honest.
 
 ### 11.1 Why `backstage/`
 
@@ -626,9 +646,10 @@ breaks that rule.
 
 ## 13. Build order
 
-1. **Crypto core** (`src/core/crypto/`): keyring read, write and merge; Argon2id
-   and HKDF; wrap and unwrap; token encode and decode; padding; recovery-key
-   encoding. Tests, plus the Appendix A test vectors.
+1. **Crypto core** (`src/core/crypto/`), **done**: keyring read, write and
+   merge; Argon2id and HKDF; wrap and unwrap; token encode and decode; padding;
+   recovery-key encoding; finding and replacing tokens in a note. Tests, the
+   Appendix A test vectors, and the recovery kit's `decrypt.py`.
 2. **Setup, unlock and lock:** settings UI, the padlock, auto-lock, stay
    unlocked, cross-window keys, recovery kit files.
 3. **Whole-note encryption:** structure and search views, `editNote` choke
@@ -646,4 +667,29 @@ phase 3.
 
 ## Appendix A. Test vectors
 
-To be generated in phase 1.
+[`docs/encryption-vectors.json`](encryption-vectors.json) holds known-answer
+vectors for everything in this format:
+
+- a keyring with two keys (one older, one current), each with a password wrap
+  at the default Argon2id cost and a recovery wrap;
+- the password in composed (NFC) and decomposed (NFD) form, both of which must
+  open it;
+- the recovery key, its bytes, and both vault keys in hex;
+- tokens of both kinds under both keys, at padding boundaries (31 and 32
+  bytes), across lines, empty, and with a byte-order mark and CRLF;
+- whole notes: with and without front matter, CRLF, stray text around the
+  fence, inline selections under both keys, and an example token inside another
+  code block that must be left alone;
+- tokens that must be refused: a flipped bit, a note token relabelled as
+  inline, a swapped key ID, authentic text with no padding marker, and
+  authentic, padded text that is not UTF-8.
+
+They are generated by `scripts/encryption-vectors.py`, written in Python
+independently of Slate's TypeScript, with every "random" value derived from a
+fixed label, so running it again reproduces the file byte for byte. Slate's
+tests (`src/core/crypto/vectors.test.ts`) and `decrypt.py --self-test` both
+check them.
+
+A failure means an implementation disagrees with the published format. Fix the
+implementation. Never regenerate the vectors to match it, or notes already
+encrypted stop opening anywhere else.
