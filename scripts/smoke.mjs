@@ -6139,21 +6139,29 @@ try {
   check('the keyboard stays up through the swipe', swiped.focused.includes('cm-content'), swiped.focused)
   await page.evaluate(() => (document.querySelector('.fmt-float-track').scrollLeft = 0))
 
+  /** Tap a row button the way a finger does: scrolled to first, if it is off the end. */
+  const tapRow = async (selector) => {
+    await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ inline: 'center' }), selector)
+    await page.waitForTimeout(100)
+    const box = await page.locator(selector).boundingBox()
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
+  }
+
   // A tap formats, and leaves the caret — and so the keyboard — in the note.
-  const bulletBox = await page.locator('.fmt-float .fmt-btn[aria-label="Bulleted list (⌘⇧8)"]').boundingBox()
-  await page.touchscreen.tap(bulletBox.x + bulletBox.width / 2, bulletBox.y + bulletBox.height / 2)
+  const bulletBtn = '.fmt-float .fmt-btn[aria-label="Bulleted list (⌘⇧8)"]'
+  await tapRow(bulletBtn)
   await page.waitForTimeout(300)
   const rowTapped = await page.evaluate(() => ({
-    pressed: document.querySelector('.fmt-float .fmt-btn[aria-label="Bulleted list (⌘⇧8)"]')?.getAttribute('aria-pressed'),
+    pressed: document.querySelector('.fmt-float .fmt-btn[aria-label^="Bulleted list"]')?.getAttribute('aria-pressed'),
     focused: document.activeElement?.className ?? '',
   }))
   check('a tap on the row formats the line', rowTapped.pressed === 'true', `aria-pressed=${rowTapped.pressed}`)
   check('without taking the keyboard away', rowTapped.focused.includes('cm-content'), rowTapped.focused)
-  await page.touchscreen.tap(bulletBox.x + bulletBox.width / 2, bulletBox.y + bulletBox.height / 2)
+  await tapRow(bulletBtn)
   await page.waitForTimeout(300)
   check(
     'and a second tap takes it off again',
-    (await page.getAttribute('.fmt-float .fmt-btn[aria-label="Bulleted list (⌘⇧8)"]', 'aria-pressed')) !== 'true',
+    (await page.getAttribute(bulletBtn, 'aria-pressed')) !== 'true',
   )
 
   // The keyboard going away takes the row with it.
@@ -6400,12 +6408,6 @@ try {
     'the table button knows it is in a table',
     (await page.getAttribute(tableBtn, 'aria-pressed')) === 'true',
   )
-  /** Tap a row button the way a finger does — it may be scrolled out of view. */
-  const tapRow = async (selector) => {
-    await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ inline: 'center' }), selector)
-    const box = await page.locator(selector).boundingBox()
-    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
-  }
 
   const beforeMenu = await tableTop()
   const rowsBefore = await page.locator('.cm-table-render tr').count()
