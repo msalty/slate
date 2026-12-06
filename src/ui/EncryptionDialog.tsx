@@ -67,15 +67,22 @@ export function EncryptionDialog() {
             <IconClose />
           </button>
         </div>
-        {mode.kind === 'setup' && <Setup key="setup" close={close} then={mode.then} />}
-        {mode.kind === 'unlock' && <Unlock key="unlock" close={close} then={mode.then} />}
-        {mode.kind === 'change-password' && (
-          <ChangePassword key="change" close={close} useRecovery={!!mode.useRecovery} />
-        )}
-        {mode.kind === 'new-recovery' && <NewRecovery key="recovery" close={close} />}
-        {mode.kind === 'encrypt-note' && <EncryptNote key={mode.path} close={close} path={mode.path} />}
-        {mode.kind === 'edit-secret' && <EditSecret key={mode.token} close={close} {...mode} />}
-        {mode.kind === 'rotate-key' && <RotateKey key="rotate" close={close} />}
+        {/*
+          * Each step in a box of its own. A step swaps its body and foot for the
+          * next step's (the password, then the recovery key), and done straight
+          * inside the dialog that left the foot above the body for someone.
+          */}
+        <div class="enc-step" key={mode.kind}>
+          {mode.kind === 'setup' && <Setup key="setup" close={close} then={mode.then} />}
+          {mode.kind === 'unlock' && <Unlock key="unlock" close={close} then={mode.then} />}
+          {mode.kind === 'change-password' && (
+            <ChangePassword key="change" close={close} useRecovery={!!mode.useRecovery} />
+          )}
+          {mode.kind === 'new-recovery' && <NewRecovery key="recovery" close={close} />}
+          {mode.kind === 'encrypt-note' && <EncryptNote key={mode.path} close={close} path={mode.path} />}
+          {mode.kind === 'edit-secret' && <EditSecret key={mode.token} close={close} {...mode} />}
+          {mode.kind === 'rotate-key' && <RotateKey key="rotate" close={close} />}
+        </div>
       </div>
     </div>
   )
