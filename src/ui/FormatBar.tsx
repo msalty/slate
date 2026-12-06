@@ -1,18 +1,19 @@
 /**
  * The formatting controls for Rich Text mode.
  *
- * One component, two presentations, the same as the context menu: a slim bar
- * under the editor head on a pointer device, and a bottom sheet on a phone,
- * where a toolbar of 14 small targets is unusable and the sheet is what the
- * platform's own notes app puts on screen.
+ * One component, two presentations: a slim bar under the editor head on a
+ * pointer device, and on a phone a single floating row that rides on top of
+ * the keyboard and scrolls sideways — the way the platform's own notes app
+ * does it. One row costs the note about as much height as a line of text, and
+ * the keyboard never has to go down to make a word bold.
  *
  * Every button reads its pressed state from `formatSnapshot`, which the editor
  * republishes on each selection change — so the bar always describes the text
  * the caret is actually in, rather than a mode the user has to remember.
  *
  * Both presentations are built from one list of groups, so a control is
- * described once and the bar and the sheet can never drift apart in what they
- * offer or what they call it.
+ * described once and the bar and the floating row can never drift apart in
+ * what they offer or what they call it.
  */
 
 import { Fragment } from 'preact'
@@ -79,7 +80,7 @@ interface BarGroup {
 export interface FormatBarProps {
   /** Read at click time: the view is rebuilt whenever the open note changes. */
   getView: () => EditorView | null
-  variant: 'bar' | 'sheet'
+  variant: 'bar' | 'float'
 }
 
 export function FormatBar({ getView, variant }: FormatBarProps) {
@@ -98,15 +99,16 @@ export function FormatBar({ getView, variant }: FormatBarProps) {
   /**
    * Run a command against the live view.
    *
-   * The bar takes focus back afterwards; the sheet deliberately does not,
-   * because it runs with the editor blurred so the phone keyboard stays down
-   * and focusing here would bring it straight back up.
+   * The bar takes focus back afterwards. The floating row only does when
+   * focus has actually gone somewhere: its presses never take it, and on a
+   * phone a table cell is its own editing host — pulling focus from the cell
+   * into the note would move the caret out from under the keyboard.
    */
   const run = (cmd: (view: EditorView) => unknown) => () => {
     const view = getView()
     if (!view) return
     cmd(view)
-    if (variant === 'bar') view.focus()
+    if (variant === 'bar' || !view.dom.contains(view.dom.ownerDocument.activeElement)) view.focus()
   }
 
   /**
@@ -123,14 +125,10 @@ export function FormatBar({ getView, variant }: FormatBarProps) {
   const tableMenu = (at: At) => {
     const view = getView()
     if (!view) return
-    /*
-     * The sheet runs with the keyboard down, and every one of these edits
-     * rebuilds the table's DOM. Focusing a cell in the new one would bring the
-     * keyboard back up over the sheet, so on a phone the cell is marked instead
-     * and the next operation still lands on it.
-     */
+    // The keyboard is up on either presentation, so the new table's first
+    // cell takes the caret and the next character lands in it.
     if (!table) {
-      insertTable(view, { refocus: variant === 'bar' })
+      insertTable(view)
       return
     }
     openTableMenu(at, getView, table)
@@ -183,7 +181,7 @@ export function FormatBar({ getView, variant }: FormatBarProps) {
      * row they read as. They are already drawn with separators between them,
      * so the bar looks no different — but the bar overflows a group at a time,
      * and as a single group of six they went to the menu together and left a
-     * third of the bar empty. The sheet merges them back into one row.
+     * third of the bar empty.
      */
     {
       id: 'lists',
@@ -289,7 +287,7 @@ export function FormatBar({ getView, variant }: FormatBarProps) {
    * where nobody found it. The bar is already the thing that acts on selected
    * text, so a control that rewrites selected text belongs beside the ones that
    * embolden it — and being a group like any other, it collapses into the ⋯
-   * overflow when the pane is narrow and appears in the phone's Format sheet
+   * overflow when the pane is narrow and appears on the phone's floating row
    * without another line of code.
    *
    * Absent rather than disabled when no provider is configured, the same as
@@ -332,30 +330,61 @@ export function FormatBar({ getView, variant }: FormatBarProps) {
    * and closes itself again. The press is still cancelled, so the editor keeps
    * its selection and a table cell keeps its focus while the menu decides what
    * it is acting on.
+   *
+   * The floating row is wired differently, because it scrolls: a cancelled
+   * `touchstart` is also a cancelled scroll, and a swipe that began on a
+   * button — which on a row made of buttons is every swipe — would go nowhere.
+   * So the touch is left alone until it ends, and only a touch that ended
+   * where it began counts as a tap. Cancelling `touchend` is what stops the
+   * browser following it with the mouse events and the focus change, so the
+   * keyboard stays where it is.
    */
   const wire = (it: Pick<BarItem, 'opens' | 'run'>) =>
-    it.opens
+    variant === 'float'
       ? {
           onMouseDown: (e: MouseEvent) => e.preventDefault(),
           onClick: (e: MouseEvent) => it.run(e),
           onTouchStart: (e: TouchEvent) => {
-            // Cancelling touchstart also cancels the click the browser would
-            // synthesise from it, so this is the only handler that runs on touch.
-            e.preventDefault()
             const t = e.touches[0]
+            tap = t ? { x: t.clientX, y: t.clientY, moved: false } : null
+          },
+          onTouchMove: (e: TouchEvent) => {
+            const t = e.touches[0]
+            if (!tap || !t) return
+            if (Math.hypot(t.clientX - tap.x, t.clientY - tap.y) > TAP_SLOP) tap.moved = true
+          },
+          onTouchEnd: (e: TouchEvent) => {
+            if (e.cancelable) e.preventDefault()
+            const t = e.changedTouches[0]
+            const was = tap
+            tap = null
+            if (!was || was.moved) return
             it.run({ clientX: t?.clientX ?? 0, clientY: t?.clientY ?? 0 })
           },
+          onTouchCancel: () => (tap = null),
         }
-      : {
-          onMouseDown: (e: Event) => {
-            e.preventDefault()
-            it.run(ORIGIN)
-          },
-          onTouchStart: (e: Event) => {
-            e.preventDefault()
-            it.run(ORIGIN)
-          },
-        }
+      : it.opens
+        ? {
+            onMouseDown: (e: MouseEvent) => e.preventDefault(),
+            onClick: (e: MouseEvent) => it.run(e),
+            onTouchStart: (e: TouchEvent) => {
+              // Cancelling touchstart also cancels the click the browser would
+              // synthesise from it, so this is the only handler that runs on touch.
+              e.preventDefault()
+              const t = e.touches[0]
+              it.run({ clientX: t?.clientX ?? 0, clientY: t?.clientY ?? 0 })
+            },
+          }
+        : {
+            onMouseDown: (e: Event) => {
+              e.preventDefault()
+              it.run(ORIGIN)
+            },
+            onTouchStart: (e: Event) => {
+              e.preventDefault()
+              it.run(ORIGIN)
+            },
+          }
 
   const button = (it: BarItem) => (
     <button
@@ -374,59 +403,31 @@ export function FormatBar({ getView, variant }: FormatBarProps) {
 
   const groupBody = (g: BarGroup) => g.items.map(button)
 
-  const byId = (id: string) => groups.find((g) => g.id === id)!
-
-  /**
-   * Several groups drawn as one row, separators between them.
-   *
-   * The sheet uses this to put lists, indentation and the quote back in the
-   * single row they have always been on a phone — where nothing overflows, so
-   * the finer grouping the bar needs would only cost a row of the note.
-   */
-  const mergedRow = (ids: string[], aria: string) => (
-    <div class="fmt-row" role="group" aria-label={aria}>
-      {ids.map((id, i) => (
-        <Fragment key={id}>
-          {i > 0 && <span class="fmt-sep" />}
-          {groupBody(byId(id))}
-        </Fragment>
-      ))}
-    </div>
-  )
-
-  const groupRow = (g: BarGroup, extra = '') => (
-    <div key={g.id} class={`fmt-row${extra}`} role="group" aria-label={g.aria}>
-      {groupBody(g)}
-    </div>
-  )
-
-  if (variant === 'sheet') {
+  if (variant === 'float') {
     /*
-     * No title bar: the sheet is three rows of controls that explain
-     * themselves, and on a phone every row it does not have is a row of the
-     * note you can still see. It is a flex child of the pane rather than an
-     * overlay, so the editor above it shrinks and the caret stays visible.
+     * Every group on one line, separators between them, and the line scrolls.
+     * Nothing goes to an overflow menu: a sideways swipe is cheaper on a phone
+     * than a menu, and the row is the one place to look for all of it.
      *
-     * Nothing here overflows: the sheet is as wide as the phone and lays its
-     * groups out over three rows, which is the whole reason the bar needs an
-     * overflow menu and this does not.
+     * A flex child of the editor pane, which already stops at the top of the
+     * keyboard — so the row sits on the keys and the note above it is simply
+     * a line shorter, rather than having the row drawn over its last line.
      */
     return (
-      <div class="fmt-sheet" role="group" aria-label="Format">
-        {groupRow(byId('styles'), ' fmt-styles')}
-        {groupRow(byId('marks'))}
-        <div class="fmt-row fmt-row-split">
-          {mergedRow(['lists', 'indent', 'quote'], 'Lists and indentation')}
-          {/*
-            * The sheet lists its groups by name rather than walking `groups`,
-            * so anything added to the bar has to be named here too or the phone
-            * quietly never gets it. The model button rides with Insert: both
-            * open something rather than toggling it, and the sheet's three rows
-            * are worth more than a fourth for one control.
-            */}
-          {groups.some((g) => g.id === 'ai')
-            ? mergedRow(['insert', 'ai'], 'Insert and change')
-            : groupRow(byId('insert'))}
+      <div class="fmt-float" role="toolbar" aria-label="Formatting">
+        <div class="fmt-float-track">
+          {groups.map((g, i) => (
+            <Fragment key={g.id}>
+              {i > 0 && <span class="fmt-sep" />}
+              <div
+                class={`fmt-row${g.id === 'styles' ? ' fmt-styles' : ''}`}
+                role="group"
+                aria-label={g.aria}
+              >
+                {groupBody(g)}
+              </div>
+            </Fragment>
+          ))}
         </div>
       </div>
     )
@@ -437,6 +438,12 @@ export function FormatBar({ getView, variant }: FormatBarProps) {
 
 /** A press that isn't aimed anywhere: the commands that act at once ignore it. */
 const ORIGIN: At = { clientX: 0, clientY: 0 }
+
+/** How far a finger may drift and still be tapping rather than scrolling. */
+const TAP_SLOP = 8
+
+/** The touch in progress on the floating row. Only one finger taps at a time. */
+let tap: { x: number; y: number; moved: boolean } | null = null
 
 /**
  * The bar, and the "…" that appears when it runs out of room.

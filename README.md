@@ -38,7 +38,8 @@ so nothing is ever silently rewritten:
   (Title / Heading / Subheading / Body, **B** *I* <u>U</u> ~~S~~, highlight,
   monospace, lists, checklists, indent, quote) applies the markdown for you and
   lights up to show what the caret is sitting in. On a phone the same controls
-  open as a Format sheet from the **Aa** button. Markdown still works while you
+  ride on top of the keyboard as one floating row that scrolls sideways, the
+  way Notes does it, so formatting never costs more than a line of the note. Markdown still works while you
   type — `# ` at the start of a line is still a Title, and the marker vanishes
   the moment it becomes one. Applying a marker leaves the caret after it, so a
   new checklist item is ready to be typed into rather than in front of its own
@@ -107,8 +108,8 @@ so nothing is ever silently rewritten:
   greyed out when it does not apply, the same as the button would be. Groups go
   whole rather than button by button, so the bar never strands one orphaned
   control from a group whose siblings are all in the menu, and they come back as
-  soon as there is room. It is a bar-only affordance: the phone's Format sheet
-  is as wide as the screen and lays the same controls out over three rows.
+  soon as there is room. It is a bar-only affordance: the phone's floating row
+  scrolls sideways instead, since a swipe is cheaper there than a menu.
 - **Live preview** — formatting renders as you type, and the raw syntax
   reappears the moment your caret enters it.
 - **Markdown source** — the file, exactly as it is written.
@@ -269,7 +270,7 @@ editor, and a checkbox ticked or a date set in passing still saves: reading is
 not read-only. A brand new note is the
 one exception — there is nothing in it to read, so it opens with the caret
 already in it, and so do the notes the app seeds for you, like a new daily note.
-While a note is being read the formatting bar, the phone's **Aa** button and
+While a note is being read the formatting bar, the phone's formatting row and
 Insert are not on screen; all three act on a caret, and there is not one yet.
 
 Above every note, in all three modes, sits the date it was last edited — faint,
@@ -3045,10 +3046,11 @@ native file picker and checks the result was re-encoded, named and made
 resizable exactly like a paste, then inserts that same file a second time from
 the in-vault picker — filtered by typing, chosen with Enter — and checks the
 note gained an embed while the vault gained no second copy. The phone section
-formats a table from the Format sheet with real taps — the cell stays marked,
-the note stays put, and the keyboard stays down — and taps a link in both
-rendered modes, because a tap that only summons the keyboard is exactly what a
-synthesised click looks like. It also holds the reading mode to its promise on
+swipes the floating formatting row with a real finger — it scrolls, presses
+nothing and keeps the keyboard up — and edits a table from it with real taps,
+the new row taking the caret and the row staying on the keys. It taps a link
+in both rendered modes, because a tap that only summons the keyboard is
+exactly what a synthesised click looks like, and it holds the reading mode to its promise on
 both layouts: a note opened from the list has no `contenteditable` anywhere in
 it and nothing focused, a table in it has no typeable cells, and the tap that
 ends that is the one that puts the caret in the word it landed on.
@@ -3058,7 +3060,7 @@ is *dragged* onto a folder with real drag events, which is the whole of that
 feature. A callout is folded from its chevron and the note on disk is read back
 to prove the `-` landed in the marker — and that the press left no caret on the
 line, which would have revealed the marker and taken the chevron with it. A
-column is aligned from the phone's Format sheet, because the delimiter row it
+column is aligned from the phone's formatting row, because the delimiter row it
 writes to is the one thing neither rendered mode shows. And the same searches
 run twice, before and after the search index has finished building in the
 background, asserting the two answer identically — including a term that starts

@@ -493,8 +493,8 @@ export const editorTheme = EditorView.theme({
   /*
    * The cell the toolbar is aimed at, while nothing is focused.
    *
-   * On a phone the Format sheet only opens once the keyboard is down, so the
-   * cell being formatted has necessarily lost its focus ring — and a table you
+   * On a phone the table menu can be worked with the keyboard down, and then
+   * the cell being changed has necessarily lost its focus ring — and a table you
    * are adding a row to with no idea which row you are beside is a guess. The
    * class is only on the editor while a cell really is the target, so this mark
    * disappears the moment the note takes focus back.

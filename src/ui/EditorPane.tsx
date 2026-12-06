@@ -32,7 +32,6 @@ import { askAboutNote } from './AskDialog'
 import { Composer } from './Composer'
 import { canAsk } from '../app/ask'
 import { isConversation } from '../core/ask'
-import { focusedCell } from '../editor/table'
 import { rebaseBuffer } from '../core/rebase'
 import { settings, update } from '../core/settings'
 import { syncSoon } from '../core/sync'
@@ -42,7 +41,6 @@ import {
   activePath,
   closeMobileEditor,
   editorMaximized,
-  formatSheetOpen,
   historyOpen,
   notify,
   openNote,
@@ -283,10 +281,7 @@ export function EditorPane() {
     // Consumed with the request, whether or not it carried one.
     const caret = takeOpenCaret()
     readingMode.value = !writing
-    // The Format sheet belongs to the note that was being formatted, and the
-    // note that has just opened is being read. Properties belong to the note
-    // as well, and start hidden on every one of them.
-    formatSheetOpen.value = false
+    // Properties belong to the note, and start hidden on every one of them.
     propertiesOpen.value = false
     setLocked(isLocked(data))
     setOwner(imported)
@@ -415,7 +410,6 @@ export function EditorPane() {
     const view = viewRef.current
     if (!owner || !view || readingMode.peek()) return
     readingMode.value = true
-    formatSheetOpen.value = false
     endEditing(view)
   }, [owner])
 
@@ -435,51 +429,43 @@ export function EditorPane() {
   }, [path, popped, navTarget])
 
   /*
-   * On a phone, the keyboard and the Format sheet never share the screen.
+   * Whether the note has the keyboard, which is when a phone shows its
+   * floating formatting row — on top of the keys, as Notes does, and gone with
+   * them. A table cell counts: it is its own editing host inside the editor,
+   * and `focusin`/`focusout` bubble from it where `focus` would not.
    *
-   * Between them they leave a sliver of note visible, and you are either
-   * formatting or typing — never both in the same second. So opening the sheet
-   * dismisses the keyboard, and touching the note to type closes the sheet.
-   * The editor runs blurred while the sheet is open, which is also why the
-   * caret is kept visible by CSS: it is what the buttons act on.
+   * The loss is confirmed a moment later rather than believed at once. Every
+   * table edit rebuilds the table's DOM and moves focus from the old cell to
+   * the new one, and in between nothing is focused for a frame; the row
+   * blinking out and back on each of those would be noise.
    */
+  const [typing, setTyping] = useState(false)
   useEffect(() => {
     const view = viewRef.current
-    if (!view || !compact || !formatSheetOpen.value) return
-    /*
-     * Whatever is being typed into has to give the keyboard up, and in a table
-     * that is a cell rather than the editor: a cell is its own editing host, so
-     * `contentDOM.blur()` does nothing to it and the keyboard would stay up
-     * under the sheet. The cell remains what the buttons act on after it
-     * blurs — it is marked, not forgotten.
-     */
-    const active = document.activeElement
-    if (active instanceof HTMLElement && view.dom.contains(active)) active.blur()
-    else view.contentDOM.blur()
-    // The pane is shorter now the sheet is in it; put the caret back in sight.
-    const settle = setTimeout(() => {
-      const v = viewRef.current
-      if (!v) return
-      /*
-       * A table cell is nowhere near the editor's own caret, which in a note
-       * opened straight into a table is still sitting at position 0 — scrolling
-       * to that is what used to throw the table off the top of the screen.
-       */
-      const cell = focusedCell.value
-      const pos = cell
-        ? Math.min(cell.from, v.state.doc.length)
-        : v.state.selection.main.head
-      v.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'center' }) })
-    }, 60)
-    const close = () => (formatSheetOpen.value = false)
-    // `focusin`, not `focus` on the content: focus does not bubble, and a table
-    // cell taking it is just as much "I want to type again" as the note is.
-    view.dom.addEventListener('focusin', close)
-    return () => {
-      clearTimeout(settle)
-      view.dom.removeEventListener('focusin', close)
+    if (!view || !compact) {
+      setTyping(false)
+      return
     }
-  }, [formatSheetOpen.value, compact, path])
+    const doc = view.dom.ownerDocument
+    const inside = () => view.dom.contains(doc.activeElement)
+    let lost: ReturnType<typeof setTimeout> | undefined
+    const onIn = () => {
+      clearTimeout(lost)
+      setTyping(true)
+    }
+    const onOut = () => {
+      clearTimeout(lost)
+      lost = setTimeout(() => setTyping(inside()), 120)
+    }
+    view.dom.addEventListener('focusin', onIn)
+    view.dom.addEventListener('focusout', onOut)
+    setTyping(inside())
+    return () => {
+      clearTimeout(lost)
+      view.dom.removeEventListener('focusin', onIn)
+      view.dom.removeEventListener('focusout', onOut)
+    }
+  }, [compact, path, popped])
 
   // Live/source toggle and font size reconfigure in place.
   useEffect(() => {
@@ -595,8 +581,10 @@ export function EditorPane() {
   const mode = settings.value.editorMode
   const rich = mode === 'rich'
   // Reading: the note is a page. Nothing that needs a caret to mean anything —
-  // the formatting bar, the phone's Aa sheet, Insert — is on screen for it.
+  // the formatting bar, the phone's floating row, Insert — is on screen for it.
   const reading = readingMode.value
+  /** The phone's floating formatting row: rich text, being typed into. */
+  const floatBar = rich && compact && !trashed && !reading && typing
 
   /** Start editing from the header, for a pointer that would rather not tap. */
   const startEditing = () => {
@@ -701,7 +689,6 @@ export function EditorPane() {
       data-width={settings.value.editorWidth}
       data-scrolled={scrolled ? '1' : '0'}
       data-reading={reading ? '1' : '0'}
-      data-format-open={rich && compact && formatSheetOpen.value ? '1' : '0'}
     >
       <div class="pane-head editor-head">
         {compact ? (
@@ -776,22 +763,6 @@ export function EditorPane() {
             onClick={stopEditing}
           >
             <IconCheck />
-          </button>
-        )}
-        {!reading && !trashed && compact && rich && (
-          <button
-            class="icon-btn fmt-open"
-            aria-label="Format"
-            title="Format"
-            aria-pressed={formatSheetOpen.value}
-            onClick={() => {
-              const open = !formatSheetOpen.value
-              formatSheetOpen.value = open
-              // Closing it means they want to type again.
-              if (!open) viewRef.current?.focus()
-            }}
-          >
-            Aa
           </button>
         )}
         {!reading && !trashed && (
@@ -1114,9 +1085,7 @@ export function EditorPane() {
         <div class="editor-host" ref={hostRef} />
       </div>
 
-      {rich && compact && !trashed && !reading && formatSheetOpen.value && (
-        <FormatBar variant="sheet" getView={() => viewRef.current} />
-      )}
+      {floatBar && <FormatBar variant="float" getView={() => viewRef.current} />}
 
       {/*
         * The composer, on conversation notes only.
@@ -1134,11 +1103,11 @@ export function EditorPane() {
         * every question, on a note whose entire purpose is the questions.
         *
         * Not in the trash, where nothing may write to the note at all. Hidden
-        * under the phone's Format sheet, which is already competing with the
-        * keyboard.
+        * while the phone's floating formatting row is up: that is while the
+        * note itself has the keyboard, and two strips on top of the keys would
+        * leave next to nothing of the conversation.
         */}
-      {!trashed && !owner && canAsk() && isConversation(noteText) &&
-        !(compact && formatSheetOpen.value) && (
+      {!trashed && !owner && canAsk() && isConversation(noteText) && !floatBar && (
           <Composer getView={() => viewRef.current} text={noteText} path={path} />
         )}
     </div>

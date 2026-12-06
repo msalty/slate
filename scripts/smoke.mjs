@@ -6062,10 +6062,10 @@ try {
     `reading=${phoneTapped.flag}, focused ${phoneTapped.focused || 'nothing'}`,
   )
 
-  /* ---- the phone's Format sheet -----------------------------------------
-   * Rich text on a phone has one rule: the keyboard and the Format sheet never
-   * share the screen. Between them they leave almost no note visible, and
-   * nobody formats and types in the same moment anyway.
+  /* ---- the phone's floating formatting row -------------------------------
+   * Rich text on a phone formats the way Notes does: one row of controls
+   * resting on the keyboard while you type, scrolled sideways for the rest.
+   * It never takes the keyboard away, and costs the note a single line.
    */
   /** Choose an editor mode from the note-actions menu, which lists all three. */
   const chooseMode = async (label) => {
@@ -6076,7 +6076,7 @@ try {
   }
   await chooseMode('Rich text')
   await startEditing()
-  check('the phone can switch to rich text', (await page.locator('.fmt-open').count()) === 1)
+  check('the phone has no Aa button to open a sheet with', (await page.locator('.fmt-open').count()) === 0)
   const richAt = await noteTextPoint('.editor-overlay')
   await page.mouse.click(richAt.x, richAt.y)
   await page.waitForTimeout(250)
@@ -6084,41 +6084,89 @@ try {
     'tapping the note focuses it for typing',
     await page.evaluate(() => document.activeElement?.classList.contains('cm-content')),
   )
+  check('and the formatting row comes up with it', (await page.locator('.fmt-float').count()) === 1)
 
-  await page.locator('.fmt-open').click()
-  await page.waitForTimeout(400)
   const fmt = await page.evaluate(() => {
-    const s = document.querySelector('.fmt-sheet')?.getBoundingClientRect()
+    const s = document.querySelector('.fmt-float')?.getBoundingClientRect()
+    const track = document.querySelector('.fmt-float-track')
     const body = document.querySelector('.editor-body')?.getBoundingClientRect()
-    const cursor = document.querySelector('.cm-cursor')
-    if (!s || !body) return null
+    const pane = document.querySelector('.editor-overlay .editor-pane')?.getBoundingClientRect()
+    if (!s || !track || !body || !pane) return null
     return {
       height: Math.round(s.height),
-      share: Math.round((s.height / window.innerHeight) * 100),
       bodyEndsAt: Math.round(body.bottom),
-      sheetStartsAt: Math.round(s.top),
-      cursorShown: cursor ? getComputedStyle(cursor).display : 'none',
-      focused: document.activeElement?.className ?? '',
+      rowStartsAt: Math.round(s.top),
+      rowEndsAt: Math.round(s.bottom),
+      paneEndsAt: Math.round(pane.bottom),
+      overflows: track.scrollWidth > track.clientWidth + 4,
+      controls: track.querySelectorAll('button').length,
     }
   })
-  check('the Format sheet is compact', !!fmt && fmt.share <= 20, `${fmt?.height}px, ${fmt?.share}% of the screen`)
-  check('the sheet has no title bar to pay for', (await page.locator('.fmt-sheet h2').count()) === 0)
+  check('the formatting row is a single line', !!fmt && fmt.height <= 52, `${fmt?.height}px`)
   check(
-    'the note shrinks rather than hiding under the sheet',
-    !!fmt && fmt.bodyEndsAt <= fmt.sheetStartsAt + 1,
-    `note ends at ${fmt?.bodyEndsAt}, sheet starts at ${fmt?.sheetStartsAt}`,
+    'it sits at the foot of the note, which shrinks rather than hiding under it',
+    !!fmt && fmt.bodyEndsAt <= fmt.rowStartsAt + 1 && fmt.paneEndsAt - fmt.rowEndsAt <= 16,
+    `note ends at ${fmt?.bodyEndsAt}, row ${fmt?.rowStartsAt}–${fmt?.rowEndsAt}, pane ends at ${fmt?.paneEndsAt}`,
   )
-  check('opening the sheet dismisses the keyboard', !!fmt && !fmt.focused.includes('cm-content'), fmt?.focused)
-  check('the caret stays visible with the editor blurred', fmt?.cursorShown === 'block', fmt?.cursorShown)
+  check(
+    'every control is on the row, the ones that do not fit a scroll away',
+    !!fmt && fmt.overflows && fmt.controls >= 17,
+    `${fmt?.controls} controls, overflows: ${fmt?.overflows}`,
+  )
   await page.screenshot({ path: join(SHOTS, '18-phone-format.png') })
 
+  // A swipe that starts on a button scrolls the row and presses nothing.
+  const rowCdp = await page.context().newCDPSession(page)
+  const rowFinger = (type, x, y) =>
+    rowCdp.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: type === 'touchEnd' ? [] : [{ x: Math.round(x), y: Math.round(y) }],
+    })
+  const boldBox = await page.locator('.fmt-float .fmt-btn[aria-label="Bold (⌘B)"]').boundingBox()
+  const noteBeforeSwipe = await page.evaluate(() => document.querySelector('.cm-content').textContent)
+  const swipeY = boldBox.y + boldBox.height / 2
+  await rowFinger('touchStart', boldBox.x + boldBox.width / 2, swipeY)
+  for (let i = 1; i <= 8; i++) await rowFinger('touchMove', boldBox.x + boldBox.width / 2 - i * 20, swipeY)
+  await rowFinger('touchEnd', 0, 0)
+  await page.waitForTimeout(400)
+  const swiped = await page.evaluate(() => ({
+    scrolled: Math.round(document.querySelector('.fmt-float-track').scrollLeft),
+    text: document.querySelector('.cm-content').textContent,
+    focused: document.activeElement?.className ?? '',
+  }))
+  check('a sideways swipe scrolls the row', swiped.scrolled > 40, `scrollLeft ${swiped.scrolled}`)
+  check('and runs nothing it started on', swiped.text === noteBeforeSwipe)
+  check('the keyboard stays up through the swipe', swiped.focused.includes('cm-content'), swiped.focused)
+  await page.evaluate(() => (document.querySelector('.fmt-float-track').scrollLeft = 0))
+
+  // A tap formats, and leaves the caret — and so the keyboard — in the note.
+  const bulletBox = await page.locator('.fmt-float .fmt-btn[aria-label="Bulleted list (⌘⇧8)"]').boundingBox()
+  await page.touchscreen.tap(bulletBox.x + bulletBox.width / 2, bulletBox.y + bulletBox.height / 2)
+  await page.waitForTimeout(300)
+  const rowTapped = await page.evaluate(() => ({
+    pressed: document.querySelector('.fmt-float .fmt-btn[aria-label="Bulleted list (⌘⇧8)"]')?.getAttribute('aria-pressed'),
+    focused: document.activeElement?.className ?? '',
+  }))
+  check('a tap on the row formats the line', rowTapped.pressed === 'true', `aria-pressed=${rowTapped.pressed}`)
+  check('without taking the keyboard away', rowTapped.focused.includes('cm-content'), rowTapped.focused)
+  await page.touchscreen.tap(bulletBox.x + bulletBox.width / 2, bulletBox.y + bulletBox.height / 2)
+  await page.waitForTimeout(300)
+  check(
+    'and a second tap takes it off again',
+    (await page.getAttribute('.fmt-float .fmt-btn[aria-label="Bulleted list (⌘⇧8)"]', 'aria-pressed')) !== 'true',
+  )
+
+  // The keyboard going away takes the row with it.
+  await page.evaluate(() => document.activeElement?.blur())
+  await page.waitForTimeout(300)
+  check('the row goes down with the keyboard', (await page.locator('.fmt-float').count()) === 0)
   const backToTyping = await noteTextPoint('.editor-overlay')
   await page.mouse.click(backToTyping.x, backToTyping.y)
   await page.waitForTimeout(400)
-  check('touching the note closes the sheet', (await page.locator('.fmt-sheet').count()) === 0)
   check(
-    'and the editor takes focus back for typing',
-    await page.evaluate(() => document.activeElement?.classList.contains('cm-content')),
+    'and comes back when the note is touched to type',
+    (await page.locator('.fmt-float').count()) === 1 &&
+      (await page.evaluate(() => document.activeElement?.classList.contains('cm-content'))),
   )
 
   // The keyboard itself: the shell is shortened by it rather than covered.
@@ -6319,14 +6367,12 @@ try {
 
   await page.evaluate(() => document.documentElement.style.removeProperty('--kb-inset'))
 
-  /* ---- editing a table from the phone's Format sheet ----------------------
-   * The one case where the sheet acts on something that is not the editor's
-   * caret. A cell is its own editing host, so opening the sheet takes its focus
-   * away along with the keyboard — and the buttons still have to know which
-   * row and column they are aimed at. Everything below is what "the table lost
-   * focus and the note jumped to the top" looked like before: the cell is
-   * marked rather than focused, the note stays where it was, and an operation
-   * from the sheet does not summon the keyboard back over it.
+  /* ---- editing a table from the phone's formatting row --------------------
+   * The one case where the row acts on something that is not the editor's
+   * caret. A cell is its own editing host, so the buttons have to know which
+   * row and column they are aimed at without taking the cell's focus — and an
+   * operation has to leave the keyboard where it was, with the next cell
+   * ready to type in and the row still on the keys for the next operation.
    */
   await page.locator('.editor-overlay [aria-label="Back"]').click()
   await page.waitForTimeout(350)
@@ -6341,6 +6387,7 @@ try {
     'tapping a cell on a phone starts editing it',
     (await page.evaluate(() => document.activeElement?.className)) === 'cm-table-cell',
   )
+  check('the formatting row comes up for a cell too', (await page.locator('.fmt-float').count()) === 1)
 
   const tableTop = async () =>
     page.evaluate(() => {
@@ -6348,60 +6395,57 @@ try {
       const body = document.querySelector('.editor-body')?.getBoundingClientRect()
       return t && body ? { top: Math.round(t.top), from: Math.round(body.top), to: Math.round(body.bottom) } : null
     })
-  const beforeSheet = await tableTop()
-  await page.locator('.fmt-open').tap()
-  await page.waitForTimeout(450)
-  const armed = await page.evaluate(() => ({
-    marked: document.querySelectorAll('.cm-table-cell[data-armed="1"]').length,
-    at: document.querySelector('.cm-table-cell[data-armed="1"]')?.dataset ?? {},
-    focused: document.activeElement?.className ?? '',
-  }))
-  const afterSheet = await tableTop()
-  check('the Format sheet opens over a table', (await page.locator('.fmt-sheet').count()) === 1)
-  check('opening it lets the keyboard go', !armed.focused.includes('cm-table-cell'), armed.focused)
-  check(
-    'the cell being formatted is still marked',
-    armed.marked === 1 && armed.at.row === '1' && armed.at.col === '1',
-    `${armed.marked} marked, row ${armed.at.row} col ${armed.at.col}`,
-  )
-  check(
-    'the table does not jump off the screen',
-    !!afterSheet && afterSheet.top >= afterSheet.from - 1 && afterSheet.top <= afterSheet.to,
-    `table at ${afterSheet?.top}, note spans ${afterSheet?.from}–${afterSheet?.to} (was ${beforeSheet?.top})`,
-  )
+  const tableBtn = '.fmt-float .fmt-btn[aria-label="Table rows and columns"]'
   check(
     'the table button knows it is in a table',
-    (await page.getAttribute('.fmt-sheet .fmt-btn[aria-label="Table rows and columns"]', 'aria-pressed')) === 'true',
+    (await page.getAttribute(tableBtn, 'aria-pressed')) === 'true',
   )
+  /** Tap a row button the way a finger does — it may be scrolled out of view. */
+  const tapRow = async (selector) => {
+    await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ inline: 'center' }), selector)
+    const box = await page.locator(selector).boundingBox()
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
+  }
 
+  const beforeMenu = await tableTop()
   const rowsBefore = await page.locator('.cm-table-render tr').count()
-  await page.locator('.fmt-sheet .fmt-btn[aria-label="Table rows and columns"]').tap()
+  await tapRow(tableBtn)
   await page.waitForTimeout(350)
   check('the table menu opens as a sheet', (await page.locator('.menu-sheet').count()) === 1)
   await page.locator('.menu-item', { hasText: 'Insert row below' }).tap()
   await page.waitForTimeout(450)
   const after = await page.evaluate(() => ({
     rows: document.querySelectorAll('.cm-table-render tr').length,
-    at: document.querySelector('.cm-table-cell[data-armed="1"]')?.dataset ?? {},
-    focused: document.activeElement?.className ?? '',
-    sheet: document.querySelectorAll('.fmt-sheet').length,
+    cls: document.activeElement?.className ?? '',
+    row: document.activeElement?.dataset?.row,
+    col: document.activeElement?.dataset?.col,
+    float: document.querySelectorAll('.fmt-float').length,
   }))
-  check('inserting a row from the sheet adds one', after.rows === rowsBefore + 1, `${rowsBefore} → ${after.rows}`)
-  check('the mark follows the new row', after.at.row === '2' && after.at.col === '1', `row ${after.at.row} col ${after.at.col}`)
-  check('the sheet stays open for the next operation', after.sheet === 1)
-  check('and the keyboard stays down', !after.focused.includes('cm-table-cell'), after.focused)
+  const afterMenu = await tableTop()
+  check('inserting a row from the table menu adds one', after.rows === rowsBefore + 1, `${rowsBefore} → ${after.rows}`)
+  check(
+    'and the new row is the one being typed in',
+    after.cls === 'cm-table-cell' && after.row === '2' && after.col === '1',
+    `${after.cls} row ${after.row} col ${after.col}`,
+  )
+  check('the formatting row stays up for the next operation', after.float === 1)
+  check(
+    'the table does not jump off the screen',
+    !!afterMenu && afterMenu.top >= afterMenu.from - 1 && afterMenu.top <= afterMenu.to,
+    `table at ${afterMenu?.top}, note spans ${afterMenu?.from}–${afterMenu?.to} (was ${beforeMenu?.top})`,
+  )
   check(
     'the note still holds a plain GFM table',
     /\| a +\| b +\| c +\|/.test(await noteContaining('# Heading one')),
   )
 
-  /* ---- aligning a column from the sheet ---------------------------------
+  /* ---- aligning a column from the formatting row -------------------------
    *
    * The alignment is `:--:` in the delimiter row, which both rendered modes
    * hide — so before this it was the one property of a table that could only
    * be set by switching to source and typing it.
    */
-  await page.locator('.fmt-sheet .fmt-btn[aria-label="Table rows and columns"]').tap()
+  await tapRow(tableBtn)
   await page.waitForTimeout(350)
   const alignItem = (await page.locator('.menu-item', { hasText: 'Align column' }).innerText()).trim()
   check(
@@ -6430,15 +6474,14 @@ try {
   check('and the rendered table follows it', aligned === 'right', aligned)
   await page.screenshot({ path: join(SHOTS, '19-phone-table-format.png') })
 
-  // Back to typing. The sheet and the keyboard swap places rather than sharing
-  // the screen, which is what tapping a cell with the sheet up used to do.
+  // Back to typing: the cell is still the one with the keyboard.
   await page.locator('.cm-table-cell[data-row="2"][data-col="1"]').tap()
   await page.waitForTimeout(350)
-  check('tapping a cell again closes the sheet', (await page.locator('.fmt-sheet').count()) === 0)
   check(
-    'and hands the cell back for typing',
+    'tapping a cell hands it back for typing',
     (await page.evaluate(() => document.activeElement?.className)) === 'cm-table-cell',
   )
+  check('with the formatting row still on the keys', (await page.locator('.fmt-float').count()) === 1)
 
   /* ---- the handles, with a thumb -----------------------------------------
    *
