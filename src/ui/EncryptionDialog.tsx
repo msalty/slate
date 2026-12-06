@@ -217,6 +217,16 @@ function SaveRecoveryKey(props: {
   const last = key.slice(-4)
   const matches = typed.trim().toUpperCase() === last
   const ref = useAutofocus<HTMLButtonElement>()
+  const input = useRef<HTMLInputElement>(null)
+  const [nudge, setNudge] = useState(0)
+
+  // Once the message under the field has rendered, bring the field's top into
+  // view, so its label, the box and the message all show, and put the caret in it.
+  useEffect(() => {
+    if (!nudge) return
+    input.current?.closest('.field')?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    input.current?.focus({ preventScroll: true })
+  }, [nudge])
 
   const copy = async () => {
     try {
@@ -241,7 +251,18 @@ function SaveRecoveryKey(props: {
   }
 
   const finish = async () => {
-    if (!matches || busy) return
+    if (busy) return
+    // Not disabled until then: a button that does nothing when pressed reads as
+    // broken, and the field it waits for can be scrolled out of sight.
+    if (!matches) {
+      setProblem(
+        typed.trim()
+          ? 'That isn’t the last group. Check the four characters after the final hyphen.'
+          : 'Type the last four characters of the recovery key to confirm you’ve saved it.',
+      )
+      setNudge((n) => n + 1)
+      return
+    }
     setBusy(true)
     setProblem('')
     try {
@@ -277,6 +298,7 @@ function SaveRecoveryKey(props: {
         <label class="field">
           <span>To confirm, type the last group: the four characters after the final hyphen</span>
           <input
+            ref={input}
             class="enc-recovery-input"
             type="text"
             autocomplete="off"
@@ -284,7 +306,11 @@ function SaveRecoveryKey(props: {
             spellcheck={false}
             maxLength={4}
             value={typed}
-            onInput={(e) => setTyped((e.target as HTMLInputElement).value)}
+            placeholder="Last 4 characters"
+            onInput={(e) => {
+              setTyped((e.target as HTMLInputElement).value)
+              setProblem('')
+            }}
             onKeyDown={(e) => e.key === 'Enter' && void finish()}
           />
         </label>
@@ -295,7 +321,7 @@ function SaveRecoveryKey(props: {
         <button class="btn" onClick={props.close}>
           Cancel
         </button>
-        <button class="btn btn-primary" disabled={!matches || busy} onClick={() => void finish()}>
+        <button class="btn btn-primary" disabled={busy} onClick={() => void finish()}>
           {busy ? 'Saving…' : 'I’ve saved it'}
         </button>
       </div>
