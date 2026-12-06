@@ -2208,7 +2208,16 @@ try {
         return next.hasAttribute('data-overflow') !== p.hasAttribute('data-overflow')
       })
       const last = on.at(-1)?.getBoundingClientRect()
+      // A hidden control measures nothing, so show it for the reading — and
+      // its group, if the whole group went — then put both back.
       const firstOff = controls.find((c) => c.closest('[data-overflow]'))
+      let nextNeeds = 0
+      if (firstOff) {
+        const off = [firstOff, firstOff.parentElement].filter((x) => x.hasAttribute('data-overflow'))
+        off.forEach((x) => x.removeAttribute('data-overflow'))
+        nextNeeds = firstOff.getBoundingClientRect().width
+        off.forEach((x) => x.setAttribute('data-overflow', '1'))
+      }
       return {
         clipped: bar.scrollWidth - bar.clientWidth,
         shown: on.length,
@@ -2217,7 +2226,7 @@ try {
         sepsWrong: seps.length,
         // The room the bar left empty, against what the next control needed.
         slack: last ? more.getBoundingClientRect().left - last.right : 0,
-        nextNeeds: firstOff ? firstOff.getBoundingClientRect().width : 0,
+        nextNeeds,
       }
     })
 
