@@ -1062,11 +1062,36 @@ export const livePreview = ViewPlugin.fromClass(
   },
   {
     decorations: (v) => v.decorations,
-    // Widgets behave as single units for cursor movement and selection.
     provide: (plugin) =>
-      EditorView.atomicRanges.of((view) => view.plugin(plugin)?.decorations ?? Decoration.none),
+      EditorView.atomicRanges.of((view) => {
+        const p = view.plugin(plugin)
+        return p ? atomsOf(p.decorations) : Decoration.none
+      }),
   },
 )
+
+/**
+ * The decorations the caret has to treat as one unit: hidden markup and the
+ * widgets drawn in place of text — what is not on screen as letters.
+ *
+ * Not the marks. A mark only colours text that is still there to be read, and
+ * an atomic one is a single character as far as the caret is concerned: the
+ * arrows jumped over a whole link name or tag, and Backspace at the end of one
+ * took all of it, so a typo in `[[2026 December Expensse]]` or `#expensse`
+ * could only be fixed by typing the thing again from nothing.
+ *
+ * Kept per set, so the filter runs once for each rebuild and not once for
+ * every caret movement that asks.
+ */
+const atomCache = new WeakMap<DecorationSet, DecorationSet>()
+function atomsOf(decorations: DecorationSet): DecorationSet {
+  let atoms = atomCache.get(decorations)
+  if (!atoms) {
+    atoms = decorations.update({ filter: (_from, _to, value) => value.point })
+    atomCache.set(decorations, atoms)
+  }
+  return atoms
+}
 
 /* -------------------------------------------------------------- callouts */
 
