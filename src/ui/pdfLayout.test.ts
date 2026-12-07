@@ -18,7 +18,6 @@ import {
   focalScroll,
   MAX_CANVAS_PIXELS,
   MAX_COLUMN,
-  nearScreen,
   MAX_ZOOM,
   renderScale,
   widest,
@@ -122,26 +121,5 @@ describe('pinching a document', () => {
   it('survives a document that has not been measured yet', () => {
     const empty: Rect = { left: 0, top: 0, width: 0, height: 0 }
     expect(focalScroll(empty, empty, { x: 10, y: 10 }, scroll)).toEqual({ x: -10, y: 490 })
-  })
-})
-
-describe('nearScreen', () => {
-  // Four pages a thousand pixels tall, ten apart.
-  const pages = [0, 1, 2, 3].map((i) => ({ top: 10 + i * 1010, bottom: 1010 + i * 1010 }))
-
-  it('draws the page on screen and the next one down, at the top', () => {
-    expect(nearScreen(pages, { top: 0, height: 900 })).toEqual([true, true, false, false])
-  })
-
-  it('keeps a screenful either way, and lets the rest go', () => {
-    expect(nearScreen(pages, { top: 2100, height: 900 })).toEqual([false, true, true, true])
-  })
-
-  it('sees nothing in a view with no height yet, rather than guessing', () => {
-    expect(nearScreen(pages, { top: 0, height: 0 })).toEqual([false, false, false, false])
-  })
-
-  it('counts a page that only touches the edge as off it', () => {
-    expect(nearScreen([{ top: 1800, bottom: 2800 }], { top: 0, height: 900 })).toEqual([false])
   })
 })

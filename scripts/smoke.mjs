@@ -4801,14 +4801,38 @@ try {
   await page.waitForSelector('.cm-embed-pdf canvas', { timeout: 20000 }).catch(() => {})
   check('a PDF is inserted as its own first page', (await pdfEmbed.count()) >= 1)
 
-  const inline = await page.evaluate(() => {
-    const c = document.querySelector('.cm-embed-pdf canvas')
-    if (!c?.width) return { width: 0 }
-    const d = c.getContext('2d').getImageData(0, 0, c.width, Math.min(c.height, 400)).data
-    let ink = 0
-    for (let i = 0; i < d.length; i += 4) if (d[i] < 200 || d[i + 1] < 200 || d[i + 2] < 200) ink++
-    return { width: c.width, ink, meta: document.querySelector('.cm-embed-pdf-meta')?.textContent }
-  })
+  /*
+   * What is on a canvas, read off its pixels: dark, *opaque* ones only. A
+   * canvas nothing has drawn on yet is transparent, and transparent reads as
+   * black — counted as ink, an undrawn page passed for a drawn one. And a
+   * fresh canvas is 300px wide before anything sizes it, so "has a width" is
+   * no sign of a picture either; waiting on that, the checks below read the
+   * page in the moment before it was drawn, about one run in ten.
+   */
+  const inkOn = (selector) =>
+    page.evaluate((sel) => {
+      const c = document.querySelector(sel)
+      if (!c?.width) return { width: 0, ink: 0 }
+      const d = c.getContext('2d').getImageData(0, 0, c.width, Math.min(c.height, 400)).data
+      let ink = 0
+      for (let i = 0; i < d.length; i += 4)
+        if (d[i + 3] > 200 && (d[i] < 200 || d[i + 1] < 200 || d[i + 2] < 200)) ink++
+      return { width: c.width, ink }
+    }, selector)
+  /** Until the canvas holds a drawing, or 20 seconds; what it holds either way. */
+  const drawnOn = async (selector, also = async () => true) => {
+    let seen = await inkOn(selector)
+    for (let i = 0; i < 100 && !(seen.ink > 100 && (await also())); i++) {
+      await page.waitForTimeout(200)
+      seen = await inkOn(selector)
+    }
+    return seen
+  }
+
+  const inline = {
+    ...(await drawnOn('.cm-embed-pdf canvas')),
+    meta: await page.locator('.cm-embed-pdf-meta').first().textContent(),
+  }
   check('the page in the note is drawn, not described', inline.width > 0 && inline.ink > 100, JSON.stringify(inline))
   check('and it says how many more pages there are', /4 pages/.test(inline.meta ?? ''), inline.meta)
   check(
@@ -4821,29 +4845,13 @@ try {
   const pdfPages = await page.locator('.pdf-page').count()
   check('every page of a multi-page PDF is laid out', pdfPages === 4, `${pdfPages} pages`)
 
-  // Pages arrive as they are drawn, so wait for ink rather than for an element.
-  await page
-    .waitForFunction(
-      () => {
-        const c = document.querySelector('.pdf-page canvas')
-        return c && c.width > 0
-      },
-      null,
-      { timeout: 20000 },
-    )
-    .catch(() => {})
-
-  const painted = await page.evaluate(() => {
-    const c = document.querySelector('.pdf-page canvas')
-    if (!c?.width) return { width: 0 }
-    const d = c.getContext('2d').getImageData(0, 0, c.width, Math.min(c.height, 400)).data
-    let ink = 0
-    for (let i = 0; i < d.length; i += 4) if (d[i] < 200 || d[i + 1] < 200 || d[i + 2] < 200) ink++
-    return { width: c.width, ink }
-  })
+  // Pages arrive as they are drawn, so wait for ink — and for the words laid
+  // over it, which are built on their own schedule — rather than for an element.
+  const firstWords = () => page.locator('.pdf-page .pdf-text').first().innerText().catch(() => '')
+  const painted = await drawnOn('.pdf-page canvas', async () => /Page 1/.test(await firstWords()))
   check('the first page is drawn, not framed', painted.width > 0 && painted.ink > 100, JSON.stringify(painted))
 
-  const pdfWords = await page.locator('.pdf-page .pdf-text').first().innerText().catch(() => '')
+  const pdfWords = await firstWords()
   check(
     'the words on the page can be selected and searched',
     /Page 1 of 4/.test(pdfWords.replace(/\s+/g, ' ')),

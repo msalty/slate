@@ -37,7 +37,6 @@ import {
   fitColumn,
   focalScroll,
   midpoint,
-  nearScreen,
   renderScale,
   spread,
   widest,
@@ -286,49 +285,32 @@ export function PdfView({
 
   /*
    * A canvas per page is a real allocation, and a scanned report can be three
-   * hundred pages, so only the ones near the screen hold one (see nearScreen).
-   *
-   * Worked out from where the pages are, every time that can have changed — a
-   * scroll, or the scroller or the column changing size, which is what opening,
-   * a window resize and a zoom all are — rather than from an
-   * IntersectionObserver. An observer speaks only when a page *crosses* the
-   * edge, so its first word is the only one a page already on screen ever
-   * gets. The viewer was seen, once in a few dozen runs of the browser check,
-   * opening with the page in front of it blank — picture and text both, with
-   * the column fully sized — until a scroll made something cross; only that
-   * first word going missing or stale explains all of it. Asking the layout
-   * directly cannot be missed: the answer is recomputed, not waited for.
+   * hundred pages, so only the ones near the screen hold one. The margin is
+   * generous — a screenful either way — so that scrolling at a normal speed
+   * always meets a page that is already drawn.
    */
   useEffect(() => {
     const sc = scroller.current
-    const col = column.current
-    if (!sc || !col || state.status !== 'ready') return
-    let frame = 0
-    const measure = () => {
-      frame = 0
-      const origin = sc.getBoundingClientRect().top - sc.scrollTop
-      const pages = [...col.querySelectorAll<HTMLElement>('.pdf-page')].map((el) => {
-        const r = el.getBoundingClientRect()
-        return { top: r.top - origin, bottom: r.bottom - origin }
-      })
-      const next = nearScreen(pages, { top: sc.scrollTop, height: sc.clientHeight })
-      setShown((prev) =>
-        prev.length === next.length && prev.every((v, i) => v === next[i]) ? prev : next,
-      )
-    }
-    const soon = () => {
-      if (!frame) frame = requestAnimationFrame(measure)
-    }
-    measure()
-    sc.addEventListener('scroll', soon, { passive: true })
-    const ro = new ResizeObserver(soon)
-    ro.observe(sc)
-    ro.observe(col)
-    return () => {
-      cancelAnimationFrame(frame)
-      sc.removeEventListener('scroll', soon)
-      ro.disconnect()
-    }
+    if (!sc || state.status !== 'ready') return
+    const io = new IntersectionObserver(
+      (entries) => {
+        setShown((prev) => {
+          const next = prev.slice()
+          let changed = false
+          for (const e of entries) {
+            const i = Number((e.target as HTMLElement).dataset.page)
+            if (next[i] !== e.isIntersecting) {
+              next[i] = e.isIntersecting
+              changed = true
+            }
+          }
+          return changed ? next : prev
+        })
+      },
+      { root: sc, rootMargin: '100% 0px' },
+    )
+    for (const el of sc.querySelectorAll('.pdf-page')) io.observe(el)
+    return () => io.disconnect()
   }, [state])
 
   if (state.status === 'loading') return <div class="pdf-note">Opening…</div>

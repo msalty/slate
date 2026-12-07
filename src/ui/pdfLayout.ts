@@ -137,22 +137,3 @@ export function spread(a: Point, b: Point): number {
 export function midpoint(a: Point, b: Point): Point {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
 }
-
-/**
- * Which pages are near enough to the screen to be worth a canvas.
- *
- * `pages` are each page's top and bottom in the scroller's content, and the
- * view is what the scroller shows of that. Near means within a screenful
- * either way — generous, so that scrolling at a normal speed always meets a
- * page that is already drawn. A view with no height yet sees nothing: there
- * is no screen to be near until the viewer has a size, and it asks again then.
- */
-export function nearScreen(
-  pages: readonly { top: number; bottom: number }[],
-  view: { top: number; height: number },
-): boolean[] {
-  if (view.height <= 0) return pages.map(() => false)
-  const from = view.top - view.height
-  const to = view.top + view.height * 2
-  return pages.map((p) => p.bottom > from && p.top < to)
-}
