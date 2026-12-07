@@ -31,7 +31,8 @@ import {
   trashTitle,
 } from '../core/vault'
 import { activeEditor } from '../editor/context'
-import { revealLine } from '../editor/navTarget'
+import { restoreScroll, revealLine } from '../editor/navTarget'
+import { registerScrollReader, takeScrollRestore } from './backForward'
 import { canTransform, openTransform } from './TransformDialog'
 import { askAboutNote } from './AskDialog'
 import { Composer } from './Composer'
@@ -169,6 +170,17 @@ export function EditorPane() {
         const view = viewRef.current
         const p = pathRef.current
         return view && p ? { path: p, text: view.state.doc.toString() } : undefined
+      }),
+    [],
+  )
+  // Where the note is scrolled to, asked for as the back arrow's trail leaves
+  // it — so that coming back to it with the arrows comes back to the same place.
+  useEffect(
+    () =>
+      registerScrollReader((p) => {
+        const view = viewRef.current
+        if (!view || pathRef.current !== p) return undefined
+        return { effect: view.scrollSnapshot(), parsedTo: view.viewport.to }
       }),
     [],
   )
@@ -397,6 +409,10 @@ export function EditorPane() {
     })
     const view = new EditorView({ state, parent: hostRef.current })
     viewRef.current = view
+    // Back or Forward to a note puts it where it was left, as a browser does
+    // with a page; anything else opens it at the top.
+    const spot = takeScrollRestore(path)
+    if (spot) restoreScroll(view, spot.effect, spot.parsedTo)
     // Published so the format bar, the link dialog and the table controls can
     // act on the editor without each being handed a getter.
     activeEditor.value = view

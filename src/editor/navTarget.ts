@@ -111,3 +111,41 @@ export function revealLine(view: EditorView, line: number, align: NavAlign = 'ce
   }
   requestAnimationFrame(settle)
 }
+
+/**
+ * Put a note back where it was scrolled to — Back or Forward to a note you
+ * had been reading. `snapshot` is `view.scrollSnapshot()` from when it was
+ * left; `parsedTo` how far down the note was on screen then.
+ *
+ * The same two troubles as a jump to a line, met the same two ways. The
+ * markdown down to the bottom of the old screen is parsed first, so those
+ * lines are not drawn as source and then grow into rich text under the reader.
+ * And the snapshot is asserted again for a few frames, because it is a line
+ * plus an offset, and where that line sits is only an estimate until the lines
+ * around it have been measured; left alone, the note comes back a line or so
+ * off — and further off each time it is gone back and forward through.
+ *
+ * Anything the reader does to the scroller stops it at once: the place they
+ * came back to is a starting point, not somewhere to be held.
+ */
+export function restoreScroll(view: EditorView, snapshot: StateEffect<unknown>, parsedTo: number) {
+  forceParsing(view, Math.min(parsedTo, view.state.doc.length), 100)
+  view.dispatch({ effects: snapshot })
+
+  const gestures = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
+  let frames = 0
+  let touched = false
+  const stop = () => {
+    touched = true
+  }
+  for (const g of gestures) view.scrollDOM.addEventListener(g, stop, { passive: true })
+  const settle = () => {
+    if (touched || frames++ >= SETTLE_FRAMES || !view.dom.isConnected) {
+      for (const g of gestures) view.scrollDOM.removeEventListener(g, stop)
+      return
+    }
+    view.dispatch({ effects: snapshot })
+    requestAnimationFrame(settle)
+  }
+  requestAnimationFrame(settle)
+}
