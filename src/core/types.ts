@@ -181,6 +181,10 @@ export interface NoteIndexEntry {
    * so parsing here means one note is reparsed per save instead of all of them.
    */
   tasks: TaskItem[]
+  /**
+   * How big the file is as stored, in UTF-8 bytes: what Sort by size orders by,
+   * and an encrypted note's ciphertext rather than what it says.
+   */
   size: number
   /**
    * Set on an encrypted note (docs/encryption.md §5.1): `open` while its body
@@ -414,8 +418,8 @@ export interface AppSettings {
   /** Folder inside the vault where pasted attachments land. */
   attachmentFolder: string
   fontSize: number
-  /** Sort order for the note list. */
-  sortBy: 'mtime' | 'ctime' | 'title'
+  /** Sort order for the note list and Files: newest edit, newest file, A to Z, or largest first. */
+  sortBy: 'mtime' | 'ctime' | 'title' | 'size'
   /**
    * How every task list is arranged — the calendar rail, the phone's Tasks
    * tab and a Tag Folder that gathers tasks. One setting rather than one per

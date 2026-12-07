@@ -121,6 +121,7 @@ import {
   safeSegment,
   startOfDay,
   titleFromPath,
+  utf8Length,
 } from './util'
 
 /* ------------------------------------------------------------------- state */
@@ -629,7 +630,8 @@ function buildEntry(f: VaultFile): NoteIndexEntry | undefined {
       tags: [...new Set([...t.tags, ...inherited])],
       ownTags: t.tags,
     })),
-    size: f.size,
+    // Counted from the text rather than taken from `f.size`, which for a note is its length in characters.
+    size: utf8Length(f.text ?? ''),
   }
 }
 

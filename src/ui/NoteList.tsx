@@ -89,7 +89,8 @@ function thumbFor(entry: NoteIndexEntry): string | undefined {
 function NoteRow({ entry }: { entry: NoteIndexEntry }) {
   const active = activePath.value === entry.path
   const thumb = thumbFor(entry)
-  const stamp = settings.value.sortBy === 'ctime' ? entry.ctime : entry.mtime
+  const sortBy = settings.value.sortBy
+  const stamp = sortBy === 'ctime' ? entry.ctime : entry.mtime
   const hl = queryTerms.value
   /*
    * A result row shows the line the match is on, not the note's opening line.
@@ -124,7 +125,8 @@ function NoteRow({ entry }: { entry: NoteIndexEntry }) {
           <Highlight text={entry.title} terms={hl} />
         </span>
         <span class="note-row-sub">
-          <span class="note-row-date">{relativeTime(stamp)}</span>
+          {/* Sorted by size, the row says the size: the number the list is in order of. */}
+          <span class="note-row-date">{sortBy === 'size' ? formatBytes(entry.size) : relativeTime(stamp)}</span>
           <span class="note-row-excerpt">
             {snippet ? (
               <Highlight text={snippet} terms={hl} />
@@ -234,6 +236,7 @@ function listMenu(compact: boolean): MenuItem[] {
       ['mtime', 'Sort by date edited'],
       ['ctime', 'Sort by date created'],
       ['title', 'Sort by title'],
+      ['size', 'Sort by size'],
     ]
     items.push(
       ...sorts.map(([id, label], i) => ({
@@ -501,6 +504,7 @@ export function NoteList({ children }: { children?: preact.ComponentChildren }) 
           <option value="mtime">Edited</option>
           <option value="ctime">Created</option>
           <option value="title">Title</option>
+          <option value="size">Size</option>
         </select>
         )}
         <button class="icon-btn" onClick={newNote} title="New note (⌘N)">

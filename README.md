@@ -741,9 +741,15 @@ A note that doesn't open with a heading gets its title as one, on paper only.
 The PDF is named after the note.
 
 **Pinned notes** sit in their own section at the top of the list — sorted the
-same way everything else is, by date edited, date created or title — and stay
-there while the rest of the list re-sorts around them. Pin from the note's
+same way everything else is, by date edited, date created, title or size — and
+stay there while the rest of the list re-sorts around them. Pin from the note's
 context menu, or by putting `pinned: true` in its frontmatter.
+
+**Sorting by size** puts the largest first and shows each note's size where the
+date usually is, so you can see what is taking the room. A size is what the
+file takes on disk, in UTF-8 bytes, and for an encrypted note that is its
+ciphertext. The same menu orders Files too: by size, by date, or by name for
+Title.
 
 **Folders and Tag Folders.** Ordinary folders nest as deep as you like and are
 real directories in the vault. Tag Folders are saved boolean rules that gather
