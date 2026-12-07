@@ -1,0 +1,193 @@
+{
+  "description": "Known-answer vectors for Slate's encryption format. See docs/encryption.md, Appendix A.",
+  "generator": "scripts/encryption-vectors.py",
+  "passwords": [
+    "Ångström correct horse ✓",
+    "Ångström correct horse ✓"
+  ],
+  "passwordNote": "The second is the first in decomposed form (NFD); both must open the keyring, because passwords are NFC-normalized.",
+  "recoveryKey": "9WA7-10V0-A7DA-7CSM-6PHY-MBCT-6BEB-VP19-T2HQ-RYA3-JS9N-7X6N-FDDG-DZEZ",
+  "recoveryKeyBytes": "4f1470836051daa3b33435a3ea2d9a32dcbdd829d0a37c7943965353f4d57b5b",
+  "vaultKeys": {
+    "0a1b2c3d": "49868fc2897be553233df890c3cdde89d484ce022765722d6e1fff11985ac5d5",
+    "4e5f6071": "0c95ae395b52e032ea60014aef74dbdfd1029d9c0ca9ccf9dd4e14ff3aecc110"
+  },
+  "keyring": {
+    "format": "slate-keyring",
+    "version": 1,
+    "current": "4e5f6071",
+    "keys": [
+      {
+        "id": "0a1b2c3d",
+        "created": "2026-01-01T00:00:00.000Z",
+        "wraps": [
+          {
+            "type": "password",
+            "created": "2026-06-01T00:00:00.000Z",
+            "kdf": {
+              "alg": "argon2id",
+              "v": 19,
+              "m": 65536,
+              "t": 3,
+              "p": 1,
+              "salt": "kdfeFJCWvrTq340Nz6nlKg=="
+            },
+            "nonce": "/pvicEzbxtpkqXUR",
+            "wrapped": "93nY+I5gM3JujYJ5eiB5oyNbq+tsrvSavyJxOAKeiUmgzNPCQCA5dM7/XnAsJBcb"
+          },
+          {
+            "type": "recovery",
+            "created": "2026-06-01T00:00:00.000Z",
+            "kdf": {
+              "alg": "hkdf-sha256",
+              "salt": "eNRQyRTcD7v/8M/8nJ+PoA==",
+              "info": "slate recovery v1"
+            },
+            "nonce": "ijvt5ztQsi873AH+",
+            "wrapped": "gfvQJEnB0d7Og5pbSqXXMvLHsXzQkGVo0zS9beGA2juAl1zKYjDpATLEZyF+HrXN"
+          }
+        ]
+      },
+      {
+        "id": "4e5f6071",
+        "created": "2026-06-01T00:00:00.000Z",
+        "wraps": [
+          {
+            "type": "password",
+            "created": "2026-06-01T00:00:00.000Z",
+            "kdf": {
+              "alg": "argon2id",
+              "v": 19,
+              "m": 65536,
+              "t": 3,
+              "p": 1,
+              "salt": "kdfeFJCWvrTq340Nz6nlKg=="
+            },
+            "nonce": "8ecAZrfr2Wm0RRjj",
+            "wrapped": "wmp3AVQkgKWadD443bFG3bvfPGAZlORGxMw/dYsAIoKz6LYqz8qR2i0OtzIgVlx8"
+          },
+          {
+            "type": "recovery",
+            "created": "2026-06-01T00:00:00.000Z",
+            "kdf": {
+              "alg": "hkdf-sha256",
+              "salt": "eNRQyRTcD7v/8M/8nJ+PoA==",
+              "info": "slate recovery v1"
+            },
+            "nonce": "ByfOxfjM//u0wl3H",
+            "wrapped": "fRWTdZkfmRqrXPsneyPe6m/Vr6uqwdBst8j3DM/aJe25ujQCteZ5UEOnSkUL9Qf8"
+          }
+        ]
+      }
+    ]
+  },
+  "tokens": [
+    {
+      "kind": "inline",
+      "plaintext": "hunter2",
+      "token": "slate-enc:1:inline:4e5f6071:HG81bik6MkHBThvCPUAqPf0whJZ8IgxP1ya5zf7M0tpEbpHtUgmsbkWiWB+Lwd7U5WxW54IQ2vP8onxv",
+      "note": "a short secret under the current key"
+    },
+    {
+      "kind": "inline",
+      "plaintext": "hunter2",
+      "token": "slate-enc:1:inline:0a1b2c3d:wBruZZVFrtX6hEYMN1qDKAFy6yNsSF3GsM3FJNjXJxu/bhlGm1ScgNbclcP90tKpH32YNHJloq/rvSMe",
+      "note": "the same secret under the older key"
+    },
+    {
+      "kind": "inline",
+      "plaintext": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "token": "slate-enc:1:inline:4e5f6071:/9j1dfzZWVGdRvZ4mIkIbssNemBWBS1WXbrvp+eTQriayn8A7hC1+Tahex8uyIyjoqSPaJQa29tx6xxT",
+      "note": "31 bytes: pads to exactly one 32-byte block"
+    },
+    {
+      "kind": "inline",
+      "plaintext": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "token": "slate-enc:1:inline:4e5f6071:9Gg163eVGuXmq2VJXx6xtOnNkPONOb/y+9j3O4uDNPVC7iHwLDh/UT2ynkdz853H//1TVKAoXepMOEOmqKm1G5KG5N7NwysIOnD6Zvm6yyz36uBu3wIBYO6/4pU=",
+      "note": "32 bytes: needs a second block for the 0x80"
+    },
+    {
+      "kind": "inline",
+      "plaintext": "line one\nline two\n",
+      "token": "slate-enc:1:inline:4e5f6071:hBfHvitflaOxwdR369Ni3no/XSeRoDaS2DiNQjat5sDMxgDtbTpq+bVU7YumU0+7fbTGMwuuWA8VpvSh",
+      "note": "a selection spanning lines"
+    },
+    {
+      "kind": "note",
+      "plaintext": "# Taxes 2026\n\nTotal owed: €1,234.56 — see [[Accountant]] #finance\n\n- [ ] File by April 15 📅 2027-04-15\n- [x] Gather 1099s\n\n> Nothing here should be readable without the password.\n\nÜnïcödé, 中文, emoji 🔐, and a line that is long enough to push this body past one padding block of 256 bytes.\n",
+      "token": "slate-enc:1:note:4e5f6071:y8G7AVlSDmqJZLxVG8w5HRJOrMZj+J7DhFYARdbmcrRwFqZ3XrW4AzVCQARUpqvsK904ahV6xzVH+6Jui5bMvbwgeyGSvi6nyhEtSE/IyQCSnLzHdojhfjghX6qNP1fhs342yghwK+fxNintoL4mIYPbaFSZ/VTb8su5d2FMEUSFpgbBVpueqes7Ij0smo/E4kZfVMgoi7lWWipzjBcThBnHf7FkR1DUHdLthvOJT7JQ6uFTChemw6EKBXVXaL1a+s4J0NmMHgCsnOK3pZrjLbAW3p3CGXTzF3AScBHbR/HI3r3k5F4TdYi1uGyKWfkZaahsiWfwUzJg9TSE/Hsii7gmearifaDqpYSkfM5pv2x97hTevHjP7wv6TjB88Ilz6JyjusL2XIIYIneK3VNmqeUIx3H5Wn2tdb3FW/bgbC9ZHbxAZ6nKCiXIObm9lcZLPZAk2F4UhhiyFHAqtxrSlZwqZDJe6QJHxaZWfZFqteApYPzvgn4Rv/xPv5VPi5+qv9JcmBD009+0x+GtKbAQxdi+8faV9HvpxklEnEw3PzpLgG2fddHIQXkCU4KEtdEZOBQXlaOsh6+jCi15tl0ubNRpehCrUrCBlb/nLR/z/vwcpWmBQ8XIc6sh31QVhsg/WOk4usMuoYEtp9hwsQ+/h5qbAg6q847PMVIffbUcXHNPxBsKNTiVJTwT5g2otgstW33nrOAGNvAgT99F",
+      "note": "a note body over one 256-byte block"
+    },
+    {
+      "kind": "note",
+      "plaintext": "",
+      "token": "slate-enc:1:note:4e5f6071:Y1jVHp+PnsLyeHLstqDVcDFVVT/THQgs4Hm5ZuuinLSdqurreQ0m0OGt30Rc0Gb+vSpAvBKLmy4mKkWJev2SYACUSMMggrYHAzV4x4y95jZTxWuWT00B5HrKSDfRjLd9zd6HqJJ2SAz6uAdbiuP4CuX5fnCe0HHO2WOPYUdgFREJrmakJUs4Dvy/CJaMytzpkDfv1DoEZCrlfR+v2MrfsUnQ7QW7ISQZirgkrlKfDn5VBkrMXY0aO2ApTfZ6LxMbEeilRzu5Zd0Fy7SvpAEdmjyLg+Bv9CuOukQFVIAfEZdFjfYtISWqZslV+XE9z1e94K0AVp5J3KWBb0hq/oSTmrDnutr+KdnvJn0LkKsf8N65c/snTMM216jshtw=",
+      "note": "an empty body"
+    },
+    {
+      "kind": "note",
+      "plaintext": "﻿Starts with a byte-order mark\r\nand CRLF line endings\r\n",
+      "token": "slate-enc:1:note:4e5f6071:0uQhcOcEMrKC0RaejybvPoeyDK3CI9lrP+bAI9AstOvXm2rwgVVinJNylMu05g9CFqdthgahe0X3NIbO0c8phgQGMUGMcwA4DjjVYDODCUsTHRiS/cFOPjc64B4U1BgFWbyhAUg38ik5KZgulVeF4CMlz1aniOwCzfZea9Wws1GyGbjsq1DEQAXU2DsdEW0qyd33eWhuUoK1hRvoJV/5RXkrKehjEqj+WYl/6I+rzgNWls7VxEKRJceOJ4O1hloyfenxxdxYLhkLG6pS8W0Ca/kOoJDOdwpkYoiUJQIALVDrxRgJLLgoAxlTlAJDIAvqSotZRdaBUTxRYUZwLtxICVi7ryG1ItPj8/dY+tFaJm70ni95HiDKXPV/CBQ=",
+      "note": "BOM and CRLF survive exactly"
+    }
+  ],
+  "notes": [
+    {
+      "name": "front matter and an encrypted body",
+      "encrypted": "---\ntags: [finance, taxes]\nkeywords: [1099, brokerage]\n---\n```slate-encrypted\nslate-enc:1:note:4e5f6071:y8G7AVlSDmqJZLxVG8w5HRJOrMZj+J7DhFYARdbmcrRwFqZ3XrW4AzVCQARUpqvsK904ahV6xzVH+6Jui5bMvbwgeyGSvi6nyhEtSE/IyQCSnLzHdojhfjghX6qNP1fhs342yghwK+fxNintoL4mIYPbaFSZ/VTb8su5d2FMEUSFpgbBVpueqes7Ij0smo/E4kZfVMgoi7lWWipzjBcThBnHf7FkR1DUHdLthvOJT7JQ6uFTChemw6EKBXVXaL1a+s4J0NmMHgCsnOK3pZrjLbAW3p3CGXTzF3AScBHbR/HI3r3k5F4TdYi1uGyKWfkZaahsiWfwUzJg9TSE/Hsii7gmearifaDqpYSkfM5pv2x97hTevHjP7wv6TjB88Ilz6JyjusL2XIIYIneK3VNmqeUIx3H5Wn2tdb3FW/bgbC9ZHbxAZ6nKCiXIObm9lcZLPZAk2F4UhhiyFHAqtxrSlZwqZDJe6QJHxaZWfZFqteApYPzvgn4Rv/xPv5VPi5+qv9JcmBD009+0x+GtKbAQxdi+8faV9HvpxklEnEw3PzpLgG2fddHIQXkCU4KEtdEZOBQXlaOsh6+jCi15tl0ubNRpehCrUrCBlb/nLR/z/vwcpWmBQ8XIc6sh31QVhsg/WOk4usMuoYEtp9hwsQ+/h5qbAg6q847PMVIffbUcXHNPxBsKNTiVJTwT5g2otgstW33nrOAGNvAgT99F\n```\n",
+      "decrypted": "---\ntags: [finance, taxes]\nkeywords: [1099, brokerage]\n---\n# Taxes 2026\n\nTotal owed: €1,234.56 — see [[Accountant]] #finance\n\n- [ ] File by April 15 📅 2027-04-15\n- [x] Gather 1099s\n\n> Nothing here should be readable without the password.\n\nÜnïcödé, 中文, emoji 🔐, and a line that is long enough to push this body past one padding block of 256 bytes.\n"
+    },
+    {
+      "name": "no front matter",
+      "encrypted": "```slate-encrypted\nslate-enc:1:note:4e5f6071:y8G7AVlSDmqJZLxVG8w5HRJOrMZj+J7DhFYARdbmcrRwFqZ3XrW4AzVCQARUpqvsK904ahV6xzVH+6Jui5bMvbwgeyGSvi6nyhEtSE/IyQCSnLzHdojhfjghX6qNP1fhs342yghwK+fxNintoL4mIYPbaFSZ/VTb8su5d2FMEUSFpgbBVpueqes7Ij0smo/E4kZfVMgoi7lWWipzjBcThBnHf7FkR1DUHdLthvOJT7JQ6uFTChemw6EKBXVXaL1a+s4J0NmMHgCsnOK3pZrjLbAW3p3CGXTzF3AScBHbR/HI3r3k5F4TdYi1uGyKWfkZaahsiWfwUzJg9TSE/Hsii7gmearifaDqpYSkfM5pv2x97hTevHjP7wv6TjB88Ilz6JyjusL2XIIYIneK3VNmqeUIx3H5Wn2tdb3FW/bgbC9ZHbxAZ6nKCiXIObm9lcZLPZAk2F4UhhiyFHAqtxrSlZwqZDJe6QJHxaZWfZFqteApYPzvgn4Rv/xPv5VPi5+qv9JcmBD009+0x+GtKbAQxdi+8faV9HvpxklEnEw3PzpLgG2fddHIQXkCU4KEtdEZOBQXlaOsh6+jCi15tl0ubNRpehCrUrCBlb/nLR/z/vwcpWmBQ8XIc6sh31QVhsg/WOk4usMuoYEtp9hwsQ+/h5qbAg6q847PMVIffbUcXHNPxBsKNTiVJTwT5g2otgstW33nrOAGNvAgT99F\n```\n",
+      "decrypted": "# Taxes 2026\n\nTotal owed: €1,234.56 — see [[Accountant]] #finance\n\n- [ ] File by April 15 📅 2027-04-15\n- [x] Gather 1099s\n\n> Nothing here should be readable without the password.\n\nÜnïcödé, 中文, emoji 🔐, and a line that is long enough to push this body past one padding block of 256 bytes.\n"
+    },
+    {
+      "name": "stray text outside the fence stays where it was",
+      "encrypted": "---\ntags: [finance, taxes]\nkeywords: [1099, brokerage]\n---\nAdded elsewhere.\n```slate-encrypted\nslate-enc:1:note:4e5f6071:y8G7AVlSDmqJZLxVG8w5HRJOrMZj+J7DhFYARdbmcrRwFqZ3XrW4AzVCQARUpqvsK904ahV6xzVH+6Jui5bMvbwgeyGSvi6nyhEtSE/IyQCSnLzHdojhfjghX6qNP1fhs342yghwK+fxNintoL4mIYPbaFSZ/VTb8su5d2FMEUSFpgbBVpueqes7Ij0smo/E4kZfVMgoi7lWWipzjBcThBnHf7FkR1DUHdLthvOJT7JQ6uFTChemw6EKBXVXaL1a+s4J0NmMHgCsnOK3pZrjLbAW3p3CGXTzF3AScBHbR/HI3r3k5F4TdYi1uGyKWfkZaahsiWfwUzJg9TSE/Hsii7gmearifaDqpYSkfM5pv2x97hTevHjP7wv6TjB88Ilz6JyjusL2XIIYIneK3VNmqeUIx3H5Wn2tdb3FW/bgbC9ZHbxAZ6nKCiXIObm9lcZLPZAk2F4UhhiyFHAqtxrSlZwqZDJe6QJHxaZWfZFqteApYPzvgn4Rv/xPv5VPi5+qv9JcmBD009+0x+GtKbAQxdi+8faV9HvpxklEnEw3PzpLgG2fddHIQXkCU4KEtdEZOBQXlaOsh6+jCi15tl0ubNRpehCrUrCBlb/nLR/z/vwcpWmBQ8XIc6sh31QVhsg/WOk4usMuoYEtp9hwsQ+/h5qbAg6q847PMVIffbUcXHNPxBsKNTiVJTwT5g2otgstW33nrOAGNvAgT99F\n```\nAlso added.\n",
+      "decrypted": "---\ntags: [finance, taxes]\nkeywords: [1099, brokerage]\n---\nAdded elsewhere.\n# Taxes 2026\n\nTotal owed: €1,234.56 — see [[Accountant]] #finance\n\n- [ ] File by April 15 📅 2027-04-15\n- [x] Gather 1099s\n\n> Nothing here should be readable without the password.\n\nÜnïcödé, 中文, emoji 🔐, and a line that is long enough to push this body past one padding block of 256 bytes.\nAlso added.\n"
+    },
+    {
+      "name": "CRLF front matter and fence",
+      "encrypted": "---\r\ntags: [x]\r\n---\r\n```slate-encrypted\r\nslate-enc:1:note:4e5f6071:y8G7AVlSDmqJZLxVG8w5HRJOrMZj+J7DhFYARdbmcrRwFqZ3XrW4AzVCQARUpqvsK904ahV6xzVH+6Jui5bMvbwgeyGSvi6nyhEtSE/IyQCSnLzHdojhfjghX6qNP1fhs342yghwK+fxNintoL4mIYPbaFSZ/VTb8su5d2FMEUSFpgbBVpueqes7Ij0smo/E4kZfVMgoi7lWWipzjBcThBnHf7FkR1DUHdLthvOJT7JQ6uFTChemw6EKBXVXaL1a+s4J0NmMHgCsnOK3pZrjLbAW3p3CGXTzF3AScBHbR/HI3r3k5F4TdYi1uGyKWfkZaahsiWfwUzJg9TSE/Hsii7gmearifaDqpYSkfM5pv2x97hTevHjP7wv6TjB88Ilz6JyjusL2XIIYIneK3VNmqeUIx3H5Wn2tdb3FW/bgbC9ZHbxAZ6nKCiXIObm9lcZLPZAk2F4UhhiyFHAqtxrSlZwqZDJe6QJHxaZWfZFqteApYPzvgn4Rv/xPv5VPi5+qv9JcmBD009+0x+GtKbAQxdi+8faV9HvpxklEnEw3PzpLgG2fddHIQXkCU4KEtdEZOBQXlaOsh6+jCi15tl0ubNRpehCrUrCBlb/nLR/z/vwcpWmBQ8XIc6sh31QVhsg/WOk4usMuoYEtp9hwsQ+/h5qbAg6q847PMVIffbUcXHNPxBsKNTiVJTwT5g2otgstW33nrOAGNvAgT99F\r\n```\r\n",
+      "decrypted": "---\r\ntags: [x]\r\n---\r\n# Taxes 2026\n\nTotal owed: €1,234.56 — see [[Accountant]] #finance\n\n- [ ] File by April 15 📅 2027-04-15\n- [x] Gather 1099s\n\n> Nothing here should be readable without the password.\n\nÜnïcödé, 中文, emoji 🔐, and a line that is long enough to push this body past one padding block of 256 bytes.\n"
+    },
+    {
+      "name": "inline selections under two keys",
+      "encrypted": "---\ntags: [finance, taxes]\nkeywords: [1099, brokerage]\n---\nBank login: `slate-enc:1:inline:4e5f6071:HG81bik6MkHBThvCPUAqPf0whJZ8IgxP1ya5zf7M0tpEbpHtUgmsbkWiWB+Lwd7U5WxW54IQ2vP8onxv` — the old one was `slate-enc:1:inline:0a1b2c3d:wBruZZVFrtX6hEYMN1qDKAFy6yNsSF3GsM3FJNjXJxu/bhlGm1ScgNbclcP90tKpH32YNHJloq/rvSMe`.\n",
+      "decrypted": "---\ntags: [finance, taxes]\nkeywords: [1099, brokerage]\n---\nBank login: hunter2 — the old one was hunter2.\n"
+    },
+    {
+      "name": "an example token inside another code block is left alone",
+      "encrypted": "# Format\n\n~~~markdown\n```slate-encrypted\nslate-enc:1:note:7f3a9c2e:zqatgHxTc1Loz4r/e6wFty9l6ih4D7BfNXY9QKUDtSM=\n```\n~~~\n",
+      "decrypted": "# Format\n\n~~~markdown\n```slate-encrypted\nslate-enc:1:note:7f3a9c2e:zqatgHxTc1Loz4r/e6wFty9l6ih4D7BfNXY9QKUDtSM=\n```\n~~~\n"
+    }
+  ],
+  "invalid": [
+    {
+      "why": "one ciphertext bit flipped",
+      "kind": "inline",
+      "token": "slate-enc:1:inline:4e5f6071:HG81bik6MkHBThvCPUAqPf0whJZ9IgxP1ya5zf7M0tpEbpHtUgmsbkWiWB+Lwd7U5WxW54IQ2vP8onxv"
+    },
+    {
+      "why": "a note token relabelled as inline",
+      "kind": "inline",
+      "token": "slate-enc:1:inline:4e5f6071:y8G7AVlSDmqJZLxVG8w5HRJOrMZj+J7DhFYARdbmcrRwFqZ3XrW4AzVCQARUpqvsK904ahV6xzVH+6Jui5bMvbwgeyGSvi6nyhEtSE/IyQCSnLzHdojhfjghX6qNP1fhs342yghwK+fxNintoL4mIYPbaFSZ/VTb8su5d2FMEUSFpgbBVpueqes7Ij0smo/E4kZfVMgoi7lWWipzjBcThBnHf7FkR1DUHdLthvOJT7JQ6uFTChemw6EKBXVXaL1a+s4J0NmMHgCsnOK3pZrjLbAW3p3CGXTzF3AScBHbR/HI3r3k5F4TdYi1uGyKWfkZaahsiWfwUzJg9TSE/Hsii7gmearifaDqpYSkfM5pv2x97hTevHjP7wv6TjB88Ilz6JyjusL2XIIYIneK3VNmqeUIx3H5Wn2tdb3FW/bgbC9ZHbxAZ6nKCiXIObm9lcZLPZAk2F4UhhiyFHAqtxrSlZwqZDJe6QJHxaZWfZFqteApYPzvgn4Rv/xPv5VPi5+qv9JcmBD009+0x+GtKbAQxdi+8faV9HvpxklEnEw3PzpLgG2fddHIQXkCU4KEtdEZOBQXlaOsh6+jCi15tl0ubNRpehCrUrCBlb/nLR/z/vwcpWmBQ8XIc6sh31QVhsg/WOk4usMuoYEtp9hwsQ+/h5qbAg6q847PMVIffbUcXHNPxBsKNTiVJTwT5g2otgstW33nrOAGNvAgT99F"
+    },
+    {
+      "why": "key ID changed to the other key",
+      "kind": "note",
+      "token": "slate-enc:1:note:0a1b2c3d:y8G7AVlSDmqJZLxVG8w5HRJOrMZj+J7DhFYARdbmcrRwFqZ3XrW4AzVCQARUpqvsK904ahV6xzVH+6Jui5bMvbwgeyGSvi6nyhEtSE/IyQCSnLzHdojhfjghX6qNP1fhs342yghwK+fxNintoL4mIYPbaFSZ/VTb8su5d2FMEUSFpgbBVpueqes7Ij0smo/E4kZfVMgoi7lWWipzjBcThBnHf7FkR1DUHdLthvOJT7JQ6uFTChemw6EKBXVXaL1a+s4J0NmMHgCsnOK3pZrjLbAW3p3CGXTzF3AScBHbR/HI3r3k5F4TdYi1uGyKWfkZaahsiWfwUzJg9TSE/Hsii7gmearifaDqpYSkfM5pv2x97hTevHjP7wv6TjB88Ilz6JyjusL2XIIYIneK3VNmqeUIx3H5Wn2tdb3FW/bgbC9ZHbxAZ6nKCiXIObm9lcZLPZAk2F4UhhiyFHAqtxrSlZwqZDJe6QJHxaZWfZFqteApYPzvgn4Rv/xPv5VPi5+qv9JcmBD009+0x+GtKbAQxdi+8faV9HvpxklEnEw3PzpLgG2fddHIQXkCU4KEtdEZOBQXlaOsh6+jCi15tl0ubNRpehCrUrCBlb/nLR/z/vwcpWmBQ8XIc6sh31QVhsg/WOk4usMuoYEtp9hwsQ+/h5qbAg6q847PMVIffbUcXHNPxBsKNTiVJTwT5g2otgstW33nrOAGNvAgT99F"
+    },
+    {
+      "why": "authentic, but no 0x80 padding marker",
+      "kind": "inline",
+      "token": "slate-enc:1:inline:4e5f6071:TJiw5ltFk5Dc6Qgqj3TEj1sCHxKqjzPmnaGKJKIyo/fI2cQvKYEvRi3ox61biWkYQaSqicmcdKJE/Gw+"
+    },
+    {
+      "why": "authentic and padded, but not UTF-8",
+      "kind": "inline",
+      "token": "slate-enc:1:inline:4e5f6071:vo8rrzfgFjwN3FvLWMtlKdLQWqe9cVfgNEFG0uumUjXvWZgu79SLWrYEPe07Ts1rVw+zZJKGbun0UV6l"
+    }
+  ]
+}

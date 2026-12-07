@@ -60,6 +60,9 @@ import { canSummarise, openSummary } from './SummaryDialog'
 import { askAboutNote, openAsk } from './AskDialog'
 import { canAsk } from '../app/ask'
 import { claimEscape, useModalLayer } from './modal'
+import { encryptionStatus, lockVault } from '../core/encryption'
+import { decryptNoteFlow, encryptNoteFlow, encryptSelectionFlow, openEncryptionDialog } from './encryptionUi'
+import { activeEditor } from '../editor/context'
 
 interface Cmd {
   id: string
@@ -332,6 +335,36 @@ export function CommandPalette() {
           run: () => void switchToVault(v.id),
         })),
       { id: 'settings', label: 'Open settings', hint: '⌘,', run: () => (settingsOpen.value = true) },
+      /*
+       * The padlock is in the sidebar, which a compact layout hides; the
+       * palette is everywhere. One row for whichever way the lock can go.
+       */
+      ...(openEntry && !openEntry.source
+        ? [
+            openEntry.encrypted
+              ? { id: 'enc-note-off', label: 'Remove encryption from this note…', run: () => decryptNoteFlow(openEntry.path) }
+              : { id: 'enc-note', label: 'Encrypt this note…', run: () => encryptNoteFlow(openEntry.path) },
+            // Read once, as the palette opens: the editor keeps its selection
+            // while the palette has focus.
+            ...(!openEntry.encrypted && activeEditor.peek()?.state.selection.main.empty === false
+              ? [{ id: 'enc-selection', label: 'Encrypt selection', run: () => encryptSelectionFlow() }]
+              : []),
+          ]
+        : []),
+      ...(encryptionStatus.value === 'unreadable'
+        ? []
+        : encryptionStatus.value === 'off'
+          ? [{ id: 'enc-setup', label: 'Set up encryption…', run: () => openEncryptionDialog({ kind: 'setup' }) }]
+          : [
+              encryptionStatus.value === 'unlocked'
+                ? { id: 'enc-lock', label: 'Lock vault', run: () => void lockVault() }
+                : { id: 'enc-unlock', label: 'Unlock vault…', run: () => openEncryptionDialog({ kind: 'unlock' }) },
+              {
+                id: 'enc-password',
+                label: 'Change encryption password…',
+                run: () => openEncryptionDialog({ kind: 'change-password' }),
+              },
+            ]),
       {
         id: 'mode',
         label: `Editor mode: ${editorModeLabel(settings.value.editorMode)} — switch to ${editorModeLabel(
@@ -438,6 +471,14 @@ export function CommandPalette() {
       folderName.value,
       vaults.value,
       activeVaultId.value,
+      encryptionStatus.value,
+      openEntry?.encrypted,
+      /*
+       * Rebuilt as it opens. The palette stays mounted, and "Encrypt selection"
+       * reads the editor's selection, which nothing above follows: the list
+       * last built while typing, with nothing selected, never offered it.
+       */
+      open,
     ],
   )
 

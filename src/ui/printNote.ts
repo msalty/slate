@@ -32,7 +32,7 @@ import { EditorView } from '@codemirror/view'
 import { livePreview } from '../editor/livePreview'
 import { createEditorState } from '../editor/setup'
 import { settings } from '../core/settings'
-import { getRaw } from '../core/vault'
+import { getEntry, getRaw, getText } from '../core/vault'
 import { titleFromPath } from '../core/util'
 import { notify } from './state'
 
@@ -56,7 +56,8 @@ function textOf(path: string): string | undefined {
   const live = liveBuffer?.()
   if (live && live.path === path) return live.text
   const f = getRaw(path)
-  return f && f.kind === 'note' && !f.deleted ? (f.text ?? '') : undefined
+  // As it reads: an encrypted note's decrypted text, which is what is on screen.
+  return f && f.kind === 'note' && !f.deleted ? (getText(path) ?? '') : undefined
 }
 
 /**
@@ -77,6 +78,10 @@ let leftover: (() => void) | undefined
 export async function printNote(path: string): Promise<void> {
   if (printing) return
   leftover?.()
+  if (getEntry(path)?.encrypted === 'sealed') {
+    notify('Unlock the vault to print this encrypted note.', 'error')
+    return
+  }
   const text = textOf(path)
   if (text === undefined) {
     notify('Open a note to print it.', 'error')

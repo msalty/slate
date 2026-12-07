@@ -123,7 +123,8 @@ export function Properties({ path, getText, getView, readOnly = false }: PanelPr
     if (readOnly || next === getText()) return
     const view = getView()
     if (view) setDoc(view, next, path)
-    else void saveNote(path, next).then(() => syncSoon())
+    // Refused for an encrypted note whose body this would change while locked.
+    else void saveNote(path, next).then(() => syncSoon(), (e: Error) => notify(e.message, 'error'))
     bump((n) => n + 1)
   }
 

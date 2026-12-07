@@ -33,11 +33,22 @@ import { editLinkAtCaret } from './linkActions'
 import { openMenu, type MenuItem } from './Menu'
 import { openTableMenu } from './tableMenu'
 import { canTransform, openTransform } from './TransformDialog'
+import { encryptSelectionFlow } from './encryptionUi'
+import { encryptionStatus } from '../core/encryption'
+import { getEntry } from '../core/vault'
+import { activePath } from './state'
+
+/** Whether the note on screen is encrypted whole. */
+function openNoteEncrypted(): boolean {
+  const p = activePath.value
+  return !!p && !!getEntry(p)?.encrypted
+}
 import {
   IconChevronDown,
   IconCode,
   IconHighlight,
   IconIndent,
+  IconLock,
   IconLink,
   IconListBullet,
   IconListCheck,
@@ -309,6 +320,30 @@ export function FormatBar({ getView, variant }: FormatBarProps) {
           disabled: !f.hasSelection,
           opens: true,
           run: () => openTransform(),
+        },
+      ],
+    })
+  }
+
+  /*
+   * Encrypt the selection in place (docs/encryption.md §4.2). Only once
+   * encryption is set up — before that the palette offers it, and starts setup
+   * — and not in a note that is encrypted whole, where it would add nothing.
+   */
+  const status = encryptionStatus.value
+  if ((status === 'locked' || status === 'unlocked') && !openNoteEncrypted()) {
+    groups.push({
+      id: 'secret',
+      aria: 'Encrypt',
+      items: [
+        {
+          id: 'encrypt',
+          label: 'Encrypt selection',
+          hint: f.hasSelection ? 'Encrypt selection' : 'Select some text to encrypt it',
+          glyph: <IconLock size={17} />,
+          disabled: !f.hasSelection,
+          opens: true,
+          run: () => encryptSelectionFlow(getView()),
         },
       ],
     })

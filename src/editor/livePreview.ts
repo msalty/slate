@@ -62,6 +62,7 @@ import { resolveEmbed, resolveLink } from '../core/vault'
 import { decodeLinkPath } from '../core/util'
 import { escapePositions, splitWikiInner, unescapeWiki } from '../core/wikilink'
 import { revision } from '../core/vault'
+import { revealChanged, secretDecoration, secretToken } from './secrets'
 
 /** Which of the two rendering modes the preview extensions are running in. */
 export type PreviewMode = 'live' | 'rich'
@@ -358,6 +359,20 @@ function buildDecorations(view: EditorView): DecorationSet {
       to: vTo,
       enter: (node: SyntaxNodeRef) => {
         const name = node.name
+
+        /*
+         * ---- inline secrets ----------------------------------------------
+         * A code span holding a token is a chip in both modes, whatever the
+         * caret does: its base64 is nothing anybody edits by hand, and the
+         * chip's own menu is the way in (editor/secrets.ts).
+         */
+        if (name === 'InlineCode') {
+          const token = secretToken(state, node.from, node.to)
+          if (token) {
+            out.push(secretDecoration(state, token).range(node.from, node.to))
+            return false
+          }
+        }
 
         /* ---- headings ------------------------------------------------ */
         const atx = /^ATXHeading([1-6])$/.exec(name) ?? /^SetextHeading([1-2])$/.exec(name)
@@ -1004,6 +1019,9 @@ function splitWidth(url: string): [string, number | undefined] {
  * additionally when the vault index changes — a link that was broken becomes
  * live the moment its target note is created in another pane.
  */
+/** The vault changed under an open editor: what its widgets show may have too. */
+const vaultChanged = StateEffect.define<null>()
+
 export const livePreview = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet
@@ -1015,9 +1033,15 @@ export const livePreview = ViewPlugin.fromClass(
       this.dispose = revision.subscribe(() => {
         if (revision.value === this.lastRevision) return
         this.lastRevision = revision.value
-        // Defer: we may be inside another component's render pass.
+        /*
+         * Defer: we may be inside another component's render pass. And go
+         * through a transaction rather than assigning the decorations here:
+         * a set assigned outside an update is only drawn at the next one, so
+         * a chip whose secret the vault just unlocked went on saying
+         * "Encrypted" until somebody happened to click.
+         */
         queueMicrotask(() => {
-          if (view.dom.isConnected) this.decorations = buildDecorations(view)
+          if (view.dom.isConnected) view.dispatch({ effects: vaultChanged.of(null) })
         })
       })
     }
@@ -1025,7 +1049,8 @@ export const livePreview = ViewPlugin.fromClass(
     update(u: ViewUpdate) {
       if (
         u.docChanged || u.selectionSet || u.viewportChanged || u.focusChanged ||
-        syntaxTree(u.startState) !== syntaxTree(u.state)
+        syntaxTree(u.startState) !== syntaxTree(u.state) || revealChanged(u.transactions) ||
+        u.transactions.some((tr) => tr.effects.some((e) => e.is(vaultChanged)))
       ) {
         this.decorations = buildDecorations(u.view)
       }
@@ -1037,11 +1062,36 @@ export const livePreview = ViewPlugin.fromClass(
   },
   {
     decorations: (v) => v.decorations,
-    // Widgets behave as single units for cursor movement and selection.
     provide: (plugin) =>
-      EditorView.atomicRanges.of((view) => view.plugin(plugin)?.decorations ?? Decoration.none),
+      EditorView.atomicRanges.of((view) => {
+        const p = view.plugin(plugin)
+        return p ? atomsOf(p.decorations) : Decoration.none
+      }),
   },
 )
+
+/**
+ * The decorations the caret has to treat as one unit: hidden markup and the
+ * widgets drawn in place of text — what is not on screen as letters.
+ *
+ * Not the marks. A mark only colours text that is still there to be read, and
+ * an atomic one is a single character as far as the caret is concerned: the
+ * arrows jumped over a whole link name or tag, and Backspace at the end of one
+ * took all of it, so a typo in `[[2026 December Expensse]]` or `#expensse`
+ * could only be fixed by typing the thing again from nothing.
+ *
+ * Kept per set, so the filter runs once for each rebuild and not once for
+ * every caret movement that asks.
+ */
+const atomCache = new WeakMap<DecorationSet, DecorationSet>()
+function atomsOf(decorations: DecorationSet): DecorationSet {
+  let atoms = atomCache.get(decorations)
+  if (!atoms) {
+    atoms = decorations.update({ filter: (_from, _to, value) => value.point })
+    atomCache.set(decorations, atoms)
+  }
+  return atoms
+}
 
 /* -------------------------------------------------------------- callouts */
 

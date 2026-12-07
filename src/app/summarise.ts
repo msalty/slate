@@ -21,20 +21,38 @@ import {
   type SummarySource,
 } from '../core/summary'
 import { settings } from '../core/settings'
-import { createNote, getText, linkNameFor, noteId, notePath } from '../core/vault'
+import { createNote, linkNameFor, noteId, notePath } from '../core/vault'
+import { aiText, frontMatterText } from '../core/aitext'
+import { sealText } from '../core/sealed'
 import { settleCitations } from '../core/ask'
 import type { NoteIndexEntry } from '../core/types'
 
+export interface SummaryPlan extends Plan {
+  /** Some of it is decrypted text, so the summary is saved encrypted. */
+  decrypted: boolean
+  /** Encrypted notes sent as their properties alone, and why (docs/encryption.md §7). */
+  withheld: { locked: number; notAllowed: number }
+}
+
 /** Read the notes and work out what it would take, without sending anything. */
-export function planFor(entries: NoteIndexEntry[]): Plan {
+export function planFor(entries: NoteIndexEntry[]): SummaryPlan {
   const sources: SummarySource[] = []
+  let decrypted = false
+  const withheld = { locked: 0, notAllowed: 0 }
   for (const e of entries) {
-    const text = getText(e.path)
-    if (text !== undefined) {
-      sources.push({ ...sourceFor(e, text, linkNameFor(e.path)), id: noteId(e.path) })
+    const read = aiText(e.path)
+    if (read === undefined) continue
+    if (read.kind === 'decrypted') decrypted = true
+    let source = sourceFor(e, read.text, linkNameFor(e.path))
+    if (read.kind === 'withheld') {
+      if (read.why === 'locked') withheld.locked++
+      else withheld.notAllowed++
+      const body = frontMatterText(read.text)
+      source = { ...source, body, tokens: body ? source.tokens + body.length / 4 : source.tokens }
     }
+    sources.push({ ...source, id: noteId(e.path) })
   }
-  return planSummary(sources, settings.value.ai.contextTokens)
+  return { ...planSummary(sources, settings.value.ai.contextTokens), decrypted, withheld }
 }
 
 export interface RunOptions {
@@ -100,6 +118,8 @@ export async function writeSummaryNote(
   what: string,
   body: string,
   noteCount: number,
+  /** Made from decrypted text, so stored encrypted (docs/encryption.md §7). */
+  encrypt = false,
 ): Promise<string> {
   const ai = settings.value.ai
   if (!body.trim()) throw new LlmError('The model returned an empty summary, so no note was made.')
@@ -110,5 +130,5 @@ export async function writeSummaryNote(
     provider: presetFor(ai.provider)?.label ?? ai.provider,
     noteCount,
   })
-  return createNote(settings.value.generatedFolder, note.title, note.text)
+  return createNote(settings.value.generatedFolder, note.title, encrypt ? await sealText(note.text) : note.text)
 }

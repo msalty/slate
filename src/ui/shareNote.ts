@@ -16,16 +16,17 @@
  */
 
 import { basename, titleFromPath } from '../core/util'
-import { getRaw } from '../core/vault'
+import { getEntry, getRaw, getText, isEncrypted } from '../core/vault'
+import { openConfirm } from './ConfirmDialog'
 import { notify } from './state'
 
 const MARKDOWN = 'text/markdown'
 
 /** A note as a file, or undefined when the path is not a note. */
-function noteFile(path: string): File | undefined {
+function noteFile(path: string, text?: string): File | undefined {
   const f = getRaw(path)
   if (!f || f.kind !== 'note') return undefined
-  return new File([f.text ?? ''], basename(path), { type: MARKDOWN })
+  return new File([text ?? f.text ?? ''], basename(path), { type: MARKDOWN })
 }
 
 /**
@@ -45,8 +46,28 @@ export function canShareFiles(): boolean {
   }
 }
 
+/**
+ * Share or export a note. An encrypted note goes out as its decrypted text, and
+ * only once that has been asked about: the file as stored would be ciphertext
+ * nobody receiving it could read, and the text as it reads is the secret
+ * (docs/encryption.md §8.5).
+ */
 export async function shareNote(path: string): Promise<void> {
-  const file = noteFile(path)
+  if (!isEncrypted(path)) return send(noteFile(path))
+  if (getEntry(path)?.encrypted !== 'open') {
+    notify('Unlock the vault to share this encrypted note.', 'error')
+    return
+  }
+  openConfirm({
+    title: 'Share decrypted text?',
+    body: 'This note is encrypted. What you share will be its plain text, readable by whoever receives it.',
+    confirm: canShareFiles() ? 'Share' : 'Export',
+    // Called within the click on the button, so the share sheet still has its gesture.
+    onConfirm: () => send(noteFile(path, getText(path))),
+  })
+}
+
+async function send(file: File | undefined): Promise<void> {
   if (!file) return
 
   /*
@@ -56,7 +77,7 @@ export async function shareNote(path: string): Promise<void> {
    */
   if (canShareFiles()) {
     try {
-      await navigator.share({ files: [file], title: titleFromPath(path) })
+      await navigator.share({ files: [file], title: titleFromPath(file.name) })
       return
     } catch (e) {
       // Dismissing the sheet is a decision, not a failure — nothing to fall

@@ -26,12 +26,23 @@ interface Ask {
   confirm?: string
   cancel?: string
   onConfirm: () => void | Promise<void>
+  /** A second way forward, beside the main one: "Rename anyway". */
+  other?: { label: string; run: () => void | Promise<void> }
+  /** Run when it is closed without either: Cancel, Escape, the scrim. */
+  onCancel?: () => void
 }
 
 const ask = signal<Ask | null>(null)
 
 export function openConfirm(a: Ask) {
   ask.value = a
+}
+
+/** Closed without an answer. */
+function dismiss() {
+  const a = ask.peek()
+  ask.value = null
+  a?.onCancel?.()
 }
 
 export function ConfirmDialog() {
@@ -46,7 +57,7 @@ export function ConfirmDialog() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isTop() && claimEscape(e)) ask.value = null
+      if (e.key === 'Escape' && isTop() && claimEscape(e)) dismiss()
     }
     if (a) addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
@@ -61,7 +72,7 @@ export function ConfirmDialog() {
   }
 
   return (
-    <div class="scrim" ref={root} onClick={close}>
+    <div class="scrim" ref={root} onClick={dismiss}>
       <div
         class="dialog"
         style={{ width: 'min(420px, 100%)' }}
@@ -72,7 +83,7 @@ export function ConfirmDialog() {
         <div class="dialog-head">
           <h2>{a.title}</h2>
           <span style={{ flex: 1 }} />
-          <button class="icon-btn" onClick={close} aria-label="Close">
+          <button class="icon-btn" onClick={dismiss} aria-label="Close">
             <IconClose />
           </button>
         </div>
@@ -81,9 +92,20 @@ export function ConfirmDialog() {
         </div>
         <div class="dialog-foot">
           <span style={{ flex: 1 }} />
-          <button class="btn" onClick={close}>
+          <button class="btn" onClick={dismiss}>
             {a.cancel ?? 'Cancel'}
           </button>
+          {a.other && (
+            <button
+              class="btn"
+              onClick={() => {
+                close()
+                void a.other!.run()
+              }}
+            >
+              {a.other.label}
+            </button>
+          )}
           <button ref={ref} class="btn btn-primary" onClick={go}>
             {a.confirm ?? 'OK'}
           </button>

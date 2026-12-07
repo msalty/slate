@@ -181,7 +181,18 @@ export interface NoteIndexEntry {
    * so parsing here means one note is reparsed per save instead of all of them.
    */
   tasks: TaskItem[]
+  /**
+   * How big the file is as stored, in UTF-8 bytes: what Sort by size orders by,
+   * and an encrypted note's ciphertext rather than what it says.
+   */
   size: number
+  /**
+   * Set on an encrypted note (docs/encryption.md §5.1): `open` while its body
+   * has been decrypted and everything above was read from it, `sealed` while
+   * only its front matter could be read, because the vault is locked or the
+   * body would not decrypt.
+   */
+  encrypted?: 'sealed' | 'open'
 }
 
 export interface TaskItem {
@@ -407,8 +418,8 @@ export interface AppSettings {
   /** Folder inside the vault where pasted attachments land. */
   attachmentFolder: string
   fontSize: number
-  /** Sort order for the note list. */
-  sortBy: 'mtime' | 'ctime' | 'title'
+  /** Sort order for the note list and Files: newest edit, newest file, A to Z, or largest first. */
+  sortBy: 'mtime' | 'ctime' | 'title' | 'size'
   /**
    * How every task list is arranged — the calendar rail, the phone's Tasks
    * tab and a Tag Folder that gathers tasks. One setting rather than one per
@@ -479,6 +490,17 @@ export interface AppSettings {
   collapseTags: boolean
   deviceId: string
   deviceName: string
+  /**
+   * Minutes without input, in any window, before an unlocked vault locks
+   * itself (docs/encryption.md §6). 0 never locks. Per device, like the rest
+   * of what this device is trusted with.
+   */
+  autoLockMinutes: number
+  /**
+   * Keep the vault's keys in this browser's storage, so a reload does not ask
+   * for the password. Off unless somebody turns it on.
+   */
+  stayUnlocked: boolean
 }
 
 export const BACKSTAGE = 'backstage'

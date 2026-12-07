@@ -549,6 +549,12 @@ export interface Provenance {
   /** Pinned, resolved, and still not sent — the limit or the budget ran out. */
   pinsSkipped?: number
   /**
+   * Encrypted notes that were sent as their properties alone: `locked` while
+   * the vault was locked, `notAllowed` while decrypted text may not be sent to
+   * AI on this device (docs/encryption.md §7).
+   */
+  encryptedWithheld?: { locked: number; notAllowed: number }
+  /**
    * Cited by the answer, not among the notes sent — but a note by that name
    * does exist. A link that goes somewhere, about something the model never
    * read.
@@ -614,6 +620,18 @@ export function provenanceCallout(p: Provenance): string {
   if (notFound.length) {
     lines.push(
       `> Cited but no such note: ${notFound.map((t) => `“${t}”`).join(', ')} — the name was invented.`,
+    )
+  }
+  const locked = p.encryptedWithheld?.locked ?? 0
+  const notAllowed = p.encryptedWithheld?.notAllowed ?? 0
+  if (locked) {
+    lines.push(
+      `> ${locked} encrypted ${locked === 1 ? 'note was' : 'notes were'} left out but for ${locked === 1 ? 'its' : 'their'} properties — unlock the vault to include ${locked === 1 ? 'it' : 'them'}.`,
+    )
+  }
+  if (notAllowed) {
+    lines.push(
+      `> ${notAllowed} encrypted ${notAllowed === 1 ? 'note was' : 'notes were'} sent as properties only — Settings → AI can allow sending decrypted text.`,
     )
   }
   if (p.dropped > 0) {

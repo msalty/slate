@@ -140,3 +140,51 @@ it('still highlights and underlines what is meant to be', () => {
     view.destroy()
   }
 })
+
+/*
+ * Every decoration the preview drew was atomic, the colouring marks included,
+ * so a link's name and a tag were one character each to the caret: the arrows
+ * jumped the whole word and Backspace at its end took all of it. Fixing a typo
+ * in `[[2026 December Expensse]]` meant typing the link again from nothing.
+ * Only what is not on screen as letters — hidden markup, widgets — is a unit.
+ */
+it('lets a link name and a tag be edited a letter at a time', async () => {
+  const { deleteCharBackward, cursorCharLeft } = await import('@codemirror/commands')
+  const doc = 'Rent is in [[2026 December Expensse]] for now\nTagged #expensse here\n'
+  const view = new EditorView({ state: createEditorState({
+    doc, path: 'note.md', mode: 'rich', fontSize: 16, editable: true, onChange: () => {},
+  }) })
+  try {
+    const nameEnd = doc.indexOf(']]')
+    view.dispatch({ selection: { anchor: nameEnd } })
+    cursorCharLeft(view)
+    expect(view.state.selection.main.head).toBe(nameEnd - 1)
+
+    view.dispatch({ selection: { anchor: nameEnd } })
+    deleteCharBackward(view)
+    expect(view.state.doc.line(1).text).toBe('Rent is in [[2026 December Expenss]] for now')
+
+    const tagEnd = view.state.doc.toString().indexOf(' here')
+    view.dispatch({ selection: { anchor: tagEnd } })
+    deleteCharBackward(view)
+    expect(view.state.doc.line(2).text).toBe('Tagged #expenss here')
+  } finally {
+    view.destroy()
+  }
+})
+
+it('still treats the brackets it hides as one unit', async () => {
+  const { deleteCharBackward } = await import('@codemirror/commands')
+  const doc = 'See [[Budget]] now\n'
+  const view = new EditorView({ state: createEditorState({
+    doc, path: 'note.md', mode: 'rich', fontSize: 16, editable: true, onChange: () => {},
+  }) })
+  try {
+    // Unfocused, so the link is drawn and its `]]` is hidden: one press takes both.
+    view.dispatch({ selection: { anchor: doc.indexOf(' now') } })
+    deleteCharBackward(view)
+    expect(view.state.doc.line(1).text).toBe('See [[Budget now')
+  } finally {
+    view.destroy()
+  }
+})

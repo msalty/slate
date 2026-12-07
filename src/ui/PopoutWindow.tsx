@@ -14,6 +14,10 @@
  * the app itself is open.
  */
 
+import { EncryptionDialog } from './EncryptionDialog'
+import { ConfirmDialog } from './ConfirmDialog'
+import { openSecretMenu } from './encryptionUi'
+import type { SecretMenuRequest } from '../editor/secrets'
 import { useEffect } from 'preact/hooks'
 import { EditorPane, newNoteInFolder } from './EditorPane'
 import { ContextMenu } from './Menu'
@@ -146,6 +150,8 @@ export function PopoutWindow() {
       handleUriClick((e as CustomEvent<Parameters<typeof handleUriClick>[0]>).detail)
     }
     const onLinkDialog = () => editLinkAtCaret()
+    // An inline secret's chip: reveal, copy, edit, decrypt.
+    const onSecret = (e: Event) => openSecretMenu((e as CustomEvent<SecretMenuRequest>).detail)
     const onDue = (e: Event) => {
       const { x, y, pos, current } = (
         e as CustomEvent<{ x: number; y: number; pos: number; current?: number }>
@@ -166,6 +172,7 @@ export function PopoutWindow() {
     addEventListener('slate:uri', onUri)
     addEventListener('slate:link-dialog', onLinkDialog)
     addEventListener('slate:due', onDue)
+    addEventListener('slate:secret', onSecret)
     addEventListener('slate:table-band', onTableBandRequest)
     return () => {
       removeEventListener('slate:properties', onProperties)
@@ -175,6 +182,7 @@ export function PopoutWindow() {
       removeEventListener('slate:uri', onUri)
       removeEventListener('slate:link-dialog', onLinkDialog)
       removeEventListener('slate:due', onDue)
+      removeEventListener('slate:secret', onSecret)
       removeEventListener('slate:table-band', onTableBandRequest)
     }
   }, [])
@@ -196,6 +204,8 @@ export function PopoutWindow() {
       <LinkDialog />
       <FilePicker />
       <PromptDialog />
+      <EncryptionDialog />
+      <ConfirmDialog />
       <Lightbox />
       <ContextMenu />
       <Toaster />

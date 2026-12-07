@@ -13,6 +13,11 @@ import { LinkDialog } from './LinkDialog'
 import { FilePicker } from './FilePicker'
 import { NotePicker } from './NotePicker'
 import { PromptDialog } from './PromptDialog'
+import { openSecretMenu } from './encryptionUi'
+import type { SecretMenuRequest } from '../editor/secrets'
+import { EncryptionDialog } from './EncryptionDialog'
+import { VaultLock } from './VaultLock'
+import { lastLock } from '../core/encryption'
 import { ConfirmDialog } from './ConfirmDialog'
 import { escapeClaimed, modalOpen } from './modal'
 import { NewEventDialog } from './NewEventDialog'
@@ -140,6 +145,23 @@ export function App() {
     resumePopouts()
   }, [])
 
+  /*
+   * The vault locking itself is worth a word: the next encrypted note will ask
+   * for the password, and without this nobody would know why.
+   */
+  useEffect(
+    () =>
+      lastLock.subscribe((lock) => {
+        if (!lock) return
+        if (lock.reason === 'idle') {
+          notify(`Vault locked after ${settings.peek().autoLockMinutes} minutes without use.`)
+        } else if (lock.reason === 'keyring-changed') {
+          notify('This vault’s encryption keys changed on another device. Unlock again to carry on.', 'error')
+        }
+      }),
+    [],
+  )
+
   /* ---- theme ------------------------------------------------------- */
   useEffect(() => {
     const root = document.documentElement
@@ -238,6 +260,8 @@ export function App() {
       )
     }
     const onLinkDialog = () => editLinkAtCaret()
+    // An inline secret's chip: reveal, copy, edit, decrypt.
+    const onSecret = (e: Event) => openSecretMenu((e as CustomEvent<SecretMenuRequest>).detail)
     const onDue = (e: Event) => {
       const { x, y, pos, current } = (
         e as CustomEvent<{ x: number; y: number; pos: number; current?: number }>
@@ -257,6 +281,7 @@ export function App() {
     addEventListener('slate:uri', onUri)
     addEventListener('slate:link-dialog', onLinkDialog)
     addEventListener('slate:due', onDue)
+    addEventListener('slate:secret', onSecret)
     addEventListener('slate:table-band', onTableBandRequest)
     return () => {
       removeEventListener('slate:properties', onProperties)
@@ -266,6 +291,7 @@ export function App() {
       removeEventListener('slate:uri', onUri)
       removeEventListener('slate:link-dialog', onLinkDialog)
       removeEventListener('slate:due', onDue)
+      removeEventListener('slate:secret', onSecret)
       removeEventListener('slate:table-band', onTableBandRequest)
     }
   }, [])
@@ -498,6 +524,7 @@ export function App() {
             <div class="pane-head">
               <VaultSwitcher />
               <span class="spacer" />
+              <VaultLock />
               <button
                 class="icon-btn"
                 onClick={() => (settingsOpen.value = true)}
@@ -637,6 +664,7 @@ export function App() {
       <FilePicker />
       <NotePicker />
       <PromptDialog />
+      <EncryptionDialog />
       <ConfirmDialog />
       <NewEventDialog />
       <Lightbox />
