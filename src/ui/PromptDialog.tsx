@@ -22,21 +22,33 @@ interface Draft {
   onSubmit: (value: string) => void | Promise<void>
 }
 
-const draft = signal<Draft | null>(null)
+/** A prompt as opened: numbered, so each one gets a field of its own. */
+type Opened = Draft & { id: number }
+
+const draft = signal<Opened | null>(null)
+let opened = 0
 
 export function openPrompt(d: Draft) {
-  draft.value = d
+  draft.value = { ...d, id: ++opened }
 }
 
 export function PromptDialog() {
   const d = draft.value
-  const { isTop, root } = useModalLayer(!!d)
-  const [value, setValue] = useState('')
+  /*
+   * A fresh field for every prompt, keyed by the prompt itself. The dialog
+   * stays mounted, and its field used to be set to the new prompt's value by
+   * an effect, after the first paint: the last prompt's text showed for a
+   * frame, and anything typed in that frame was wiped when the effect caught up.
+   */
+  return d ? <Prompt key={d.id} d={d} /> : null
+}
+
+function Prompt({ d }: { d: Opened }) {
+  const { isTop, root } = useModalLayer(true)
+  const [value, setValue] = useState(d.value)
   const ref = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    if (!d) return
-    setValue(d.value)
     requestAnimationFrame(() => {
       const el = ref.current
       if (!el) return
@@ -52,11 +64,9 @@ export function PromptDialog() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isTop() && claimEscape(e)) draft.value = null
     }
-    if (d) addEventListener('keydown', onKey)
+    addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
   }, [d])
-
-  if (!d) return null
 
   const close = () => (draft.value = null)
   const submit = () => {

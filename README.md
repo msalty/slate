@@ -19,8 +19,8 @@ npm install
 npm run dev            # http://localhost:5173
 npm run build          # typecheck + production build into dist/
 npm run preview        # serve the production build
-npm test               # 1412 unit, two-device sync and folder round-trip tests
-node scripts/smoke.mjs # 869-check browser smoke test against dist/
+npm test               # 1757 unit, two-device sync and folder round-trip tests
+node scripts/smoke.mjs # 896-check browser smoke test against dist/
 node scripts/encryption-smoke.mjs # encryption, end to end, in the browser
 ```
 
@@ -3188,8 +3188,8 @@ and that is a better argument for the rail than the outline ever was.
 ## Testing
 
 ```bash
-npm test                # 1412 unit + two-device sync + folder round-trip tests
-node scripts/smoke.mjs  # 869 checks in headless Chromium against dist/
+npm test                # 1757 unit + two-device sync + folder round-trip tests
+node scripts/smoke.mjs  # 896 checks in headless Chromium against dist/
 node scripts/encryption-smoke.mjs  # encryption, end to end, from an empty vault
 node scripts/shots.mjs  # regenerate screenshots/
 ```
@@ -3322,3 +3322,13 @@ If Chromium isn't on the default path:
 ```bash
 CHROMIUM_PATH=/path/to/chrome node scripts/smoke.mjs
 ```
+
+To run several at once — a flaky check shows itself far sooner across four
+parallel runs than across four in a row — give each its own port and its own
+folder for screenshots, so none of them writes over `screenshots/`:
+
+```bash
+for i in 1 2 3 4; do SMOKE_PORT=418$i SMOKE_SHOTS=/tmp/smoke$i node scripts/smoke.mjs > /tmp/smoke$i.log & done; wait
+```
+
+`SMOKE_DIST` points it at a build other than `dist/`.

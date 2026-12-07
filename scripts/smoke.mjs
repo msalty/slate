@@ -15,9 +15,11 @@ import { readFile, mkdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { extname, join, resolve } from 'node:path'
 
-const DIST = resolve('dist')
-const SHOTS = resolve('screenshots')
-const PORT = 4178
+// Overridable so several runs can go at once — a flaky check shows itself
+// far sooner across four parallel runs than across four in a row.
+const DIST = process.env.SMOKE_DIST || resolve('dist')
+const SHOTS = process.env.SMOKE_SHOTS || resolve('screenshots')
+const PORT = Number(process.env.SMOKE_PORT) || 4178
 
 /*
  * Deliberately served from a SUBDIRECTORY, not the root.
@@ -195,22 +197,31 @@ page.on('pageerror', (e) => consoleErrors.push(`pageerror: ${e.message}`))
  * answering a click aimed at those instead.
  */
 /**
+ * The day the run started, which every day offset below counts from.
+ *
+ * Not "now" at the moment each is asked for: a fixture dated two days ago and
+ * the check that looks for it on the calendar are minutes apart, and a run that
+ * crossed midnight in between put them on different days and failed both.
+ */
+const RUN_DAY = new Date()
+const runDay = (offset) => {
+  const d = new Date(RUN_DAY)
+  d.setDate(d.getDate() + offset)
+  return d
+}
+
+/**
  * A date as the app writes it into a task line: local, not UTC, so a run near
  * midnight in a western timezone does not date "today" as tomorrow.
  */
 const isoDay = (offset = 0) => {
-  const d = new Date()
-  d.setDate(d.getDate() + offset)
+  const d = runDay(offset)
   const p = (n) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
 /** The calendar cell for a day, addressed by the label it announces. */
-const calCell = (offset = 0) => {
-  const d = new Date()
-  d.setDate(d.getDate() + offset)
-  return page.locator(`.cal-day[aria-label^="${d.toDateString()}"]`)
-}
+const calCell = (offset = 0) => page.locator(`.cal-day[aria-label^="${runDay(offset).toDateString()}"]`)
 
 /*
  * The same cell, brought into view first. A month grid runs from the Sunday
@@ -1652,8 +1663,21 @@ try {
     await page.locator('.cm-line').first().click()
     await page.keyboard.press('Control+End')
     const beforeWiki = await page.locator('.cm-content').innerText()
-    await page.keyboard.type('\nPacking List\n')
+    /*
+     * The line to select goes in as one insertion, and the caret is then put
+     * after it by a key the editor answers itself. Typed key by key at
+     * Playwright's pace — a millisecond or two apart, in a page still busy
+     * from the answer that just streamed — Chrome now and then reports the
+     * caret *before* the character it has just inserted, CodeMirror believes
+     * it, and the rest of the line lands in front: "acking List" with the "P"
+     * on the line below, and ⌘⇧K wrapping a word nobody typed. Logged at the
+     * transaction level, the slip is in that one keystroke's own change, with
+     * nothing else writing; it goes away at a typist's pace. What this checks
+     * is the shortcut, not the keyboard, so it is set up so it cannot happen.
+     */
+    await page.keyboard.insertText('\nPacking List\n')
     await page.waitForTimeout(300)
+    await page.keyboard.press('Control+End')
     await page.keyboard.press('ArrowUp')
     await page.keyboard.press('Home')
     await page.keyboard.press('Shift+End')
@@ -1690,7 +1714,10 @@ try {
      */
     await page.locator('.cm-line').first().click()
     await page.keyboard.press('Control+Home')
-    await page.keyboard.type('---\nsecret_key: do-not-send-this\n---\n')
+    // One insertion, for the reason given at ⌘⇧K above: typed, one character
+    // out of place breaks a `---` line, the block stops being frontmatter, and
+    // the check fails on text that is, correctly, sent as part of the body.
+    await page.keyboard.insertText('---\nsecret_key: do-not-send-this\n---\n')
     await page.waitForTimeout(900)
 
     llm.replyFor = (body) =>
@@ -1876,11 +1903,7 @@ try {
    * month — when the first day that is not today is tomorrow — took the offer
    * they look for.
    */
-  const soonDays = [0, 1, 2, 3].map((n) => {
-    const d = new Date()
-    d.setDate(d.getDate() + n)
-    return d.toDateString()
-  })
+  const soonDays = [0, 1, 2, 3].map((n) => runDay(n).toDateString())
   const otherLabel = await page
     .locator('.cal-day[data-outside="0"][data-today="0"]')
     .filter({ hasNot: page.locator('.cal-dot') })
@@ -5670,8 +5693,17 @@ try {
     check('and nothing has been written yet', (await opfsPaths()).length === 0)
 
     await page.click('.dialog .btn-primary:has-text("Connect this folder")')
-    // Wait for the first sweep to finish rather than for a fixed moment: how
-    // long it takes to write the vault out depends on how big the vault is.
+    /*
+     * Wait for the first sweep to finish rather than for a fixed moment: how
+     * long it takes to write the vault out depends on how big the vault is.
+     * Connecting only returns once that sweep has, and the preview goes then.
+     * The row is not the signal: it says "In sync with" from the moment the
+     * folder is attached, a beat before the sweep gets as far as "Syncing",
+     * and a loaded machine reads it in that beat and finds nothing written.
+     */
+    await page
+      .locator('.callout:has-text("what connecting would do")')
+      .waitFor({ state: 'detached', timeout: 30000 })
     await page.waitForSelector('.folder-row:has-text("In sync with"), .folder-row:has-text("failed")', {
       timeout: 20000,
     })
@@ -6856,15 +6888,17 @@ try {
    */
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.waitForTimeout(400)
-  await page.evaluate(async () => {
-    const iso = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10)
+  // Dated here rather than in the page, and in local time: a UTC date is
+  // tomorrow's for an evening west of Greenwich, which moved this task off the
+  // day the calendar checks below look for it on.
+  await page.evaluate(async (tilesDue) => {
     const text = [
       '# Kitchen',
       '',
       '#home',
       '',
       '- [ ] Fix the dripping tap',
-      `- [ ] Order the tiles 📅 ${iso(-2)}`,
+      `- [ ] Order the tiles 📅 ${tilesDue}`,
       '- [x] Measure the worktop',
       '- [ ] Ring the plumber #urgent',
       '',
@@ -6881,7 +6915,7 @@ try {
       dirty: true, dirtyFlag: 1, sync: {},
     })
     await new Promise((res) => { tx.oncomplete = res })
-  })
+  }, isoDay(-2))
   await page.reload({ waitUntil: 'networkidle' })
   await page.waitForSelector('.note-row')
   await page.waitForTimeout(400)
@@ -7735,8 +7769,7 @@ try {
    * it lands on the same day wherever the suite runs.
    */
   function zonedNoon(offset) {
-    const d = new Date()
-    d.setDate(d.getDate() + offset)
+    const d = runDay(offset)
     d.setHours(12, 0, 0, 0)
     const local = -d.getTimezoneOffset()
     const zone = ['Asia/Tokyo', 'America/New_York'].find((z) => {
