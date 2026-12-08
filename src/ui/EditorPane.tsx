@@ -77,6 +77,7 @@ import { debounce, longDateTime } from '../core/util'
 import {
   IconCamera,
   IconCheck,
+  IconChevronDown,
   IconChevronLeft,
   IconCode,
   IconDots,
@@ -96,7 +97,8 @@ import {
   IconUpload,
 } from './Icons'
 import { printNote, registerLiveBuffer } from './printNote'
-import { openMenu, type MenuItem } from './Menu'
+import { openMenu, openMenuClass, type MenuItem } from './Menu'
+import { openWhereMenu, WHERE_MENU } from './whereMenu'
 import { NoteNav } from './NoteNav'
 import { hasCamera, hasPhotoLibrary, pickAndInsert } from '../editor/pickImage'
 import { openFilePicker } from './pickFile'
@@ -185,8 +187,12 @@ export function EditorPane() {
     [],
   )
   const [scrolled, setScrolled] = useState(false)
+  /** The title as typed, while it is being typed — what the title's width follows. */
+  const [titleDraft, setTitleDraft] = useState<string | undefined>(undefined)
   const navTarget = noteNavigation.value
   const path = activePath.value
+  // A different note, or this one renamed from elsewhere: nothing typed is pending.
+  useEffect(() => setTitleDraft(undefined), [path, path && getEntry(path)?.title])
   const compact = layoutMode.value === 'compact'
   /*
    * This note has been handed to a window of its own. The pane keeps the note
@@ -805,14 +811,39 @@ export function EditorPane() {
             {trashTitle(path)}
           </span>
         ) : (
+        /*
+         * The title sized to its own text rather than to the room in the bar,
+         * so the chevron after it sits after the words and not at the far end
+         * of an empty field. The mirror is what gives the width: it holds the
+         * same text in the same cell of a grid, invisibly, so the field grows
+         * and shrinks as it is typed into and gives way with an ellipsis when
+         * the bar is too narrow — always before the chevron does.
+         */
+        <span
+          class="editor-title"
+          data-open={openMenuClass.value === WHERE_MENU ? '1' : undefined}
+        >
+        <span class="editor-title-fit">
+        <span class="editor-title-mirror" aria-hidden="true">
+          {titleDraft ?? entry.title}
+        </span>
         <input
           class="editor-title-input"
-          value={entry.title}
+          // The draft while there is one: anything that re-renders the header
+          // mid-word would otherwise put the saved name back under the caret.
+          value={titleDraft ?? entry.title}
+          size={1}
           aria-label="Note title"
+          onInput={(e) => setTitleDraft((e.target as HTMLInputElement).value)}
           onBlur={(e) => {
             const el = e.target as HTMLInputElement
             const next = el.value.trim()
-            if (!next || next === entry.title) return
+            if (!next || next === entry.title) {
+              // Emptied and left: the name it had, not a blank field.
+              el.value = entry.title
+              setTitleDraft(undefined)
+              return
+            }
             flush()
             const rename = async () => {
               const p = await renameNote(path, next)
@@ -833,17 +864,47 @@ export function EditorPane() {
             beforeRename(
               `“${entry.title}”`,
               () => void rename(),
-              () => (el.value = entry.title),
+              () => {
+                el.value = entry.title
+                setTitleDraft(undefined)
+              },
             )
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
             if (e.key === 'Escape') {
               ;(e.target as HTMLInputElement).value = entry.title
+              setTitleDraft(undefined)
               ;(e.target as HTMLInputElement).blur()
             }
           }}
         />
+        </span>
+        {/*
+          * Where the note is: hidden until the title is pointed at or has the
+          * keyboard, so the bar looks as it always has until it is asked. Not
+          * on a phone, which has nothing to point with and keeps its header to
+          * the way back, nor in a popped-out window, which has no list or
+          * sidebar for the folders in it to open in.
+          */}
+        {!compact && !detached && (
+          <button
+            class="editor-where"
+            aria-label="Where this note is"
+            aria-haspopup="menu"
+            title="Where this note is"
+            // Leaves the keyboard where it was — in the title, if it was being
+            // renamed — rather than taking it for a button about to be covered.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              const r = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect()
+              openWhereMenu({ clientX: r.left, clientY: r.bottom + 4 }, entry.folder)
+            }}
+          >
+            <IconChevronDown size={12} />
+          </button>
+        )}
+        </span>
         )}
         <span class="spacer" />
         {/*

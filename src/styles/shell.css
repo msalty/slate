@@ -773,6 +773,10 @@
   display: flex;
   color: var(--text-faint);
 }
+/* A row that is the answer, among rows that are context for it. */
+.menu-strong {
+  font-weight: 600;
+}
 /* A toggle that is on, drawn the way the same control looks as a button. */
 .menu-item[data-checked='1'] {
   color: var(--accent);

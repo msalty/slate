@@ -420,6 +420,20 @@ textarea {
   color: var(--text);
   font-weight: 500;
 }
+/*
+ * "Show in sidebar" from the menu beside a note's title: the folder lights up
+ * and fades back to whatever it was, selected or not. Runs as long as FLASH_MS
+ * in whereMenu.tsx, which is when the attribute comes off again.
+ */
+.side-row[data-flash='1'] {
+  animation: side-flash 1.6s ease-out;
+}
+@keyframes side-flash {
+  0%,
+  40% {
+    background: color-mix(in srgb, var(--accent) 34%, transparent);
+  }
+}
 .side-row .side-icon {
   color: var(--accent);
   flex: 0 0 auto;
@@ -972,6 +986,74 @@ body.resizing .pane-resizer::after {
 .editor-title-input:hover,
 .editor-title-input:focus {
   background: var(--surface-2);
+}
+/*
+ * The title and the chevron after it, as one thing to point at — see the
+ * comments where they are drawn in EditorPane.tsx and whereMenu.tsx.
+ *
+ * The title takes the width of its own text, from the mirror under it in the
+ * same grid cell, and gives way first when the bar is narrow: the chevron is
+ * never the part that is cut off. The field's own `size` is 1, so its idea of
+ * a natural width does not hold a short title open to twenty characters.
+ */
+.editor-title {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  border-radius: 6px;
+}
+.editor-title:hover,
+.editor-title:focus-within,
+.editor-title[data-open='1'] {
+  background: var(--surface-2);
+}
+.editor-title-fit {
+  display: grid;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.editor-title-fit > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.editor-title-mirror {
+  visibility: hidden;
+  overflow: hidden;
+  white-space: pre;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 4px 6px;
+}
+.editor-title .editor-title-input,
+.editor-title .editor-title-input:hover,
+.editor-title .editor-title-input:focus {
+  width: 100%;
+  text-overflow: ellipsis;
+  background: none;
+}
+.editor-where {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 22px;
+  margin-right: 3px;
+  border-radius: 5px;
+  color: var(--text-faint);
+  visibility: hidden;
+}
+.editor-title:hover .editor-where,
+.editor-title:focus-within .editor-where,
+.editor-title[data-open='1'] .editor-where {
+  visibility: visible;
+}
+.editor-where:hover,
+.editor-where:focus-visible,
+.editor-title[data-open='1'] .editor-where {
+  background: var(--row-hover);
+  color: var(--text);
 }
 .editor-body {
   flex: 1 1 auto;
