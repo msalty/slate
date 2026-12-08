@@ -303,6 +303,13 @@ export function previewExtensions(mode: EditorMode): Extension {
      */
     calloutFoldField,
     linkClicks,
+    /*
+     * Frontmatter is not eight lines of YAML at the top of a page in either
+     * rendered mode. Rich text hides the block and edits it from the
+     * properties panel the note's date opens (ui/Properties.tsx); live
+     * preview shows a list of the properties until the caret goes into it.
+     */
+    frontmatterField,
   ]
   return mode === 'rich'
     ? [
@@ -315,12 +322,6 @@ export function previewExtensions(mode: EditorMode): Extension {
          */
         hiddenHeadAtoms,
         caretOutOfPrefixes,
-        /*
-         * Frontmatter is a form in rich text, not eight lines of YAML at the
-         * top of the page: the block is hidden here and edited from the
-         * properties panel the note's date opens. See ui/Properties.tsx.
-         */
-        frontmatterField,
         /*
          * What is copied out of rich text is what rich text shows: a
          * `$(property)` in the selection lands on the clipboard as its value.

@@ -15,8 +15,15 @@
  *
  * Nothing here is persisted. A trail belongs to a window and a sitting, the same
  * way a browser's does; a popped-out note keeps its own, being its own window.
+ *
+ * Like a browser's, the trail remembers where on the page you were. Each step
+ * on it carries the scroll position the note had when you left it, and the
+ * arrows put you back there rather than at the top: going back to the note you
+ * were reading means going back to the paragraph you were reading. Opening a
+ * note any other way is a fresh visit and starts at the top, as a link does.
  */
 
+import type { StateEffect } from '@codemirror/state'
 import { computed, effect, signal } from '@preact/signals'
 import { getEntry, revision } from '../core/vault'
 import { activePath, openNote } from './state'
@@ -27,8 +34,64 @@ import { activePath, openNote } from './state'
  */
 const MAX = 50
 
-const back = signal<readonly string[]>([])
-const forward = signal<readonly string[]>([])
+/**
+ * Where a note was scrolled to when it was left.
+ *
+ * The scroll is CodeMirror's own snapshot — a line and how far above the top of
+ * the pane it was — rather than a pixel offset, because the pixels are not
+ * stable: a note opens with estimated line heights and settles into its real
+ * ones as rich text is drawn, and a raw `scrollTop` lands somewhere else every
+ * time. `parsedTo` is how far down the note was on screen, which is how much
+ * markdown has to be parsed before the jump for the lines above it to have
+ * their real heights. Opaque here; the editor pane makes it and reads it.
+ */
+export interface ScrollSpot {
+  effect: StateEffect<unknown>
+  parsedTo: number
+}
+
+/** A place on the trail: a note, and where in it you were. */
+interface Stop {
+  path: string
+  spot?: ScrollSpot
+}
+
+const back = signal<readonly Stop[]>([])
+const forward = signal<readonly Stop[]>([])
+
+/**
+ * Asks the editor pane where it has a note scrolled to — undefined when it is
+ * not showing that note. Registered by the pane, as the live buffer is for
+ * printing, so this file needs nothing from the editor but the answer.
+ */
+let readScroll: ((path: string) => ScrollSpot | undefined) | undefined
+
+export function registerScrollReader(read: (path: string) => ScrollSpot | undefined): () => void {
+  readScroll = read
+  return () => {
+    if (readScroll === read) readScroll = undefined
+  }
+}
+
+/** The note being left, and where it was scrolled to as it was left. */
+const stopAt = (path: string): Stop => ({ path, spot: readScroll?.(path) })
+
+/**
+ * The scroll the arrows owe the note they are opening, until the pane takes it.
+ * Held by path for the same reason `jumping` is: whatever happens between the
+ * step and the pane building the note, a spot only ever lands on its own note.
+ */
+let restore: { path: string; spot: ScrollSpot } | undefined
+
+/**
+ * Where to put the note the pane is about to show, if the arrows brought you
+ * to it. Taken once: asking consumes the answer, whatever note it was for.
+ */
+export function takeScrollRestore(path: string): ScrollSpot | undefined {
+  const r = restore
+  restore = undefined
+  return r && r.path === path ? r.spot : undefined
+}
 
 /** The note being shown, as far as the trail is concerned. */
 let current: string | undefined
@@ -57,8 +120,10 @@ effect(() => {
     current = p
     return
   }
+  // A fresh visit: nothing to put back, whatever an earlier step left unclaimed.
+  restore = undefined
   if (current !== undefined) {
-    back.value = [...back.value, current].slice(-MAX)
+    back.value = [...back.value, stopAt(current)].slice(-MAX)
     // Going somewhere new abandons the branch you had gone forward into,
     // exactly as it does in a browser.
     forward.value = []
@@ -74,8 +139,8 @@ effect(() => {
  * note's every move, the stale ones are simply skipped over on the way past —
  * which is also what keeps a button from offering a note that is not there.
  */
-function liveTop(stack: readonly string[]): string | undefined {
-  for (let i = stack.length - 1; i >= 0; i--) if (getEntry(stack[i])) return stack[i]
+function liveTop(stack: readonly Stop[]): string | undefined {
+  for (let i = stack.length - 1; i >= 0; i--) if (getEntry(stack[i].path)) return stack[i].path
   return undefined
 }
 
@@ -93,12 +158,13 @@ export const forwardTarget = computed(() => {
 function step(from: typeof back, to: typeof forward) {
   const stack = [...from.value]
   while (stack.length) {
-    const p = stack.pop()!
+    const { path: p, spot } = stack.pop()!
     if (!getEntry(p)) continue
     from.value = stack
     // The note being left joins the other stack, so the two arrows are each
     // other's undo. A note that has since gone is not worth going back to.
-    if (current !== undefined && getEntry(current)) to.value = [...to.value, current].slice(-MAX)
+    if (current !== undefined && getEntry(current)) to.value = [...to.value, stopAt(current)].slice(-MAX)
+    restore = spot ? { path: p, spot } : undefined
     jumping = p
     openNote(p)
     return

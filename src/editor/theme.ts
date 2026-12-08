@@ -542,11 +542,42 @@ export const editorTheme = EditorView.theme({
     borderRadius: '8px 8px 0 0',
     paddingTop: '7px',
   },
+  /*
+   * The gap under the block is a transparent border, since a line may not have
+   * a margin. The background stops at the padding, and a rounded corner's
+   * inner curve is its radius less the border — so a plain 8px came out
+   * square. 8px across and 8px + the border down leaves 8px of curve inside.
+   */
   '.cm-line.cm-frontmatter-last': {
-    borderRadius: '0 0 8px 8px',
+    borderBottomLeftRadius: '8px 22px',
+    borderBottomRightRadius: '8px 22px',
     paddingBottom: '7px',
     borderBottom: '14px solid transparent',
   },
+  // The fences are the edges of the block, not properties: fainter still.
+  '.cm-line.cm-frontmatter-first, .cm-line.cm-frontmatter-last': {
+    color: 'color-mix(in srgb, var(--text-faint) 60%, transparent)',
+  },
+  /*
+   * The same properties while the caret is elsewhere (PropertiesWidget): keys
+   * and values in the note's own type, ruled off from the note, no box. In
+   * em, so they follow the editor's text size.
+   */
+  '.cm-props': {
+    display: 'grid',
+    gridTemplateColumns: 'max-content minmax(0, 1fr)',
+    columnGap: '22px',
+    rowGap: '4px',
+    padding: '2px 0 12px',
+    marginBottom: '2px',
+    borderBottom: '1px solid var(--border)',
+    fontSize: '0.82em',
+    lineHeight: '1.5',
+    cursor: 'text',
+  },
+  '.cm-props-row': { display: 'contents' },
+  '.cm-props-key': { color: 'var(--text-faint)' },
+  '.cm-props-value': { color: 'var(--text-muted)', overflowWrap: 'anywhere' },
 
   /* --- inline styles markdown has no node for ------------------------ */
   '.cm-underline': { textDecoration: 'underline', textUnderlineOffset: '2px' },

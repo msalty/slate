@@ -112,8 +112,12 @@ const TAP_MS = 600
 const SELF_HANDLED =
   '.cm-task-checkbox, .cm-embed, .cm-code-copy, .cm-due-chip, .cm-callout-fold, .cm-note-footer'
 
-/** A table is content, not a control — but it places its own caret. */
-const TABLE = '.cm-table-wrap'
+/**
+ * Content, not a control — but it places its own caret, better aimed than a
+ * coordinate on a block the caret cannot enter: a table on the cell that was
+ * touched, the properties list on the property (see PropertiesWidget).
+ */
+const OWN_CARET = '.cm-table-wrap, .cm-props'
 
 function closest(target: EventTarget | null, selector: string): boolean {
   return !!(target as HTMLElement | null)?.closest?.(selector)
@@ -167,11 +171,10 @@ export function installTapToEdit(
     if (Date.now() - start.at > TAP_MS) return
     if (linkElementAt(e.target) || closest(e.target, SELF_HANDLED)) return
     /*
-     * A table has already answered this same press by putting the caret on the
-     * row that was touched, which is better aimed than a coordinate on a block
-     * the caret cannot enter. Keep it.
+     * A table, or the properties list, has already answered this same press
+     * by putting the caret where it was touched. Keep it.
      */
-    begin({ x: e.clientX, y: e.clientY }, closest(e.target, TABLE))
+    begin({ x: e.clientX, y: e.clientY }, closest(e.target, OWN_CARET))
   }
 
   view.dom.addEventListener('pointerdown', onDown)

@@ -276,6 +276,11 @@ export function toggleSidebar() {
   }
 }
 
+/** Bring the sidebar up if it is not showing; leave it alone if it is. */
+export function revealSidebar() {
+  if (sidebarState.peek() === 'hidden') toggleSidebar()
+}
+
 export function toggleRail() {
   if (railMayBeInline.value) {
     animatePanels()

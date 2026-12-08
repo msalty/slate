@@ -37,9 +37,13 @@ describe('the frontmatter block in rich text', () => {
     expect(withFm.slice(to)).toBe('\n\n# Trip\n\nBody\n')
   })
 
-  it('hides nothing in the modes that show the file', () => {
-    expect(ranges(withFm, 'live')).toEqual([])
+  it('hides nothing in source mode, which shows the file', () => {
     expect(ranges(withFm, 'source')).toEqual([])
+  })
+
+  it('stands the same lines in for a list in live preview, until the caret goes in', () => {
+    // The list itself, and the caret going in and out, are properties.test.ts.
+    expect(ranges(withFm, 'live')).toEqual([[0, withFm.indexOf('\n\n# Trip')]])
   })
 
   it('has nothing to hide in a note without frontmatter', () => {
