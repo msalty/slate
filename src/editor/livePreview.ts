@@ -47,6 +47,8 @@ import {
   DueChipWidget,
   EmbedWidget,
   HrWidget,
+  PropertiesWidget,
+  type PropertyRow,
   TableWidget,
   VarWidget,
   isDelimiterRow,
@@ -359,6 +361,17 @@ function buildDecorations(view: EditorView): DecorationSet {
       to: vTo,
       enter: (node: SyntaxNodeRef) => {
         const name = node.name
+
+        /*
+         * Nothing inside the frontmatter is markdown, whatever the parser
+         * makes of it. Its opening `---` reads as a horizontal rule and was
+         * drawn as one, across the top of the block; its closing `---` reads
+         * as the underline of a setext heading and was hidden as one, leaving
+         * an empty band where the end of the block should be. The lines are
+         * styled above, and the list that stands in for them is the
+         * frontmatter field's.
+         */
+        if (fmEnd >= 0 && node.to <= fmEnd && node.from < fmEnd && name !== 'Document') return false
 
         /*
          * ---- inline secrets ----------------------------------------------
@@ -1418,21 +1431,49 @@ export const fenceField = StateField.define<FenceDecorations>({
 /**
  * Frontmatter, in rich text: not shown at all.
  *
- * The other two modes show the block because they are modes for looking at the
- * file — live preview keeps the syntax of whatever you are editing, and source
- * *is* the file. Rich text is the mode where a note is a page, and a page does
- * not open on eight lines of YAML. The properties are still there and still
- * editable: the date under the title opens a form over them (see
- * ui/Properties.tsx), which is a better editor for a key and a value than a
- * text buffer that will accept anything.
+ * Rich text is the mode where a note is a page, and a page does not open on
+ * eight lines of YAML. The properties are still there and still editable: the
+ * date under the title opens a form over them (see ui/Properties.tsx), which
+ * is a better editor for a key and a value than a text buffer that will
+ * accept anything.
+ *
+ * Frontmatter, in live preview: a list of the properties while the caret is
+ * elsewhere, and the YAML itself once it is in the block — the way live
+ * preview treats every other piece of markup. See PropertiesWidget.
+ *
+ * Source mode shows the file, and has none of this.
  *
  * A block decoration again, and again a StateField for it: a plugin may not
  * supply one, and hiding whole lines is exactly what a block replacement is.
  */
 const hiddenBlock = Decoration.replace({ block: true })
 
+/**
+ * The properties in the order they are written, one row a key, each with the
+ * line it is on — where a press on that row puts the caret.
+ *
+ * The values come from the same parse everything else reads properties with,
+ * so a list is shown as its items rather than as the lines under its key. A
+ * line the parse made nothing of is left out: what the list shows is what the
+ * note's properties are, and the YAML is a press away.
+ */
+function propertyRows(state: EditorState, lines: number[]): PropertyRow[] {
+  const data = frontmatterOf(state, lines)
+  const rows: PropertyRow[] = []
+  const seen = new Set<string>()
+  for (const n of lines.slice(1, -1)) {
+    const m = /^([^\s#:-][^:]*):/.exec(state.doc.line(n).text)
+    if (!m) continue
+    const key = m[1].trim()
+    if (seen.has(key) || !(key in data)) continue
+    seen.add(key)
+    const v = data[key]
+    rows.push({ key, value: Array.isArray(v) ? v.join(', ') : String(v), line: n })
+  }
+  return rows
+}
+
 function buildFrontmatterDecorations(state: EditorState): DecorationSet {
-  if (state.facet(previewMode) !== 'rich') return Decoration.none
   const lines = frontmatterLines(state)
   if (lines.length === 0) return Decoration.none
   const first = state.doc.line(lines[0])
@@ -1444,13 +1485,27 @@ function buildFrontmatterDecorations(state: EditorState): DecorationSet {
    * blank line under the block is enough: that line is somewhere to type.
    */
   if (lines[lines.length - 1] >= state.doc.lines) return Decoration.none
-  return RangeSet.of([hiddenBlock.range(first.from, last.to)])
+  if (state.facet(previewMode) === 'rich')
+    return RangeSet.of([hiddenBlock.range(first.from, last.to)])
+  if (touched(state, first.from, last.to)) return Decoration.none
+  const rows = propertyRows(state, lines)
+  // Nothing in it a list could show — empty, or not YAML at all: as it is.
+  if (!rows.length) return Decoration.none
+  return RangeSet.of([
+    Decoration.replace({ block: true, widget: new PropertiesWidget(rows) }).range(first.from, last.to),
+  ])
 }
 
 export const frontmatterField = StateField.define<DecorationSet>({
   create: buildFrontmatterDecorations,
   update(value, tr) {
-    if (!tr.docChanged && !tr.reconfigured) return value
+    /*
+     * The caret going into the block or out of it changes what is drawn, and
+     * so does the editor gaining or losing focus, which arrives as an effect.
+     * Rebuilding is cheap — the parse is cached — and an unchanged list is the
+     * same widget, so the page does not flicker.
+     */
+    if (!tr.docChanged && !tr.reconfigured && !tr.selection && !tr.effects.length) return value
     return buildFrontmatterDecorations(tr.state)
   },
   provide: (f) => [

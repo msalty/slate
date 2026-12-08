@@ -264,8 +264,11 @@ describe('what it leaves alone', () => {
 
   it('the frontmatter block itself', async () => {
     const view = await editor('Body.\n', 'live')
-    // The block is visible in live preview; nothing in it has been swapped.
-    expect(shown(view)).toContain('first_name: Mike')
+    // Live preview lists the properties; nothing in them has been swapped.
+    const row = [...view.contentDOM.querySelectorAll('.cm-props-row')].find(
+      (r) => r.querySelector('.cm-props-key')?.textContent === 'first_name',
+    )
+    expect(row?.querySelector('.cm-props-value')?.textContent).toBe('Mike')
     expect(vars(view)).toEqual([])
     view.destroy()
   })
