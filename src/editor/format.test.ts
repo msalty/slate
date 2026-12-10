@@ -19,6 +19,7 @@ import {
   toggleInline,
   toggleList,
   toggleQuote,
+  toggleCallout,
 } from './format'
 
 /**
@@ -394,5 +395,63 @@ describe('inspect', () => {
 
   it('reports body for plain prose', () => {
     expect(inspect(st('just writing‸')).block).toBe('body')
+  })
+})
+
+describe('callouts', () => {
+  it('turns the selected lines into the body of a new callout', () => {
+    const s = st('Intro\n\n«First line\nsecond line»\n')
+    expect(out(s, toggleCallout(s))).toBe('Intro\n\n> [!‸note]\n> First line\n> second line\n')
+  })
+
+  it('takes whole lines, even when the selection starts part-way in', () => {
+    const s = st('Some «text» here')
+    expect(text(s, toggleCallout(s))).toBe('> [!note]\n> Some text here')
+  })
+
+  it('starts an empty one on an empty line, with a body line to type into', () => {
+    const s = st('‸')
+    expect(out(s, toggleCallout(s))).toBe('> [!‸note]\n> ')
+  })
+
+  it('keeps a blank line in the selection inside the callout', () => {
+    const s = st('«one\n\ntwo»')
+    expect(text(s, toggleCallout(s))).toBe('> [!note]\n> one\n>\n> two')
+  })
+
+  it('keeps the text below from running on into it', () => {
+    const s = st('«one»\ntwo')
+    expect(text(s, toggleCallout(s))).toBe('> [!note]\n> one\n\ntwo')
+  })
+
+  it('keeps a quote straight above from swallowing the header', () => {
+    const s = st('> quoted\nplain‸')
+    expect(text(s, toggleCallout(s))).toBe('> quoted\n\n> [!note]\n> plain')
+  })
+
+  it('puts a header on a blockquote that is already there', () => {
+    const s = st('> one\n> tw‸o\n')
+    expect(out(s, toggleCallout(s))).toBe('> [!‸note]\n> one\n> two\n')
+  })
+
+  it('undoes a callout from anywhere inside it', () => {
+    const s = st('> [!warning]\n> one\n> tw‸o\n\nafter')
+    expect(text(s, toggleCallout(s))).toBe('one\ntwo\n\nafter')
+  })
+
+  it('keeps the title when it undoes one', () => {
+    const s = st('> [!warning] Friday deploys\n> The window ‸closes.')
+    expect(text(s, toggleCallout(s))).toBe('Friday deploys\nThe window closes.')
+  })
+
+  it('takes away only the quote the callout gave', () => {
+    const s = st('> [!note]\n> > nested‸')
+    expect(text(s, toggleCallout(s))).toBe('> nested')
+  })
+
+  it('is reported as pressed inside a callout, and only there', () => {
+    expect(inspect(st('> [!tip] Title\n> bo‸dy')).callout).toBe(true)
+    expect(inspect(st('> just a quo‸te')).callout).toBe(false)
+    expect(inspect(st('pla‸in')).callout).toBe(false)
   })
 })

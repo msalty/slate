@@ -25,6 +25,7 @@ import {
   applyInline,
   applyList,
   applyQuote,
+  applyCallout,
   formatSnapshot,
 } from '../editor/format'
 import type { EditorView } from '@codemirror/view'
@@ -57,6 +58,7 @@ import {
   IconSparkle,
   IconOutdent,
   IconQuote,
+  IconCallout,
   IconTable,
 } from './Icons'
 
@@ -247,15 +249,25 @@ export function FormatBar({ getView, variant }: FormatBarProps) {
     },
     {
       id: 'quote',
-      aria: 'Block quote',
+      aria: 'Quotes and callouts',
       items: [
         {
           id: 'quote',
           label: 'Block quote',
           hint: 'Block quote (⌘⇧9)',
           glyph: <IconQuote size={18} />,
-          pressed: f.quote,
+          // Inside a callout it is the Callout button that is pressed: that
+          // quote is the callout's, and this one would only strip it line by line.
+          pressed: f.quote && !f.callout,
           run: run(applyQuote),
+        },
+        {
+          id: 'callout',
+          label: 'Callout',
+          hint: 'Callout',
+          glyph: <IconCallout size={18} />,
+          pressed: f.callout,
+          run: run(applyCallout),
         },
       ],
     },
