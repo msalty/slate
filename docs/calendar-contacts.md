@@ -776,6 +776,14 @@ format is a contract with two sides.
 transport and a Python projector — is superseded; a helper for another OS
 would be a separate app writing the same format.*
 
+*Planned: a second helper, `slate-bridge-server`, takes the same engine to a
+Linux container for machines without macOS. It reads iCloud, Fastmail and other
+CalDAV/CardDAV servers, Google and Microsoft 365 over the network, so unlike
+the Mac helper it holds credentials, and it expands recurrence itself where the
+server does not. It writes this format byte for byte as the Mac helper does,
+and §6.2–§6.5 apply to it unchanged; one helper per vault still holds (§9). Its
+plan is `docs/SERVER-PLAN.md` in the helper's repository.*
+
 ```
 macOS Calendar accounts ──EventKit──┐
                                     ├──> records ──project──> <vault>/backstage/calendar/<Account>/
