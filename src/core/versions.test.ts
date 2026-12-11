@@ -118,4 +118,19 @@ describe('pushVersion', () => {
     expect(await db.versionsFor('Note.md')).toHaveLength(1)
     expect(await db.versionsFor('Other.md')).toHaveLength(1)
   })
+
+  it('keeps a version for ninety days, then drops it', async () => {
+    const db = await boot('ttl')
+    await db.pushVersion(edit('autumn', t0))
+
+    // A minute short of ninety days on, the next save still finds it in range.
+    vi.setSystemTime(t0 + 90 * DAY - MINUTE)
+    await db.pushVersion(edit('winter', Date.now()))
+    expect((await db.versionsFor('Note.md')).map((v) => v.text)).toEqual(['winter', 'autumn'])
+
+    // A minute past, and the next save trims it; the newer one stays.
+    vi.setSystemTime(t0 + 90 * DAY + MINUTE)
+    await db.pushVersion(edit('spring', Date.now()))
+    expect((await db.versionsFor('Note.md')).map((v) => v.text)).toEqual(['spring', 'winter'])
+  })
 })
