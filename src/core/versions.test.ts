@@ -8,7 +8,7 @@
  * with it evicts the versions somebody would actually go back to.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Version } from './db'
 
 let seq = 0
@@ -20,6 +20,14 @@ async function boot(name: string) {
 }
 
 const MINUTE = 60_000
+const DAY = 24 * 60 * MINUTE
+
+/**
+ * Where every test's edits start. pushVersion also drops anything past the
+ * ninety-day retention, measured from `Date.now()`, so the clock is pinned a day
+ * after this: otherwise these snapshots age out once the real date moves on.
+ */
+const t0 = Date.parse('2026-09-09T10:00:00Z')
 
 /** A snapshot of `text`, as saveNote would record one. */
 function edit(text: string, at: number): Omit<Version, 'id'> {
@@ -28,12 +36,18 @@ function edit(text: string, at: number): Omit<Version, 'id'> {
 
 beforeEach(() => {
   seq++
+  // Only Date: fake-indexeddb schedules its work on real timers.
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(t0 + DAY)
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe('pushVersion', () => {
   it('keeps one snapshot per burst of typing, and it is the first', async () => {
     const db = await boot('burst')
-    const t0 = Date.parse('2026-09-09T10:00:00Z')
     // Autosave settling every 400ms, for twenty seconds.
     for (let i = 0; i < 50; i++) await db.pushVersion(edit(`draft ${i}`, t0 + i * 400))
 
@@ -45,7 +59,6 @@ describe('pushVersion', () => {
 
   it('starts a new snapshot once the burst is over', async () => {
     const db = await boot('gap')
-    const t0 = Date.parse('2026-09-09T10:00:00Z')
     await db.pushVersion(edit('morning', t0))
     await db.pushVersion(edit('morning, still', t0 + MINUTE))
     await db.pushVersion(edit('afternoon', t0 + 5 * MINUTE))
@@ -60,7 +73,6 @@ describe('pushVersion', () => {
 
   it('so sixty versions span the better part of two hours, not seconds', async () => {
     const db = await boot('span')
-    const t0 = Date.parse('2026-09-09T10:00:00Z')
     // Four hours of on-and-off work: a save every 20 seconds.
     for (let i = 0; i < 720; i++) await db.pushVersion(edit(`v${i}`, t0 + i * 20_000))
 
@@ -73,7 +85,6 @@ describe('pushVersion', () => {
 
   it('never coalesces anything but an ordinary edit', async () => {
     const db = await boot('reasons')
-    const t0 = Date.parse('2026-09-09T10:00:00Z')
     const at = (n: number) => t0 + n * 100
     // All inside one window, and every one of them is a version somebody would
     // go looking for.
@@ -94,7 +105,6 @@ describe('pushVersion', () => {
 
   it('still skips a snapshot identical to the last one', async () => {
     const db = await boot('same')
-    const t0 = Date.parse('2026-09-09T10:00:00Z')
     await db.pushVersion(edit('unchanged', t0))
     await db.pushVersion(edit('unchanged', t0 + 60 * MINUTE))
     expect(await db.versionsFor('Note.md')).toHaveLength(1)
@@ -102,11 +112,25 @@ describe('pushVersion', () => {
 
   it('keeps each note’s history to itself', async () => {
     const db = await boot('paths')
-    const t0 = Date.parse('2026-09-09T10:00:00Z')
     await db.pushVersion(edit('a', t0))
     await db.pushVersion({ ...edit('b', t0 + 100), path: 'Other.md' })
     // Close in time, but a different note, so not the same burst.
     expect(await db.versionsFor('Note.md')).toHaveLength(1)
     expect(await db.versionsFor('Other.md')).toHaveLength(1)
+  })
+
+  it('keeps a version for ninety days, then drops it', async () => {
+    const db = await boot('ttl')
+    await db.pushVersion(edit('autumn', t0))
+
+    // A minute short of ninety days on, the next save still finds it in range.
+    vi.setSystemTime(t0 + 90 * DAY - MINUTE)
+    await db.pushVersion(edit('winter', Date.now()))
+    expect((await db.versionsFor('Note.md')).map((v) => v.text)).toEqual(['winter', 'autumn'])
+
+    // A minute past, and the next save trims it; the newer one stays.
+    vi.setSystemTime(t0 + 90 * DAY + MINUTE)
+    await db.pushVersion(edit('spring', Date.now()))
+    expect((await db.versionsFor('Note.md')).map((v) => v.text)).toEqual(['spring', 'winter'])
   })
 })
