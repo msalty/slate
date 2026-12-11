@@ -147,6 +147,19 @@ no path has to be rewritten to `index.html`. Everything is sent with
   to an already-connected device like every note deleted elsewhere. A 403 reads
   as a refused sign-in, and sync stops with nothing changed. This is what makes
   removing a user safe while their devices are still syncing.
+- **Vault folders.** A user can keep several Slate vaults on the server: the
+  admin names folders at the top of their vault (`Work`, `Personal`), and each
+  Slate vault syncs one, as its "Vault folder on the server". Slate cannot make
+  that folder itself (it refuses to connect to one that is missing), so the
+  admin page makes it. The list is `/config/vault-folders`. Each vault folder
+  gets its own `<Location>` after its user's, requiring the user and the
+  folder, so a vault folder that goes missing answers 403 like a user's
+  folder. One the admin removes is archived to `.deleted/<user>.<folder>-<date>/`
+  and its block becomes `Require all denied`, so it stays 403, even if the
+  user makes a folder of that name again, until the admin adds it back. A
+  location block matches whole path segments, so `Work` does not cover
+  `Workshop` (tested). Folder names allow letters, digits, spaces, `.`, `_`
+  and `-`, since they go into Apache's config.
 - **Passwords** are bcrypt hashes in `/config/users.htpasswd`, which Apache
   reads on every request, so a new password or a removal takes effect at once.
   Apache checks the hash on every request, and a sync makes many, so the cost
@@ -190,7 +203,10 @@ password file, create correctly owned folders and reload Apache without root.
 - **The user list:** each user's name, file count, total size and the time of
   the last change in their vault, worked out when the page loads. It never
   shows file names or contents. Folders without a sign-in are listed too, with
-  a button to give them one.
+  a button to give them one. Each user shows their server URL, and their vault
+  folders with their own counts, each with a copy button.
+- **Vault folders:** added and removed per user. The page lists only the
+  folders the admin made, never the folders a user made for their notes.
 - **Add a user:** a name and a generated password, shown once, or one the admin
   types. A folder already there is kept as it is: that is how an archived vault
   is given back.
@@ -202,12 +218,16 @@ password file, create correctly owned folders and reload Apache without root.
 - **Every change is a POST** with a token from the page, and the `Origin` header
   must match. A browser sends Basic auth credentials on its own, so this is what
   stops another site from making changes as a signed-in admin. The page sends a
-  strict Content-Security-Policy and cannot be framed.
+  strict Content-Security-Policy and cannot be framed: its stylesheet and
+  script are served by `slate-admin` itself, and nothing inline is allowed.
+- **The look is Slate's:** its colours, type and light and dark themes. The
+  copy buttons need the script; without it the values are still on the page,
+  selectable with one click.
 - **Changes cannot interleave.** Every change holds a lock, and the password
   file is replaced in one rename, so Apache never reads half of it.
 - **The same binary is a CLI:** `docker exec slate /opt/slate/slate-admin user
-  add|reset|remove|list`. Run as root by `docker exec`, it changes to
-  `PUID`/`PGID` first.
+  add|reset|remove|list` and `folder add|remove|list`. Run as root by
+  `docker exec`, it changes to `PUID`/`PGID` first.
 
 Not in version one: renaming a user (it changes their URL, so every device has
 to reconnect), users changing their own password, and quotas.
@@ -386,6 +406,14 @@ The admin page:
       refused.
 - [x] Concurrent changes all land and leave a valid password file (unit test).
 - [x] The CLI makes the same changes as `PUID`/`PGID`.
+- [x] A vault folder works for its user at once and is refused to anyone
+      else, by MOVE and COPY too. A name with spaces works.
+- [x] A removed vault folder is archived, and its URL answers 403, never 404,
+      also after a restart, until it is added again. So does one deleted on
+      the server. A folder whose name starts the same is not affected.
+- [x] The page lists only the admin's vault folders, never a user's own.
+- [x] The page's own stylesheet and script are served and allowed; nothing
+      inline is.
 
 The image:
 

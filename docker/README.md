@@ -48,6 +48,15 @@ password, or one you choose), reset a password, and remove a user. Removing
 moves their vault to `/vault/.deleted/<name>-<date>/`; nothing is erased. To
 give a vault back, move its folder to `/vault/<name>` and add the user again.
 
+Each user's card shows their server URL with a copy button. It can also hold
+**vault folders**: named folders at the top of their vault, such as `Work` and
+`Personal`, each synced by its own Slate vault. In Slate, enter the user's URL
+as usual and the folder's name under "Vault folder on the server". A vault
+synced with that field empty sees every vault folder as a folder inside it.
+Removing a vault folder archives it to `/vault/.deleted/<user>.<folder>-<date>/`
+and keeps its address refused until it is added again, so a device still
+syncing it stops with an error instead of reading it as empty.
+
 The same changes from a shell:
 
 ```bash
@@ -64,6 +73,18 @@ docker exec slate /opt/slate/slate-admin user reset alice
 
 ```bash
 docker exec slate /opt/slate/slate-admin user remove alice
+```
+
+```bash
+docker exec slate /opt/slate/slate-admin folder add alice Work
+```
+
+```bash
+docker exec slate /opt/slate/slate-admin folder list
+```
+
+```bash
+docker exec slate /opt/slate/slate-admin folder remove alice Work
 ```
 
 Add `--password-stdin` to `add` or `reset` to give a password rather than

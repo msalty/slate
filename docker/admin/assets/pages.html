@@ -1,0 +1,186 @@
+{{define "icon-logo"}}<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1c1c1e"/><path d="M18 20h28M18 30h28M18 40h18" stroke="#e0a80d" stroke-width="5" stroke-linecap="round"/></svg>{{end}}
+{{define "icon-copy"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>{{end}}
+{{define "icon-folder"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>{{end}}
+{{define "icon-check"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>{{end}}
+{{define "icon-alert"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 7v6M12 17h.01"/></svg>{{end}}
+{{define "icon-users"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/></svg>{{end}}
+
+{{define "copy"}}<button type="button" class="btn small" data-copy="{{.}}" hidden>{{template "icon-copy"}}<span>Copy</span></button>{{end}}
+
+{{define "head"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f6f6f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+<title>Slate admin</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/admin/admin.css">
+<script src="/admin/admin.js" defer></script>
+</head><body>
+<header class="bar"><a class="brand" href="/admin/">{{template "icon-logo"}}<span>Slate</span><span class="pill">Admin</span></a></header>
+{{end}}
+
+{{define "foot"}}</main></body></html>{{end}}
+
+{{define "off"}}{{template "head"}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge warn">{{template "icon-alert"}}</span>The admin page is off</h1>
+<p class="muted">No admin password is set. Set <code>ADMIN_PASSWORD_FILE</code> (or <code>ADMIN_PASSWORD</code>) for the container and restart it.</p>
+</div>
+{{template "foot"}}{{end}}
+
+{{define "overview"}}{{template "head"}}<main>
+<h1>Vaults</h1>
+<p class="lede">Everyone syncs Slate to their own vault on this server, at <code>/dav/&lt;name&gt;/</code>.</p>
+
+<div class="stats">
+<div class="card tile"><div class="k">Users</div><div class="v">{{len .O.Users}}</div></div>
+<div class="card tile"><div class="k">Vault folders</div><div class="v">{{.O.FolderCount}}</div></div>
+<div class="card tile"><div class="k">Files</div><div class="v">{{.O.Total.Files}}</div></div>
+<div class="card tile"><div class="k">Storage</div><div class="v">{{bytes .O.Total.Bytes}}</div>{{if not .O.Total.LastChange.IsZero}}<div class="s" title="{{utc .O.Total.LastChange}}">Changed {{ago .O.Total.LastChange .Now}}</div>{{end}}</div>
+</div>
+
+<div class="section-title">Add a user</div>
+<form method="post" action="/admin/add" class="card" autocomplete="off">
+<input type="hidden" name="token" value="{{.Token}}">
+<div class="form-row">
+<label><span>Name</span><input name="name" required pattern="[a-z0-9][a-z0-9_\-]{0,31}" maxlength="32" placeholder="alice" autocapitalize="none" spellcheck="false"></label>
+<label><span>Password <small>· optional, generated if empty</small></span><input name="password" type="password" minlength="12" autocomplete="new-password"></label>
+<button class="btn primary">Add user</button>
+</div>
+<p class="hint">Lowercase letters, digits, - and _. The name becomes part of the user's address, so it cannot be changed later.</p>
+</form>
+
+<div class="section-title">Users <span>Sizes and dates are worked out when this page loads</span></div>
+{{range $u := .O.Users}}
+<article class="card user" id="user-{{$u.Name}}">
+<div class="user-head">
+<div class="avatar" aria-hidden="true">{{initial $u.Name}}</div>
+<div class="who">
+<h3>{{$u.Name}}{{if not $u.SignIn}}<span class="tag">No sign-in</span>{{end}}{{if not $u.Stats.Exists}}<span class="tag warn">Folder missing</span>{{end}}{{if $u.StatsErr}}<span class="tag warn">Could not be read</span>{{end}}</h3>
+<p class="meta">{{count $u.Stats.Files "file"}}<span class="dot">·</span>{{bytes $u.Stats.Bytes}}<span class="dot">·</span>{{if $u.Stats.LastChange.IsZero}}empty{{else}}<span title="{{utc $u.Stats.LastChange}}">changed {{ago $u.Stats.LastChange $.Now}}</span>{{end}}</p>
+</div>
+<div class="user-actions">
+{{if $u.SignIn}}<form method="post" action="/admin/reset"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="name" value="{{$u.Name}}"><button class="btn">Reset password</button></form>
+{{else}}<form method="post" action="/admin/add"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="name" value="{{$u.Name}}"><button class="btn">Give a sign-in</button></form>
+{{end}}<a class="btn quiet danger" href="/admin/remove?name={{$u.Name}}">Remove…</a>
+</div>
+</div>
+{{if $u.SignIn}}
+<div class="kv"><span class="k">Server URL</span><span class="v">{{$.Base}}/dav/{{$u.Name}}/</span>{{template "copy" (print $.Base "/dav/" $u.Name "/")}}</div>
+<div class="folders">
+<span class="k">Vault folders</span>
+{{with $u.Folders}}<ul class="folder-list">
+{{range .}}<li>{{template "icon-folder"}}<span class="finfo"><span class="fname">{{.Name}}</span>{{if not .Stats.Exists}}<span class="tag warn">Missing</span>{{end}}
+<span class="meta">{{count .Stats.Files "file"}}<span class="dot">·</span>{{bytes .Stats.Bytes}}</span></span>
+<span class="tools"><button type="button" class="btn small quiet" data-copy="{{.Name}}" hidden>{{template "icon-copy"}}<span>Copy name</span></button><a class="btn small quiet danger" href="/admin/folder/remove?name={{$u.Name}}&amp;folder={{.Name}}">Remove…</a></span></li>
+{{end}}</ul>
+{{else}}<p class="hint">None yet. Slate can sync the whole vault, or one folder in it per Slate vault: Work, Personal, and so on.</p>{{end}}
+<form method="post" action="/admin/folder/add" class="add-folder" autocomplete="off">
+<input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="name" value="{{$u.Name}}">
+<input name="folder" required maxlength="64" pattern="[A-Za-z0-9]([A-Za-z0-9 ._\-]{0,62}[A-Za-z0-9_\-])?" placeholder="New vault folder" aria-label="New vault folder for {{$u.Name}}" spellcheck="false">
+<button class="btn">Add folder</button>
+</form>
+</div>
+{{end}}
+</article>
+{{else}}
+<div class="card empty">{{template "icon-users"}}<p>No users yet. Add the first one above.</p></div>
+{{end}}
+
+{{if $.Plain}}<div class="callout">This page was opened over plain HTTP, so the addresses above are too. Slate needs HTTPS to work offline, install and encrypt: give people the address your HTTPS proxy serves, with the same <code>/dav/&lt;name&gt;/</code> at the end, or set <code>SLATE_URL</code>.</div>{{end}}
+
+{{with .O.Archived}}
+<div class="section-title">Archive</div>
+<p class="muted">Removing a user or a vault folder moves it here, under <code>.deleted/</code> in the vault volume. Nothing is erased. To give one back, move its folder back into place on the server and add the user or the vault folder again. To free the space, delete the folder on the server.</p>
+<div class="card table-card"><table>
+<thead><tr><th>Folder</th><th class="num">Files</th><th class="num">Size</th></tr></thead>
+<tbody>{{range .}}<tr><td class="mono">{{.Name}}</td><td class="num">{{.Stats.Files}}</td><td class="num">{{bytes .Stats.Bytes}}</td></tr>{{end}}</tbody>
+</table></div>
+{{end}}
+{{template "foot"}}{{end}}
+
+{{define "connect"}}
+<div class="section-title">Connect Slate</div>
+<div class="card">
+<ol class="steps"><li>In Slate, open <b>Settings → Sync</b> and choose <b>WebDAV</b>.</li><li>Fill in:</li></ol>
+<div class="kv"><span class="k">URL</span><span class="v">{{.URL}}</span>{{template "copy" .URL}}</div>
+<div class="kv"><span class="k">User</span><span class="v">{{.Name}}</span>{{template "copy" .Name}}</div>
+{{if .Folder}}<div class="kv"><span class="k">Vault folder on the server</span><span class="v">{{.Folder}}</span>{{template "copy" .Folder}}</div>
+{{else}}<div class="kv"><span class="k">Vault folder on the server</span><span class="v plain">Leave empty for the whole vault, or name one of {{.Name}}'s vault folders.</span><span></span></div>{{end}}
+{{if .Plain}}<div class="callout">This page was opened over plain HTTP, so this address is too. Slate needs HTTPS to work offline, install and encrypt: use the address your HTTPS proxy serves, with the same <code>/dav/{{.Name}}/</code> at the end.</div>{{end}}
+</div>
+{{end}}
+
+{{define "password"}}{{template "head"}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge">{{template "icon-check"}}</span>{{if .New}}{{.Name}} can sign in{{else}}New password for {{.Name}}{{end}}</h1>
+{{if .Kept}}<p class="muted">A folder called {{.Name}} was already there. It is now {{.Name}}'s vault, as it was.</p>{{end}}
+{{if .Chosen}}<p class="muted">The password is the one you chose.</p>{{else}}
+<p class="muted">This password is shown once. Copy it now and give it to {{.Name}}.</p>
+<div class="secret-box"><span class="secret">{{.Password}}</span>{{template "copy" .Password}}</div>{{end}}
+</div>
+{{template "connect" .}}
+<div class="actions-row"><a class="btn primary" href="/admin/#user-{{.Name}}">Done</a></div>
+{{template "foot"}}{{end}}
+
+{{define "folder"}}{{template "head"}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge">{{template "icon-check"}}</span>{{.Folder}} is ready</h1>
+<p class="muted">{{if .Kept}}A folder called {{.Folder}} was already in {{.Name}}'s vault. It is now one of their vault folders, as it was.{{else}}A new vault folder in {{.Name}}'s vault.{{end}} Each Slate vault syncs one folder; a vault synced at the top level sees this one as a folder inside it.</p>
+</div>
+{{template "connect" .}}
+<div class="actions-row"><a class="btn primary" href="/admin/#user-{{.Name}}">Done</a></div>
+{{template "foot"}}{{end}}
+
+{{define "confirm"}}{{template "head"}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge warn">{{template "icon-alert"}}</span>Remove {{.Name}}?</h1>
+<p>{{.Name}} will no longer be able to sign in, and their devices will stop syncing. The notes on those devices stay where they are.</p>
+<p class="muted">Their vault is not erased: it moves to <code>.deleted/</code> in the vault volume, where it can be given back.</p>
+<form method="post" action="/admin/remove" autocomplete="off">
+<input type="hidden" name="token" value="{{.Token}}">
+<input type="hidden" name="name" value="{{.Name}}">
+<div class="form-row spaced">
+<label>Type {{.Name}} to confirm<input name="confirm" required autocapitalize="none" spellcheck="false"></label>
+<button class="btn solid-danger">Remove {{.Name}}</button>
+</div>
+</form>
+</div>
+<div class="actions-row"><a class="btn" href="/admin/#user-{{.Name}}">Cancel</a></div>
+{{template "foot"}}{{end}}
+
+{{define "confirm-folder"}}{{template "head"}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge warn">{{template "icon-alert"}}</span>Remove {{.Folder}}?</h1>
+<p>This removes the vault folder {{.Folder}} from {{.Name}}'s vault. Devices syncing it will stop with an error until they are pointed elsewhere. The notes on those devices stay where they are.</p>
+<p class="muted">Nothing is erased: the folder moves to <code>.deleted/</code> in the vault volume. Its address stays refused until you add a vault folder called {{.Folder}} again.</p>
+<form method="post" action="/admin/folder/remove" autocomplete="off">
+<input type="hidden" name="token" value="{{.Token}}">
+<input type="hidden" name="name" value="{{.Name}}">
+<input type="hidden" name="folder" value="{{.Folder}}">
+<div class="form-row spaced">
+<label>Type {{.Folder}} to confirm<input name="confirm" required autocapitalize="none" spellcheck="false"></label>
+<button class="btn solid-danger">Remove {{.Folder}}</button>
+</div>
+</form>
+</div>
+<div class="actions-row"><a class="btn" href="/admin/#user-{{.Name}}">Cancel</a></div>
+{{template "foot"}}{{end}}
+
+{{define "removed"}}{{template "head"}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge">{{template "icon-check"}}</span>{{if .Folder}}{{.Folder}}{{else}}{{.Name}}{{end}} has been removed</h1>
+{{if .Archived}}<p class="muted">{{if .Folder}}Its files are{{else}}Their vault is{{end}} now in <code>.deleted/{{.Archived}}</code>.</p>{{end}}
+</div>
+<div class="actions-row"><a class="btn primary" href="/admin/">Back to users</a></div>
+{{template "foot"}}{{end}}
+
+{{define "error"}}{{template "head"}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge warn">{{template "icon-alert"}}</span>That did not work</h1>
+<p>{{.Message}}</p>
+</div>
+<div class="actions-row"><a class="btn" href="/admin/">Back to users</a></div>
+{{template "foot"}}{{end}}

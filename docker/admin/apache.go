@@ -24,9 +24,15 @@ import (
 // Each block also requires the folder to exist, so the URL of a user whose
 // folder has been archived answers 403 at once, never 404 (see RemoveUser).
 //
-// Names are interpolated as they are. That is safe only because every name has
-// passed nameRE, which allows nothing but [a-z0-9_-].
-func renderUsersConf(env Env, names []string) ([]byte, error) {
+// A user's vault folders (see folders.go) follow their block, each in a block
+// of its own: the same check, for the folder, and for a folder the admin
+// removed, a refusal. A later block replaces an earlier one's Require lines,
+// so each repeats the user's.
+//
+// Names are interpolated as they are. That is safe only because every user
+// name has passed nameRE, which allows nothing but [a-z0-9_-], and every
+// folder name folderRE, which adds only spaces and dots.
+func renderUsersConf(env Env, names []string, folders []folderEntry) ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteString("# Written by slate-admin. Changes here are lost on the next one.\n")
 	for _, n := range names {
@@ -47,6 +53,28 @@ func renderUsersConf(env Env, names []string) ([]byte, error) {
     </RequireAll>
 </Location>
 `, n, env.usersFile(), env.vaultOf(n))
+		for _, f := range folders {
+			if f.User != n {
+				continue
+			}
+			if err := validFolder(f.Name); err != nil {
+				return nil, err
+			}
+			if f.Removed {
+				fmt.Fprintf(&b, `<Location "/dav/%s/%s">
+    Require all denied
+</Location>
+`, n, f.Name)
+				continue
+			}
+			fmt.Fprintf(&b, `<Location "/dav/%s/%s">
+    <RequireAll>
+        Require user %s
+        Require expr "-d '%s'"
+    </RequireAll>
+</Location>
+`, n, f.Name, n, env.folderOf(n, f.Name))
+		}
 	}
 	return b.Bytes(), nil
 }
@@ -72,7 +100,11 @@ func renderAdminConf(env Env, enabled bool) []byte {
 // The new config is tested first, and the old one put back if the test fails,
 // because a reload into a broken config would stop the server.
 func applyUsers(env Env, names []string, running bool) error {
-	conf, err := renderUsersConf(env, names)
+	folders, err := readFolders(env.foldersFile())
+	if err != nil {
+		return err
+	}
+	conf, err := renderUsersConf(env, names, folders)
 	if err != nil {
 		return err
 	}

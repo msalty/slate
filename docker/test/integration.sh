@@ -183,6 +183,46 @@ expect "wasm's type" application/wasm "$(header Content-Type "$U/pdfjs/openjpeg.
 expect "the admin page cannot be framed" 1 "$(header Content-Security-Policy "${ADMIN[@]}" "$U/admin/" | grep -c "frame-ancestors 'none'")"
 expect "the admin page is not cached" no-store "$(header Cache-Control "${ADMIN[@]}" "$U/admin/")"
 
+echo "Vault folders"
+folder() { # folder ACTION NAME FOLDER [CONFIRM]: posts to the admin page, prints the status
+  code "${ADMIN[@]}" -H "Origin: $U" --data-urlencode "token=$TOKEN" --data-urlencode "name=$2" \
+    --data-urlencode "folder=$3" --data-urlencode "confirm=${4:-}" "$U/admin/folder/$1"
+}
+expect "adding a vault folder" 200 "$(folder add alice Work)"
+expect "it is made as PUID:PGID" "1000:1000" "$(stat -c %u:%g "$WORK/main/vault/alice/Work")"
+expect "alice can sync it" 207 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 0' "$U/dav/alice/Work/")"
+expect "bob cannot" 403 "$(code "${B[@]}" -X PROPFIND -H 'Depth: 0' "$U/dav/alice/Work/")"
+expect "a folder name with spaces" 200 "$(folder add alice 'My Notes')"
+expect "works too" 207 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 0' "$U/dav/alice/My%20Notes/")"
+expect "a path as a folder name is refused" 400 "$(folder add alice '../bob')"
+expect "a folder for another user's name is refused" 400 "$(folder add nobody Work)"
+echo n | curl -s --noproxy '*' "${A[@]}" -T - "$U/dav/alice/inbox.md" >/dev/null
+expect "alice can move a note into it" 201 "$(code "${A[@]}" -X MOVE -H "Destination: https://notes.example.com/dav/alice/Work/inbox.md" "$U/dav/alice/inbox.md")"
+expect "bob cannot move a note into it" 403 "$(code "${B[@]}" -X MOVE -H "Destination: https://notes.example.com/dav/alice/Work/b.md" "$U/dav/bob/b.md")"
+expect "nor alice out of it into bob's" 403 "$(code "${A[@]}" -X MOVE -H "Destination: https://notes.example.com/dav/bob/x.md" "$U/dav/alice/Work/inbox.md")"
+expect "a folder named like it is not covered by it" 201 "$(code "${A[@]}" -X MKCOL "$U/dav/alice/Workshop")"
+PAGE=$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/")
+expect "the admin page lists the folder, with a copy button" 1 "$(echo "$PAGE" | grep -c 'data-copy="My Notes"')"
+expect "and does not list folders alice made herself" 0 "$(echo "$PAGE" | grep -c 'Workshop')"
+expect "the page's stylesheet is served" 200 "$(code "${ADMIN[@]}" "$U/admin/admin.css")"
+expect "and its script" "text/javascript; charset=utf-8" "$(header Content-Type "${ADMIN[@]}" "$U/admin/admin.js")"
+expect "the page allows only its own script and style" 1 "$(header Content-Security-Policy "${ADMIN[@]}" "$U/admin/" | grep -c "style-src 'self'; script-src 'self'")"
+expect "removing it needs its name typed" 400 "$(folder remove alice Work work)"
+expect "removing it" 200 "$(folder remove alice Work Work)"
+expect "its URL then answers 403, never 404" 403 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 1' "$U/dav/alice/Work/")"
+expect "and refuses a new folder there" 403 "$(code "${A[@]}" -X MKCOL "$U/dav/alice/Work")"
+expect "it is archived, not erased" 1 "$(docker exec -u 1000:1000 slate-it-main sh -c 'ls /vault/.deleted/alice.Work-*/' | grep -c '^inbox.md$')"
+expect "the folder named like it still works" 207 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 0' "$U/dav/alice/Workshop/")"
+docker exec -u 1000:1000 slate-it-main rm -rf "/vault/alice/My Notes"
+expect "a vault folder deleted on the server answers 403, never 404" 403 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 1' "$U/dav/alice/My%20Notes/")"
+docker restart slate-it-main >/dev/null
+for _ in $(seq 50); do [ "$(code "$U/")" = 200 ] && break; sleep 0.2; done
+TOKEN=$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/" | grep -o 'name="token" value="[0-9a-f]*"' | head -1 | grep -o '[0-9a-f]\{64\}')
+expect "after a restart, the removed folder is still refused" 403 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 0' "$U/dav/alice/Work/")"
+expect "adding it again" 200 "$(folder add alice Work)"
+expect "makes it work again" 207 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 0' "$U/dav/alice/Work/")"
+expect "the CLI lists vault folders" 1 "$(docker exec slate-it-main /opt/slate/slate-admin folder list | grep -c '^alice  *Work ')"
+
 echo "Changing users"
 NEW=$(curl -s --noproxy '*' "${ADMIN[@]}" -H "Origin: $U" --data-urlencode "token=$TOKEN" --data-urlencode name=bob "$U/admin/reset" | grep -o 'class="secret">[^<]*' | cut -d'>' -f2)
 expect "after a reset the old password is refused at once" 401 "$(code "${B[@]}" -X PROPFIND -H 'Depth: 0' "$U/dav/bob/")"
@@ -190,9 +230,10 @@ expect "and the new one works at once" 207 "$(code -u "bob:$NEW" -X PROPFIND -H 
 OVERVIEW=$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/")
 if echo "$OVERVIEW" | grep -q 'Moved.md\|Two.md\|big.bin'; then bad "the admin page shows no file names" "it does"; else ok "the admin page shows no file names"; fi
 WANT=$(find "$WORK/main/vault/alice" -type f ! -name '.davfs.tmp*' | wc -l | xargs)
-expect "the admin page counts alice's files" 1 "$(echo "$OVERVIEW" | tr -d '\n' | grep -o "<td>alice</td><td class=\"num\">$WANT</td>" | wc -l | xargs)"
+expect "the admin page counts alice's files" 1 "$(echo "$OVERVIEW" | tr -d '\n' | grep -o 'id="user-alice".\{0,800\}' | grep -c "<p class=\"meta\">$WANT files")"
 expect "removing alice" 200 "$(code "${ADMIN[@]}" -H "Origin: $U" --data-urlencode "token=$TOKEN" --data-urlencode name=alice --data-urlencode confirm=alice "$U/admin/remove")"
 expect "her URL then answers 403, never 404" 403 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 1' "$U/dav/alice/")"
+expect "and so does her vault folder's" 403 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 1' "$U/dav/alice/Work/")"
 # .deleted/ is private to PUID, so it is read from inside the container: the
 # test may not run as root or as uid 1000.
 expect "her vault is archived, not erased" 1 "$(docker exec -u 1000:1000 slate-it-main ls /vault/.deleted | grep -c '^alice-')"

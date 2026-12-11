@@ -303,27 +303,31 @@ func (a *Admin) RemoveUser(name string) (archived string, err error) {
 			return refuse("There is no user or folder called %s.", name)
 		}
 		if hasFolder {
-			if archived, err = a.archive(name); err != nil {
+			if archived, err = a.archiveDir(a.env.vaultOf(name), name); err != nil {
 				return err
 			}
+		}
+		if err := a.dropFolders(name); err != nil {
+			return err
 		}
 		if i >= 0 {
 			users = append(users[:i], users[i+1:]...)
 			if err := writeUsers(a.env.usersFile(), users); err != nil {
 				return err
 			}
-			return a.reload(names(users))
 		}
-		return nil
+		return a.reload(names(users))
 	})
 	return archived, err
 }
 
-func (a *Admin) archive(name string) (string, error) {
+// archiveDir moves a folder to .deleted/<label>-<time>, and gives the name it
+// got there.
+func (a *Admin) archiveDir(dir, label string) (string, error) {
 	if err := os.MkdirAll(a.env.deletedDir(), 0o700); err != nil {
 		return "", err
 	}
-	base := name + "-" + a.now().UTC().Format("20060102-150405")
+	base := label + "-" + a.now().UTC().Format("20060102-150405")
 	for n := 1; ; n++ {
 		dest := base
 		if n > 1 {
@@ -333,6 +337,6 @@ func (a *Admin) archive(name string) (string, error) {
 		if _, err := os.Lstat(target); err == nil {
 			continue
 		}
-		return dest, os.Rename(a.env.vaultOf(name), target)
+		return dest, os.Rename(dir, target)
 	}
 }

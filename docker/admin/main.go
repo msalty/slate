@@ -1,6 +1,7 @@
 // slate-admin is the small program inside Slate's container image. It is the
 // container's entrypoint (start), the admin page (Apache runs it over CGI at
-// /admin), a CLI for the same changes (user …), and the healthcheck (health).
+// /admin), a CLI for the same changes (user …, folder …), and the healthcheck
+// (health).
 // See docs/hosting.md.
 package main
 
@@ -54,6 +55,9 @@ const usage = `usage:
   slate-admin user add <name> [--password-stdin]
   slate-admin user reset <name> [--password-stdin]
   slate-admin user remove <name>
+  slate-admin folder list
+  slate-admin folder add <user> <folder>
+  slate-admin folder remove <user> <folder>
   slate-admin start     the container's entrypoint
   slate-admin health    the container's healthcheck
 
@@ -68,7 +72,7 @@ func run(env Env, args []string, stdin io.Reader, stdout io.Writer) error {
 		return start(env)
 	case "health":
 		return health()
-	case "user":
+	case "user", "folder":
 		if err := setApacheEnv(); err != nil {
 			return err
 		}
@@ -86,6 +90,9 @@ func run(env Env, args []string, stdin io.Reader, stdout io.Writer) error {
 			if err := dropTo(uid, gid); err != nil {
 				return err
 			}
+		}
+		if args[0] == "folder" {
+			return folderCommand(newAdmin(env, true), args[1:], stdout)
 		}
 		return userCommand(newAdmin(env, true), args[1:], stdin, stdout)
 	}
@@ -184,6 +191,50 @@ func userCommand(a *Admin, args []string, stdin io.Reader, stdout io.Writer) err
 		return userError{usage}
 	}
 	return nil
+}
+
+func folderCommand(a *Admin, args []string, stdout io.Writer) error {
+	switch {
+	case len(args) == 1 && args[0] == "list":
+		o, err := a.Overview()
+		if err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "USER\tFOLDER\tFILES\tSIZE")
+		for _, u := range o.Users {
+			for _, f := range u.Folders {
+				size := humanBytes(f.Stats.Bytes)
+				if !f.Stats.Exists {
+					size = "folder missing"
+				}
+				fmt.Fprintf(tw, "%s\t%s\t%d\t%s\n", u.Name, f.Name, f.Stats.Files, size)
+			}
+		}
+		return tw.Flush()
+	case len(args) == 3 && args[0] == "add":
+		kept, err := a.AddFolder(args[1], args[2])
+		if err != nil {
+			return err
+		}
+		if kept {
+			fmt.Fprintf(stdout, "Kept the folder %s that was already in %s's vault.\n", args[2], args[1])
+		}
+		fmt.Fprintf(stdout, "Added the vault folder %s for %s.\n", args[2], args[1])
+		return nil
+	case len(args) == 3 && args[0] == "remove":
+		archived, err := a.RemoveFolder(args[1], args[2])
+		if err != nil {
+			return err
+		}
+		if archived != "" {
+			fmt.Fprintf(stdout, "Removed %s from %s's vault. It is now .deleted/%s.\n", args[2], args[1], archived)
+		} else {
+			fmt.Fprintf(stdout, "Removed %s from %s's vault.\n", args[2], args[1])
+		}
+		return nil
+	}
+	return userError{usage}
 }
 
 // health asks Apache for the app's front page, from inside the container.
