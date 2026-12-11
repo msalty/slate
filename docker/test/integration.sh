@@ -187,8 +187,11 @@ WANT=$(find "$WORK/main/vault/alice" -type f ! -name '.davfs.tmp*' | wc -l | xar
 expect "the admin page counts alice's files" 1 "$(echo "$OVERVIEW" | tr -d '\n' | grep -o "<td>alice</td><td class=\"num\">$WANT</td>" | wc -l | xargs)"
 expect "removing alice" 200 "$(code "${ADMIN[@]}" -H "Origin: $U" --data-urlencode "token=$TOKEN" --data-urlencode name=alice --data-urlencode confirm=alice "$U/admin/remove")"
 expect "her URL then answers 403, never 404" 403 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 1' "$U/dav/alice/")"
-expect "her vault is archived, not erased" 1 "$(ls "$WORK/main/vault/.deleted" | grep -c '^alice-')"
-expect "with its files" two "$(ls "$WORK/main/vault/.deleted"/alice-*/ | grep -c 'Moved.md\|Two.md' | sed 's/2/two/')"
+# .deleted/ is private to PUID, so it is read from inside the container: the
+# test may not run as root or as uid 1000.
+expect "her vault is archived, not erased" 1 "$(docker exec -u 1000:1000 slate-it-main ls /vault/.deleted | grep -c '^alice-')"
+expect "with its files" 2 "$(docker exec -u 1000:1000 slate-it-main sh -c 'ls /vault/.deleted/alice-*/' | grep -c 'Moved.md\|Two.md')"
+expect ".deleted/ is private to PUID" "700 1000" "$(docker exec slate-it-main stat -c '%a %u' /vault/.deleted)"
 expect "bob still works" 207 "$(code -u "bob:$NEW" -X PROPFIND -H 'Depth: 0' "$U/dav/bob/")"
 expect "the CLI adds a user" 0 "$(docker exec slate-it-main /opt/slate/slate-admin user add carol >/dev/null; echo $?)"
 expect "as PUID:PGID, though docker exec runs as root" "1000:1000" "$(stat -c %u:%g "$WORK/main/vault/carol")"
