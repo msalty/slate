@@ -44,7 +44,8 @@ it.
 
 The admin page lists every user with their vault's file count, size and last
 change. It never shows file names. It can add a user (with a generated
-password, or one you choose), reset a password, and remove a user. Removing
+password, or one you choose), reset a password (again generated, or one you
+type), and remove a user. Removing
 moves their vault to `/vault/.deleted/<name>-<date>/`; nothing is erased. To
 give a vault back, move its folder to `/vault/<name>` and add the user again.
 

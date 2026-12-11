@@ -112,6 +112,13 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 				return
 			}
 			w.page(rw, http.StatusOK, "confirm", map[string]any{"Name": name, "Token": tok})
+		case "/admin/reset":
+			name := r.URL.Query().Get("name")
+			if validName(name) != nil {
+				w.refused(rw, refuse("There is no user called %q.", name))
+				return
+			}
+			w.page(rw, http.StatusOK, "reset", map[string]any{"Name": name, "Token": tok})
 		case "/admin/folder/remove":
 			name, folder := r.URL.Query().Get("name"), r.URL.Query().Get("folder")
 			if validName(name) != nil || validFolder(folder) != nil {
@@ -171,13 +178,16 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		}
 		w.page(rw, http.StatusOK, "removed", map[string]any{"Name": name, "Folder": folder, "Archived": archived})
 	case "/admin/reset":
-		pw, err := w.admin.ResetPassword(name, "")
+		// Empty generates one; anything else is the admin's choice, held to the
+		// same rules as when adding a user.
+		chosen := r.PostFormValue("password")
+		pw, err := w.admin.ResetPassword(name, chosen)
 		if err != nil {
 			w.refused(rw, err)
 			return
 		}
 		w.page(rw, http.StatusOK, "password", map[string]any{"Name": name, "Password": pw, "URL": w.davURL(r, name),
-			"Plain": strings.HasPrefix(w.davURL(r, name), "http:")})
+			"Plain": strings.HasPrefix(w.davURL(r, name), "http:"), "Chosen": chosen != ""})
 	case "/admin/remove":
 		if r.PostFormValue("confirm") != name {
 			w.refused(rw, refuse("To remove %s, type their name exactly.", name))

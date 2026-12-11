@@ -45,3 +45,19 @@ for (const button of document.querySelectorAll('button[data-copy]')) {
     }, 1600)
   })
 }
+
+// Show or hide what is typed in a password field, so a password chosen for
+// someone else can be checked before it is set.
+for (const button of document.querySelectorAll('button[data-reveal]')) {
+  const input = button.parentElement.querySelector('input')
+  const label = button.querySelector('span')
+  button.hidden = false
+  button.setAttribute('aria-label', 'Show password')
+  button.addEventListener('click', () => {
+    const show = input.type === 'password'
+    input.type = show ? 'text' : 'password'
+    label.textContent = show ? 'Hide' : 'Show'
+    button.setAttribute('aria-label', show ? 'Hide password' : 'Show password')
+    input.focus()
+  })
+}
