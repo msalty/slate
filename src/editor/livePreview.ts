@@ -242,7 +242,16 @@ function lineTouched(
   return touched(state, a, b, kind)
 }
 
-const TAG_RE = /(^|[\s(>])(#[A-Za-z0-9_][A-Za-z0-9/_-]*)/g
+/**
+ * True while the caret is on the underline of the setext heading ending at
+ * `to` — in either mode, since the underline is being written, not formatted.
+ */
+function editingSetextUnderline(state: EditorState, to: number): boolean {
+  const line = state.doc.lineAt(to)
+  return touched(state, line.from, line.to)
+}
+
+const TAG_RE =/(^|[\s(>])(#[A-Za-z0-9_][A-Za-z0-9/_-]*)/g
 
 /**
  * Inline styles the markdown parser has no node for: `<u>text</u>`, `==text==`.
@@ -389,6 +398,15 @@ function buildDecorations(view: EditorView): DecorationSet {
 
         /* ---- headings ------------------------------------------------ */
         const atx = /^ATXHeading([1-6])$/.exec(name) ?? /^SetextHeading([1-2])$/.exec(name)
+        /*
+         * A setext heading is announced by its underline, and the underline is
+         * still being typed while the caret is on it. A single `-` under a line
+         * of text already parses as one — the first keystroke of a list item, or
+         * of a `---` rule, turned the line above into a heading and, in rich
+         * text, hid the dash just typed. While the caret is on the underline it
+         * is left as the text it is; moving off it makes it the heading.
+         */
+        if (atx && name.startsWith('Setext') && editingSetextUnderline(state, node.to)) return
         if (atx) {
           const line = state.doc.lineAt(node.from)
           if (!seenLines.has(line.from)) {
@@ -782,9 +800,12 @@ function buildDecorations(view: EditorView): DecorationSet {
               ? 'structure'
               : 'format'
           const reveal =
-            name === 'HeaderMark' || name === 'QuoteMark'
+            (name === 'HeaderMark' &&
+              parent?.name.startsWith('Setext') &&
+              editingSetextUnderline(state, parent.to)) ||
+            (name === 'HeaderMark' || name === 'QuoteMark'
               ? lineTouched(state, scopeFrom, scopeTo, kind)
-              : touched(state, scopeFrom, scopeTo, kind)
+              : touched(state, scopeFrom, scopeTo, kind))
           if (reveal) return
           // A HeaderMark swallows the space that follows it, so the heading
           // text doesn't start with a stray indent once the "#" is hidden.

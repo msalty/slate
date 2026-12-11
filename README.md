@@ -593,8 +593,12 @@ a broken callout — it stays the blockquote it is, exactly as GitHub treats an
 unknown alert.
 
 Type `> [!` and the list of types appears, with the colour family each alias
-lands in beside it; there is no toolbar button, because the formatting bar
-exists only in rich text while the syntax works in all three modes. Omit the
+lands in beside it. In rich text the formatting bar's **Callout** button, beside
+Block quote, does the typing for you: the selected lines become the callout's
+body under a `> [!note]` header, a blockquote already there gets the header put
+on top of it, and the same list opens on the marker so the type can be changed
+there. Pressed inside a callout, it turns the callout back into plain text,
+keeping its title as a line of its own. Omit the
 title and the callout announces its own type instead. Put the caret on that
 line and the raw `[!warning]` comes back to be edited, the same way a link's URL
 does.

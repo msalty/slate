@@ -333,6 +333,13 @@ export const IconQuote = (p: P) => (
   </Svg>
 )
 
+export const IconCallout = (p: P) => (
+  <Svg {...p}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+    <path d="M12 11.2v4.6M12 8.2h.01" stroke-width="2" />
+  </Svg>
+)
+
 export const IconHighlight = (p: P) => (
   <Svg {...p}>
     <path d="M14.5 4.5 19.5 9.5 11 18H6.5l-1-3.5z" />
