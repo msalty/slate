@@ -210,7 +210,9 @@ password file, create correctly owned folders and reload Apache without root.
 - **Add a user:** a name and a generated password, shown once, or one the admin
   types. A folder already there is kept as it is: that is how an archived vault
   is given back.
-- **Reset a password:** a new generated one, shown once.
+- **Reset a password:** a new generated one, shown once, or one the admin
+  types. A typed one follows the same rules as when adding a user, and a Show
+  button lets the admin check it before setting it.
 - **Remove a user:** the folder moves to `/vault/.deleted/<name>-<date>/` first,
   so the URL answers 403 at once, then the sign-in goes. Nothing is erased. The
   page lists archived folders and their sizes, so the space they hold stays
@@ -398,7 +400,7 @@ The admin page:
       by `PUID`/`PGID`, and they can connect. A bad or taken name is refused
       with a message.
 - [x] Resetting a password works at once, and the old password is refused at
-      once.
+      once. So does a password the admin types; a short one is refused.
 - [x] Removing a user moves their folder to `.deleted/` with nothing erased,
       and their URL answers 403 at once.
 - [x] The counts match the folders on disk, and the page shows no file names.

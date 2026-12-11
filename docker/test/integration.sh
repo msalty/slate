@@ -227,6 +227,12 @@ echo "Changing users"
 NEW=$(curl -s --noproxy '*' "${ADMIN[@]}" -H "Origin: $U" --data-urlencode "token=$TOKEN" --data-urlencode name=bob "$U/admin/reset" | grep -o 'class="secret">[^<]*' | cut -d'>' -f2)
 expect "after a reset the old password is refused at once" 401 "$(code "${B[@]}" -X PROPFIND -H 'Depth: 0' "$U/dav/bob/")"
 expect "and the new one works at once" 207 "$(code -u "bob:$NEW" -X PROPFIND -H 'Depth: 0' "$U/dav/bob/")"
+expect "the reset page offers both ways" 2 "$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/reset?name=bob" | grep -c 'Generate a password\|Set this password')"
+expect "a reset with a typed password" 200 "$(code "${ADMIN[@]}" -H "Origin: $U" --data-urlencode "token=$TOKEN" --data-urlencode name=bob --data-urlencode 'password=bob typed this one' "$U/admin/reset")"
+expect "the typed password works at once" 207 "$(code -u 'bob:bob typed this one' -X PROPFIND -H 'Depth: 0' "$U/dav/bob/")"
+expect "and the generated one no longer does" 401 "$(code -u "bob:$NEW" -X PROPFIND -H 'Depth: 0' "$U/dav/bob/")"
+expect "a typed password that is too short is refused" 400 "$(code "${ADMIN[@]}" -H "Origin: $U" --data-urlencode "token=$TOKEN" --data-urlencode name=bob --data-urlencode 'password=short' "$U/admin/reset")"
+NEW='bob typed this one'
 OVERVIEW=$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/")
 if echo "$OVERVIEW" | grep -q 'Moved.md\|Two.md\|big.bin'; then bad "the admin page shows no file names" "it does"; else ok "the admin page shows no file names"; fi
 WANT=$(find "$WORK/main/vault/alice" -type f ! -name '.davfs.tmp*' | wc -l | xargs)

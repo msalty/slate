@@ -5,6 +5,8 @@
 {{define "icon-alert"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 7v6M12 17h.01"/></svg>{{end}}
 {{define "icon-users"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/></svg>{{end}}
 
+{{define "password-input"}}<span class="pw"><input name="password" type="password" minlength="12" maxlength="256" autocomplete="new-password" spellcheck="false" autocapitalize="none"{{if .}} required{{end}}><button type="button" class="btn small quiet reveal" data-reveal hidden><span>Show</span></button></span>{{end}}
+
 {{define "copy"}}<button type="button" class="btn small" data-copy="{{.}}" hidden>{{template "icon-copy"}}<span>Copy</span></button>{{end}}
 
 {{define "head"}}<!doctype html>
@@ -46,7 +48,7 @@
 <input type="hidden" name="token" value="{{.Token}}">
 <div class="form-row">
 <label><span>Name</span><input name="name" required pattern="[a-z0-9][a-z0-9_\-]{0,31}" maxlength="32" placeholder="alice" autocapitalize="none" spellcheck="false"></label>
-<label><span>Password <small>· optional, generated if empty</small></span><input name="password" type="password" minlength="12" autocomplete="new-password"></label>
+<label><span>Password <small>· optional, generated if empty</small></span>{{template "password-input" false}}</label>
 <button class="btn primary">Add user</button>
 </div>
 <p class="hint">Lowercase letters, digits, - and _. The name becomes part of the user's address, so it cannot be changed later.</p>
@@ -62,7 +64,7 @@
 <p class="meta">{{count $u.Stats.Files "file"}}<span class="dot">·</span>{{bytes $u.Stats.Bytes}}<span class="dot">·</span>{{if $u.Stats.LastChange.IsZero}}empty{{else}}<span title="{{utc $u.Stats.LastChange}}">changed {{ago $u.Stats.LastChange $.Now}}</span>{{end}}</p>
 </div>
 <div class="user-actions">
-{{if $u.SignIn}}<form method="post" action="/admin/reset"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="name" value="{{$u.Name}}"><button class="btn">Reset password</button></form>
+{{if $u.SignIn}}<a class="btn" href="/admin/reset?name={{$u.Name}}">Reset password…</a>
 {{else}}<form method="post" action="/admin/add"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="name" value="{{$u.Name}}"><button class="btn">Give a sign-in</button></form>
 {{end}}<a class="btn quiet danger" href="/admin/remove?name={{$u.Name}}">Remove…</a>
 </div>
@@ -132,6 +134,25 @@
 </div>
 {{template "connect" .}}
 <div class="actions-row"><a class="btn primary" href="/admin/#user-{{.Name}}">Done</a></div>
+{{template "foot"}}{{end}}
+
+{{define "reset"}}{{template "head"}}<main class="narrow">
+<div class="card result">
+<h1>Reset {{.Name}}'s password</h1>
+<p class="muted">The old password stops working at once, so {{.Name}}'s devices stop syncing until they sign in with the new one. Their vault is not touched.</p>
+<form method="post" action="/admin/reset" class="choice">
+<input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="name" value="{{.Name}}">
+<div><h2>Generate one</h2><p class="hint">Random and hard to guess. It is shown once, with a copy button.</p></div>
+<button class="btn primary">Generate a password</button>
+</form>
+<div class="or"><span>or</span></div>
+<form method="post" action="/admin/reset" class="choice" autocomplete="off">
+<input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="name" value="{{.Name}}">
+<label><span>Type one <small>· at least 12 characters</small></span>{{template "password-input" true}}</label>
+<button class="btn">Set this password</button>
+</form>
+</div>
+<div class="actions-row"><a class="btn" href="/admin/#user-{{.Name}}">Cancel</a></div>
 {{template "foot"}}{{end}}
 
 {{define "confirm"}}{{template "head"}}<main class="narrow">

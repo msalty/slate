@@ -651,3 +651,27 @@ func TestCLIFolders(t *testing.T) {
 		t.Fatalf("a missing argument: %v", err)
 	}
 }
+
+func TestWebResetWithChosenPassword(t *testing.T) {
+	f, w, tok := newTestWeb(t)
+	f.admin.AddUser("alice", "")
+	origin := "https://notes.example.com"
+	if rec := get(w, "/admin/reset?name=alice"); rec.Code != 200 || !strings.Contains(rec.Body.String(), "Set this password") || !strings.Contains(rec.Body.String(), "Generate a password") {
+		t.Fatalf("reset page: %d", rec.Code)
+	}
+	rec := post(w, "/admin/reset", url.Values{"token": {tok}, "name": {"alice"}, "password": {"a password I chose"}}, origin)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "the one you chose") || strings.Contains(rec.Body.String(), "a password I chose") {
+		t.Fatalf("chosen reset: %d %s", rec.Code, rec.Body)
+	}
+	if f.users(t)[0].Hash != "hash(a password I chose)" {
+		t.Fatalf("users = %v", f.users(t))
+	}
+	if rec := post(w, "/admin/reset", url.Values{"token": {tok}, "name": {"alice"}, "password": {"too short"}}, origin); rec.Code != 400 || f.users(t)[0].Hash != "hash(a password I chose)" {
+		t.Fatalf("a short password: %d", rec.Code)
+	}
+	// Without a password, one is generated, as before.
+	rec = post(w, "/admin/reset", url.Values{"token": {tok}, "name": {"alice"}}, origin)
+	if rec.Code != 200 || f.users(t)[0].Hash == "hash(a password I chose)" || !strings.Contains(rec.Body.String(), `class="secret"`) {
+		t.Fatalf("generated reset: %d", rec.Code)
+	}
+}
