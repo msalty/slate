@@ -266,7 +266,7 @@ func TestConcurrentChanges(t *testing.T) {
 }
 
 func TestUsersConfRefusesBadNames(t *testing.T) {
-	if _, err := renderUsersConf(Env{}, []string{"alice", `x">`}); err == nil {
+	if _, err := renderUsersConf(Env{}, []string{"alice", `x">`}, nil); err == nil {
 		t.Fatal("a bad name reached the Apache config")
 	}
 }
@@ -456,5 +456,198 @@ func TestCLI(t *testing.T) {
 	}
 	if err := userCommand(f.admin, []string{"remove", "alice"}, nil, &out); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// --- vault folders ---
+
+func TestFolderNames(t *testing.T) {
+	for _, ok := range []string{"Work", "work", "My Notes", "notes.2026", "a", "x_y-z", strings.Repeat("a", 64)} {
+		if err := validFolder(ok); err != nil {
+			t.Errorf("%q refused: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", ".hidden", "..", "a/b", "a\\b", "trailing ", "trailing.", " lead", "-x", `a"b`, "a'b", "a%b", "a$b", "é", "a\tb", strings.Repeat("a", 65)} {
+		if err := validFolder(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestAddAndRemoveFolders(t *testing.T) {
+	f := newFixture(t)
+	f.admin.AddUser("alice", "")
+	f.admin.AddUser("bob", "")
+	kept, err := f.admin.AddFolder("alice", "Work")
+	if err != nil || kept {
+		t.Fatalf("AddFolder = %v, %v", kept, err)
+	}
+	if fi, err := os.Stat(f.env.folderOf("alice", "Work")); err != nil || !fi.IsDir() {
+		t.Fatalf("no folder: %v", err)
+	}
+	conf, _ := os.ReadFile(f.env.usersConf())
+	block := "<Location \"/dav/alice/Work\">\n    <RequireAll>\n        Require user alice\n        Require expr \"-d '" + f.env.folderOf("alice", "Work") + "'\""
+	if !strings.Contains(string(conf), block) {
+		t.Fatalf("users.conf:\n%s", conf)
+	}
+	// The folder's block comes after its user's, so it is the one that applies.
+	if strings.Index(string(conf), `"/dav/alice/Work"`) < strings.Index(string(conf), `"/dav/alice"`) {
+		t.Fatal("the folder's block comes before its user's")
+	}
+
+	os.Mkdir(f.env.folderOf("alice", "My Notes"), 0o755)
+	os.WriteFile(filepath.Join(f.env.folderOf("alice", "My Notes"), "a.md"), []byte("hi"), 0o644)
+	if kept, err := f.admin.AddFolder("alice", "My Notes"); err != nil || !kept {
+		t.Fatalf("existing folder = %v, %v", kept, err)
+	}
+	for _, c := range []struct{ user, folder string }{
+		{"alice", "Work"}, {"nobody", "Work"}, {"alice", "../bob"}, {"Alice", "x"},
+	} {
+		if _, err := f.admin.AddFolder(c.user, c.folder); !isRefusal(err) {
+			t.Errorf("AddFolder(%q, %q) = %v", c.user, c.folder, err)
+		}
+	}
+	os.WriteFile(filepath.Join(f.env.vaultOf("bob"), "file"), nil, 0o644)
+	if _, err := f.admin.AddFolder("bob", "file"); !isRefusal(err) {
+		t.Fatalf("a file as a folder: %v", err)
+	}
+
+	archived, err := f.admin.RemoveFolder("alice", "My Notes")
+	if err != nil || archived != "alice.My Notes-20261211-093000" {
+		t.Fatalf("RemoveFolder = %q, %v", archived, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(f.env.deletedDir(), archived, "a.md")); string(b) != "hi" {
+		t.Fatal("the archived folder lost its note")
+	}
+	conf, _ = os.ReadFile(f.env.usersConf())
+	if !strings.Contains(string(conf), "<Location \"/dav/alice/My Notes\">\n    Require all denied\n</Location>") {
+		t.Fatalf("a removed folder is not refused:\n%s", conf)
+	}
+	if _, err := f.admin.RemoveFolder("alice", "My Notes"); !isRefusal(err) {
+		t.Fatalf("second removal: %v", err)
+	}
+	// Added again, it works again, as a new empty folder.
+	if kept, err := f.admin.AddFolder("alice", "My Notes"); err != nil || kept {
+		t.Fatalf("re-add = %v, %v", kept, err)
+	}
+	conf, _ = os.ReadFile(f.env.usersConf())
+	if strings.Contains(string(conf), "Require all denied") {
+		t.Fatalf("a re-added folder is still refused:\n%s", conf)
+	}
+
+	o, _ := f.admin.Overview()
+	if o.FolderCount != 2 || len(o.Users[0].Folders) != 2 || o.Users[0].Folders[0].Name != "My Notes" {
+		t.Fatalf("overview = %+v", o.Users[0])
+	}
+
+	// Removing the user forgets their folders; their URL is refused as a whole.
+	f.admin.RemoveUser("alice")
+	if folders, _ := readFolders(f.env.foldersFile()); len(folders) != 0 {
+		t.Fatalf("folders = %v", folders)
+	}
+}
+
+func TestFolderReloadFailureLeavesNoTrace(t *testing.T) {
+	f := newFixture(t)
+	f.admin.AddUser("alice", "")
+	f.admin.reload = func([]string) error { return errors.New("apache said no") }
+	if _, err := f.admin.AddFolder("alice", "Work"); err == nil {
+		t.Fatal("no error")
+	}
+	if folders, _ := readFolders(f.env.foldersFile()); len(folders) != 0 {
+		t.Fatalf("the list kept a folder Apache never took: %v", folders)
+	}
+}
+
+func TestReadFoldersRefusesGarbage(t *testing.T) {
+	f := newFixture(t)
+	for _, bad := range []string{"alice\n", "alice\t../x\n", "alice\tWork\tgone\n", "Alice\tWork\n", "alice\tWork\tremoved\textra\n"} {
+		os.WriteFile(f.env.foldersFile(), []byte(bad), 0o600)
+		if _, err := readFolders(f.env.foldersFile()); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestOverviewHidesUsersOwnFolders(t *testing.T) {
+	f := newFixture(t)
+	f.admin.AddUser("alice", "")
+	f.admin.AddFolder("alice", "Work")
+	os.Mkdir(filepath.Join(f.env.vaultOf("alice"), "Medical"), 0o755)
+	o, _ := f.admin.Overview()
+	if len(o.Users[0].Folders) != 1 || o.Users[0].Folders[0].Name != "Work" {
+		t.Fatalf("folders = %+v", o.Users[0].Folders)
+	}
+}
+
+func TestWebFolders(t *testing.T) {
+	f, w, tok := newTestWeb(t)
+	f.admin.AddUser("alice", "")
+	origin := "https://notes.example.com"
+	rec := post(w, "/admin/folder/add", url.Values{"token": {tok}, "name": {"alice"}, "folder": {"My Notes"}}, origin)
+	body := rec.Body.String()
+	if rec.Code != 200 || !strings.Contains(body, "https://notes.example.com/dav/alice/") || !strings.Contains(body, `data-copy="My Notes"`) {
+		t.Fatalf("add: %d %s", rec.Code, body)
+	}
+	if rec := post(w, "/admin/folder/add", url.Values{"name": {"alice"}, "folder": {"Other"}}, origin); rec.Code != http.StatusForbidden {
+		t.Fatalf("a post without the token: %d", rec.Code)
+	}
+	if rec := post(w, "/admin/folder/add", url.Values{"token": {tok}, "name": {"alice"}, "folder": {"../x"}}, origin); rec.Code != 400 {
+		t.Fatalf("a bad folder: %d", rec.Code)
+	}
+
+	rec = get(w, "/admin/")
+	body = rec.Body.String()
+	for _, want := range []string{"My Notes", `data-copy="https://notes.example.com/dav/alice/"`, "/admin/folder/remove?name=alice&amp;folder=My%20Notes"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the overview lacks %s", want)
+		}
+	}
+	if rec := get(w, "/admin/folder/remove?name=alice&folder=My%20Notes"); rec.Code != 200 || !strings.Contains(rec.Body.String(), "Type My Notes to confirm") {
+		t.Fatalf("confirm: %d", rec.Code)
+	}
+	rec = post(w, "/admin/folder/remove", url.Values{"token": {tok}, "name": {"alice"}, "folder": {"My Notes"}, "confirm": {"my notes"}}, origin)
+	if rec.Code != 400 {
+		t.Fatalf("remove without the right confirmation: %d", rec.Code)
+	}
+	rec = post(w, "/admin/folder/remove", url.Values{"token": {tok}, "name": {"alice"}, "folder": {"My Notes"}, "confirm": {"My Notes"}}, origin)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), ".deleted/alice.My Notes-") {
+		t.Fatalf("remove: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestWebAssetsAndNoInlineCode(t *testing.T) {
+	_, w, _ := newTestWeb(t)
+	for path, ct := range map[string]string{"/admin/admin.css": "text/css", "/admin/admin.js": "text/javascript"} {
+		rec := get(w, path)
+		if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), ct) || rec.Body.Len() < 100 {
+			t.Errorf("%s: %d %s", path, rec.Code, rec.Header().Get("Content-Type"))
+		}
+	}
+	// The CSP allows no inline script or style, so the pages must have none.
+	body := get(w, "/admin/").Body.String()
+	for _, bad := range []string{"<style", "style=", "<script>", "onclick", "javascript:"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("the page has %s", bad)
+		}
+	}
+}
+
+func TestCLIFolders(t *testing.T) {
+	f := newFixture(t)
+	f.admin.AddUser("alice", "")
+	var out bytes.Buffer
+	if err := folderCommand(f.admin, []string{"add", "alice", "My Notes"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := folderCommand(f.admin, []string{"list"}, &out); err != nil || !strings.Contains(out.String(), "My Notes") {
+		t.Fatalf("%v %s", err, out.String())
+	}
+	if err := folderCommand(f.admin, []string{"remove", "alice", "My Notes"}, &out); err != nil || !strings.Contains(out.String(), ".deleted/alice.My Notes-") {
+		t.Fatalf("%v %s", err, out.String())
+	}
+	if err := folderCommand(f.admin, []string{"add", "alice"}, &out); !isRefusal(err) {
+		t.Fatalf("a missing argument: %v", err)
 	}
 }

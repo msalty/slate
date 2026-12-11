@@ -63,6 +63,12 @@ type UserRow struct {
 	SignIn   bool // has a password
 	Stats    Stats
 	StatsErr string
+	Folders  []FolderRow // the vault folders the admin made, not the user's own
+}
+
+type FolderRow struct {
+	Name  string
+	Stats Stats
 }
 
 type ArchivedRow struct {
@@ -71,9 +77,10 @@ type ArchivedRow struct {
 }
 
 type Overview struct {
-	Users    []UserRow // users with a sign-in, and folders without one
-	Archived []ArchivedRow
-	Total    Stats
+	Users       []UserRow // users with a sign-in, and folders without one
+	Archived    []ArchivedRow
+	Total       Stats
+	FolderCount int
 }
 
 func (a *Admin) Overview() (Overview, error) {
@@ -95,6 +102,17 @@ func (a *Admin) Overview() (Overview, error) {
 	for _, d := range dirs {
 		if d.IsDir() && validName(d.Name()) == nil && rows[d.Name()] == nil {
 			rows[d.Name()] = &UserRow{Name: d.Name()}
+		}
+	}
+	folders, err := readFolders(a.env.foldersFile())
+	if err != nil {
+		return o, err
+	}
+	for _, f := range folders {
+		if r := rows[f.User]; r != nil && r.SignIn && !f.Removed {
+			s, _ := vaultStats(a.env.folderOf(f.User, f.Name))
+			r.Folders = append(r.Folders, FolderRow{Name: f.Name, Stats: s})
+			o.FolderCount++
 		}
 	}
 	for _, r := range rows {

@@ -40,8 +40,9 @@ func (e Env) deletedDir() string { return filepath.Join(e.VaultDir, ".deleted") 
 func (e Env) vaultOf(name string) string {
 	return filepath.Join(e.VaultDir, name)
 }
-func (e Env) usersConf() string  { return filepath.Join(e.RunDir, "users.conf") }
-func (e Env) adminConf() string  { return filepath.Join(e.RunDir, "admin.conf") }
-func (e Env) adminFile() string  { return filepath.Join(e.RunDir, "admin.htpasswd") }
-func (e Env) secretFile() string { return filepath.Join(e.RunDir, "secret") }
-func (e Env) pidFile() string    { return filepath.Join(e.RunDir, "httpd.pid") }
+func (e Env) foldersFile() string { return filepath.Join(e.ConfigDir, "vault-folders") }
+func (e Env) usersConf() string   { return filepath.Join(e.RunDir, "users.conf") }
+func (e Env) adminConf() string   { return filepath.Join(e.RunDir, "admin.conf") }
+func (e Env) adminFile() string   { return filepath.Join(e.RunDir, "admin.htpasswd") }
+func (e Env) secretFile() string  { return filepath.Join(e.RunDir, "secret") }
+func (e Env) pidFile() string     { return filepath.Join(e.RunDir, "httpd.pid") }
