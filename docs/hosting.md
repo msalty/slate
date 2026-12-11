@@ -218,11 +218,6 @@ to reconnect), users changing their own password, and quotas.
 and the PWA install need, and forwards everything to the container. Four things
 it must get right:
 
-- **`SLATE_URL`.** Set it to the public address, e.g. `https://notes.example.com`.
-  It becomes Apache's `ServerName`. Apache refuses a MOVE or COPY whose
-  `Destination` scheme differs from its own (`dav_lookup_uri`; tested: 502
-  without it), and behind the proxy it would otherwise see `http`. Slate never
-  moves or copies, but Finder and Explorer do.
 - **Pass the original `Host` header.**
 - **Allow large request bodies.** nginx's default `client_max_body_size` is
   1 MB, which refuses most attachments. Slate reports a 413 as the server's
@@ -232,6 +227,14 @@ it must get right:
 
 Without a proxy, the container still works over plain HTTP on `localhost`,
 which browsers treat as secure. That is enough to try it out.
+
+**Moves and copies need nothing set.** A MOVE or COPY names its destination as
+a full URL, and Apache refuses one whose scheme differs from its own
+(`dav_lookup_uri`: 502). It compares only the scheme, never the host or port.
+Behind an HTTPS proxy Apache sees `http` while Finder and Explorer write
+`https`, so `slate.conf` rewrites the `Destination` header's `https://` to
+`http://` before mod_dav reads it. The path, and so the access check on it, is
+unchanged. Slate itself never moves or copies.
 
 **Volumes.**
 
@@ -244,7 +247,7 @@ which browsers treat as secure. That is enough to try it out.
 
 | Variable | Meaning |
 | --- | --- |
-| `SLATE_URL` | The public HTTPS address the proxy serves; becomes `ServerName` |
+| `SLATE_URL` | Optional: the public HTTPS address, shown to new users on the admin page. Without it the page uses the address it was opened at, with the proxy's `X-Forwarded-Proto` |
 | `ADMIN_PASSWORD_FILE` | Path of a Docker secret holding the admin password |
 | `ADMIN_PASSWORD` | The admin password itself, for hosts without secrets; `ADMIN_PASSWORD_FILE` wins if both are set |
 | `PUID`, `PGID` | Who files are written as, default 1000; must match the bridge's when both run |
@@ -262,18 +265,22 @@ gives it a domain and a certificate.
 
 - **Packaging lives elsewhere.** An Umbrel app is a `docker-compose.yml` and an
   `umbrel-app.yml` in an app store repository, such as a community app store,
-  pointing at the image published here. That is a follow-up once the image
-  exists, and it is checked against Umbrel's documentation when written.
+  pointing at a released image from here. Nothing in this repository depends
+  on it. It sets the admin password to Umbrel's per-install `APP_PASSWORD`, so
+  Umbrel shows it, and offers `SLATE_URL` as an app setting.
 - **Umbrel's sign-in off.** Umbrel's app proxy can require an Umbrel sign-in
   in front of an app. Slate and Finder send Basic auth and cannot do that
-  sign-in, so it is turned off for this app.
+  sign-in, so the package turns it off (`PROXY_AUTH_ADD: "false"`), as
+  Nextcloud's does. Every path has its own auth, except the app itself, which
+  is public anyway.
 - **Port.** Umbrel assigns the app's outside port. The container keeps 8080
   inside.
 - **Data.** `/vault` and `/config` map to folders in the app's data directory,
   so Umbrel's backups include them. `PUID`/`PGID` match the user Umbrel runs
   apps as.
 - **Use the NPM address, always.** Umbrel serves apps over plain HTTP on the LAN
-  (`http://umbrel.local:<port>`). Slate needs HTTPS there: without it the
+  (`http://umbrel.local:<port>`); umbrelOS 2.0 adds HTTPS on the same port,
+  with a certificate other devices may not trust. Slate needs HTTPS: without it the
   browser gives it no service worker, so no offline use or install, and no Web
   Crypto, so no encryption. Every device connects through the NPM domain,
   including on the LAN.
@@ -344,8 +351,9 @@ The app and sync:
 - [ ] The service worker never answers Slate's own `/dav/` requests from its
       cache. A browser tab opened directly at `/dav/` may show the app instead,
       from the service worker's fallback; that only affects the display.
-- [x] A MOVE with an `https` destination succeeds behind the proxy when
-      `SLATE_URL` is set. A COPY over an existing file succeeds.
+- [x] A MOVE with an `https` destination succeeds behind the proxy, and one
+      with an `http` destination without it, with nothing set. A COPY over an
+      existing file succeeds. Cross-user moves stay refused either way.
 - [ ] Finder can move, rename and copy files through Nginx Proxy Manager.
 
 Access:

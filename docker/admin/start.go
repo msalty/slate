@@ -40,9 +40,6 @@ func start(env Env) error {
 	if err := setApacheEnv(); err != nil {
 		return err
 	}
-	if os.Getenv("SLATE_URL") == "" {
-		log.Print("SLATE_URL is not set. Behind an HTTPS proxy, set it to the public address, or Finder and Explorer cannot move or copy files.")
-	}
 
 	own := func(path string) error {
 		if !root {
@@ -164,17 +161,13 @@ func start(env Env) error {
 	return syscall.Exec(env.HttpdBin, argv, os.Environ())
 }
 
-// setApacheEnv sets the two variables slate.conf reads. start runs Apache
-// with them; the CLI needs them too, to test the config before a reload.
+// setApacheEnv checks SLATE_URL and sets the variable slate.conf reads. start
+// runs Apache with it; the CLI needs it too, to test the config before a
+// reload.
 func setApacheEnv() error {
-	server, err := serverName(os.Getenv("SLATE_URL"))
-	if err != nil {
+	if _, err := publicURL(os.Getenv("SLATE_URL")); err != nil {
 		return err
 	}
-	if server == "" {
-		server = "http://localhost"
-	}
-	os.Setenv("SLATE_SERVER_NAME", server)
 	if os.Getenv("SLATE_LOG_LEVEL") == "" {
 		os.Setenv("SLATE_LOG_LEVEL", defaultLogLevel)
 	}
@@ -193,10 +186,9 @@ func envID(name string, fallback int) (int, error) {
 	return n, nil
 }
 
-// serverName turns SLATE_URL into Apache's ServerName, scheme included.
-// Apache compares a MOVE or COPY's Destination scheme with its own, and
-// behind an HTTPS proxy it would otherwise take its own to be http.
-func serverName(raw string) (string, error) {
+// publicURL checks SLATE_URL, the address users are shown on the admin page,
+// and gives it as scheme://host[:port]. It is optional; nothing else uses it.
+func publicURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", nil

@@ -279,7 +279,7 @@ func TestReadUsersRefusesGarbage(t *testing.T) {
 	}
 }
 
-func TestServerName(t *testing.T) {
+func TestPublicURL(t *testing.T) {
 	for in, want := range map[string]string{
 		"":                               "",
 		"https://notes.example.com":      "https://notes.example.com",
@@ -287,13 +287,13 @@ func TestServerName(t *testing.T) {
 		"http://192.168.1.5:8390":        "http://192.168.1.5:8390",
 		" https://notes.example.com:443": "https://notes.example.com:443",
 	} {
-		if got, err := serverName(in); err != nil || got != want {
-			t.Errorf("serverName(%q) = %q, %v", in, got, err)
+		if got, err := publicURL(in); err != nil || got != want {
+			t.Errorf("publicURL(%q) = %q, %v", in, got, err)
 		}
 	}
 	for _, bad := range []string{"notes.example.com", "ftp://x", "https://x/notes", "https://u:p@x", "https://x/?a=b"} {
-		if _, err := serverName(bad); err == nil {
-			t.Errorf("serverName(%q) accepted", bad)
+		if _, err := publicURL(bad); err == nil {
+			t.Errorf("publicURL(%q) accepted", bad)
 		}
 	}
 }
@@ -409,6 +409,28 @@ func TestWebShowsCountsNotNames(t *testing.T) {
 	}
 	if rec := get(w, "/admin"); rec.Code != http.StatusMovedPermanently {
 		t.Fatalf("/admin: %d", rec.Code)
+	}
+}
+
+func TestDavURL(t *testing.T) {
+	_, w, _ := newTestWeb(t)
+	r := httptest.NewRequest("GET", "http://umbrel.local:1124/admin/", nil)
+	w.public = ""
+	if got := w.davURL(r, "alice"); got != "http://umbrel.local:1124/dav/alice/" {
+		t.Errorf("plain: %s", got)
+	}
+	r.Host = "notes.example.com"
+	r.Header.Set("X-Forwarded-Proto", "https")
+	if got := w.davURL(r, "alice"); got != "https://notes.example.com/dav/alice/" {
+		t.Errorf("behind a proxy: %s", got)
+	}
+	r.Header.Set("X-Forwarded-Proto", "javascript")
+	if got := w.davURL(r, "alice"); got != "http://notes.example.com/dav/alice/" {
+		t.Errorf("odd proto: %s", got)
+	}
+	w.public = "https://notes.example.com"
+	if got := w.davURL(r, "alice"); got != "https://notes.example.com/dav/alice/" {
+		t.Errorf("SLATE_URL: %s", got)
 	}
 }
 

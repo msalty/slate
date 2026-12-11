@@ -21,7 +21,7 @@ type web struct {
 	env    Env
 	admin  *Admin
 	user   func(*http.Request) string // the signed-in user, from Apache
-	public string                     // SLATE_URL, for showing users their address
+	public string                     // SLATE_URL, if set, for showing users their address
 	now    func() time.Time
 }
 
@@ -30,7 +30,7 @@ func newWeb(env Env, admin *Admin) *web {
 		env:    env,
 		admin:  admin,
 		user:   func(*http.Request) string { return os.Getenv("REMOTE_USER") },
-		public: strings.TrimRight(os.Getenv("SLATE_URL"), "/"),
+		public: publicOrEmpty(os.Getenv("SLATE_URL")),
 		now:    time.Now,
 	}
 }
@@ -128,6 +128,7 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		}
 		w.page(rw, http.StatusOK, "password", map[string]any{
 			"Name": name, "Password": pw, "URL": w.davURL(r, name), "New": true, "Kept": kept,
+			"Plain":  strings.HasPrefix(w.davURL(r, name), "http:"),
 			"Chosen": r.PostFormValue("password") != "",
 		})
 	case "/admin/reset":
@@ -136,7 +137,8 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			w.refused(rw, err)
 			return
 		}
-		w.page(rw, http.StatusOK, "password", map[string]any{"Name": name, "Password": pw, "URL": w.davURL(r, name)})
+		w.page(rw, http.StatusOK, "password", map[string]any{"Name": name, "Password": pw, "URL": w.davURL(r, name),
+			"Plain": strings.HasPrefix(w.davURL(r, name), "http:")})
 	case "/admin/remove":
 		if r.PostFormValue("confirm") != name {
 			w.refused(rw, refuse("To remove %s, type their name exactly.", name))
@@ -153,10 +155,25 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func publicOrEmpty(raw string) string {
+	u, err := publicURL(raw)
+	if err != nil {
+		return ""
+	}
+	return u
+}
+
+// davURL is the address a user enters in Slate: SLATE_URL when it is set,
+// otherwise the address this page was reached at, with the scheme the proxy
+// reports (Nginx Proxy Manager, Caddy and Traefik send X-Forwarded-Proto).
 func (w *web) davURL(r *http.Request, name string) string {
 	base := w.public
 	if base == "" {
-		base = "https://" + r.Host
+		scheme := "http"
+		if p := strings.ToLower(r.Header.Get("X-Forwarded-Proto")); p == "https" || p == "http" {
+			scheme = p
+		}
+		base = scheme + "://" + r.Host
 	}
 	return base + "/dav/" + name + "/"
 }
@@ -328,6 +345,7 @@ code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; 
 <div class="panel">
 <p>In Slate: Settings → Sync → WebDAV.</p>
 <p>URL <code>{{.URL}}</code><br>User <code>{{.Name}}</code></p>
+{{if .Plain}}<p class="muted">This page was opened over plain HTTP, so this address is too. Slate needs HTTPS to work offline, install and encrypt: use the address your HTTPS proxy serves, with the same <code>/dav/{{.Name}}/</code> at the end.</p>{{end}}
 </div>
 <p><a class="button" href="/admin/">Back to users</a></p>
 {{template "foot"}}{{end}}
