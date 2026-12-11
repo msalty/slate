@@ -115,6 +115,17 @@ uid: 3f2a...@fastmail.com     # absent on notes you wrote yourself
 
 # Design review
 
+- **When:** Monday 21 September 2026, 9:30 – 10:00 AM
+- **Where:** Room 4B
+- **Link:** <https://meet.example/abc>
+
+## Attendees
+
+- [[Jane Doe]]
+- Sam Ortiz
+
+## Description
+
 Short description, if any.
 ```
 
@@ -272,6 +283,27 @@ as they do a hand-made one — `Standup (a41b)` with `title: Standup` reads as
 `Standup`, colon and all when the title has one — and a name in any other shape
 is read as its filename. One ambiguity is accepted: a file renamed by hand to
 exactly `<its title> (<hex>)` reads as its title.
+
+**Body.** The importer lays the frontmatter out again for reading, as it does
+a contact's (§2.2), so an imported meeting reads as one in any Markdown app. A
+level-one heading with the title. Then a list of the details, each only when
+there is one:
+
+- `**When:**`: `Monday 21 September 2026, 9:30 – 10:00 AM`, or `…, all day`,
+  with a span of days naming a shared month and year once
+  (`Monday 21 – Tuesday 22 September 2026, all day`);
+- `**Where:**`;
+- `**Join:**` for a link to a known meeting service, `**Link:**` for any other;
+- `**Calendar:**`.
+
+Then `## Attendees`, the same items as `attendees:` (above the cap, where there
+is no list, how many there are: `20 attendees`, §6.4), and `## Description`.
+One blank line between blocks, one newline at the end. English and fixed, never
+the machine's locale, and a 12-hour clock as the agenda shows one. A meeting
+held in a zone other than the owner's home zone adds the zone's city:
+`2:30 – 3:30 PM Budapest time`. The home zone is a helper setting, never the
+machine's zone of the moment, so travelling rewrites nothing (§6.5). Slate
+reads none of the body: the frontmatter stays the data.
 
 **Bodies stay short.** The description is truncated to roughly 500 characters,
 conference boilerplate is stripped, and the join link goes in `url` rather than
@@ -748,6 +780,14 @@ format is a contract with two sides.
 (https://github.com/msalty/slate-bridge-mac). An earlier plan — vdirsyncer for
 transport and a Python projector — is superseded; a helper for another OS
 would be a separate app writing the same format.*
+
+*Planned: a second helper, `slate-bridge-server`, takes the same engine to a
+Linux container for machines without macOS. It reads iCloud, Fastmail and other
+CalDAV/CardDAV servers, Google and Microsoft 365 over the network, so unlike
+the Mac helper it holds credentials, and it expands recurrence itself where the
+server does not. It writes this format byte for byte as the Mac helper does,
+and §6.2–§6.5 apply to it unchanged; one helper per vault still holds (§9). Its
+plan is `docs/SERVER-PLAN.md` in the helper's repository.*
 
 ```
 macOS Calendar accounts ──EventKit──┐

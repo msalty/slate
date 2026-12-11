@@ -19,7 +19,7 @@ shows them on the agenda only.
 | --- | --- | --- |
 | `backstage/calendar/Fastmail/2026/09/Design review (b361).md` | A timed, floating event with every blessed key, and attendees: a matched contact as a link, an unmatched one as plain text. | §2.1, §6.4 |
 | `backstage/calendar/Fastmail/2026/09/Office closed (3a77).md` | An all-day event over two days. `end` is **inclusive**: iCalendar's `DTEND:20260923` becomes `end: 2026-09-22`. | §3 |
-| `backstage/calendar/Work/2026/10/Tokyo sync (43ce).md` | A zoned event. `start`/`end` are Tokyo wall clock; west of Tokyo it lands on 30 September, and is filed in October's folder because the folder follows the file. A second account. | §3, §2.1 |
+| `backstage/calendar/Work/2026/10/Tokyo sync (43ce).md` | A zoned event. `start`/`end` are Tokyo wall clock; west of Tokyo it lands on 30 September, and is filed in October's folder because the folder follows the file. A second account. Its body says `Tokyo time`, the examples' home zone being New York. | §3, §2.1 |
 | `Contacts/Address Book/Fastmail/Jane Doe.md` | A full contact: every kind of detail, labelled keys (`phone_mobile`, `email_home` as a list because the label repeats), `job_title` rather than `title`, and the body laid out in Apple's order with `tel:`/`mailto:` links. `aliases:` so old names still resolve. | §2.2, §4.4 |
 | `Contacts/Address Book/Work/Jane Doe (Example Corp).md` | The same name arriving from a second account, disambiguated across the whole vault by `org`. A birthday without a year (`--03-02`). | §2.2 |
 | `Contacts/Notes on Jane Doe.md` | Your notes on a person, as *Write notes* makes them: its own name, and a `contact:` link back. | §5.5 |
@@ -30,6 +30,11 @@ shows them on the agenda only.
 four lowercase hex digits of the SHA-256 of its `uid` (UTF-8), lengthened a
 digit at a time — up to eight — only if another file in the same folder already
 has it. `3f2a9c@fastmail.com` → `b36177ac…` → `(b361)`.
+
+**Bodies.** Every meeting's body lays out its frontmatter for reading, as a
+contact's does: when, where, the link, the calendar, the attendees and the
+description (§2.1 *Body*). The examples are written with New York as the home
+zone.
 
 **What is deliberately not here.** No `synced_at:`, `generated:` or any other
 timestamp: the files must come out identical on every run (§6.5).
