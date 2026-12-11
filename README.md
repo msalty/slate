@@ -2477,7 +2477,9 @@ The deletions reach the server and your other devices from there.
 
 **The bulletproof shortcut:** serve the app itself from the same origin as the
 WebDAV endpoint (e.g. `https://cloud.example.com/notes/`). Same-origin requests
-skip CORS entirely and nothing above applies.
+skip CORS entirely and nothing above applies. The `slate` container image does
+exactly this, with a vault per user and an admin page for adding them: see
+[`docker/README.md`](docker/README.md).
 
 ### Google Drive
 

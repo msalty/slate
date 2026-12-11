@@ -1,0 +1,131 @@
+package main
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Stats is what the admin sees of a vault: how much, never what.
+type Stats struct {
+	Exists     bool
+	Files      int
+	Bytes      int64
+	LastChange time.Time // the newest file's modified time; zero when empty
+}
+
+// vaultStats walks one folder. Apache's in-flight upload files (.davfs.tmp…)
+// are not files of the vault and are left out, as Apache leaves them out of
+// listings. Symbolic links are not followed: Apache does not serve them.
+func vaultStats(dir string) (Stats, error) {
+	var s Stats
+	info, err := os.Stat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return s, err
+	}
+	if !info.IsDir() {
+		return s, nil
+	}
+	s.Exists = true
+	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.Type().IsRegular() || strings.HasPrefix(d.Name(), ".davfs.tmp") {
+			return nil
+		}
+		fi, err := d.Info()
+		if errors.Is(err, os.ErrNotExist) {
+			return nil // removed while we walked
+		}
+		if err != nil {
+			return err
+		}
+		s.Files++
+		s.Bytes += fi.Size()
+		if fi.ModTime().After(s.LastChange) {
+			s.LastChange = fi.ModTime()
+		}
+		return nil
+	})
+	return s, err
+}
+
+type UserRow struct {
+	Name     string
+	SignIn   bool // has a password
+	Stats    Stats
+	StatsErr string
+}
+
+type ArchivedRow struct {
+	Name  string // the folder's name under .deleted/
+	Stats Stats
+}
+
+type Overview struct {
+	Users    []UserRow // users with a sign-in, and folders without one
+	Archived []ArchivedRow
+	Total    Stats
+}
+
+func (a *Admin) Overview() (Overview, error) {
+	var o Overview
+	users, err := readUsers(a.env.usersFile())
+	if err != nil {
+		return o, err
+	}
+	rows := map[string]*UserRow{}
+	for _, u := range users {
+		rows[u.Name] = &UserRow{Name: u.Name, SignIn: true}
+	}
+	// A folder that would be a vault, but has no sign-in: made by hand, or
+	// left by a password file restored from an older backup.
+	dirs, err := os.ReadDir(a.env.VaultDir)
+	if err != nil {
+		return o, err
+	}
+	for _, d := range dirs {
+		if d.IsDir() && validName(d.Name()) == nil && rows[d.Name()] == nil {
+			rows[d.Name()] = &UserRow{Name: d.Name()}
+		}
+	}
+	for _, r := range rows {
+		s, err := vaultStats(a.env.vaultOf(r.Name))
+		if err != nil {
+			r.StatsErr = err.Error()
+		}
+		r.Stats = s
+		o.Users = append(o.Users, *r)
+		o.Total.add(s)
+	}
+	sort.Slice(o.Users, func(i, j int) bool { return o.Users[i].Name < o.Users[j].Name })
+
+	archived, err := os.ReadDir(a.env.deletedDir())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return o, err
+	}
+	for _, d := range archived {
+		if !d.IsDir() {
+			continue
+		}
+		s, _ := vaultStats(filepath.Join(a.env.deletedDir(), d.Name()))
+		o.Archived = append(o.Archived, ArchivedRow{Name: d.Name(), Stats: s})
+	}
+	return o, nil
+}
+
+func (s *Stats) add(o Stats) {
+	s.Files += o.Files
+	s.Bytes += o.Bytes
+	if o.LastChange.After(s.LastChange) {
+		s.LastChange = o.LastChange
+	}
+}
