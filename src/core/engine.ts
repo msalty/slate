@@ -36,10 +36,15 @@
 import { signal } from '@preact/signals'
 import type { RemoteAdapter, RemoteEntry, SyncMeta, SyncSlot, SyncStatus, VaultFile } from './types'
 import { isPreconditionFailed } from './types'
-import { merge3 } from './merge'
+import { type MergeResult, merge3 } from './merge'
+import { KEYRING_PATH, type VaultKeys, mergeKeyringTexts } from './crypto/keyring'
+import { decryptNote, encryptNote } from './crypto/note'
+import { isSealedText, vaultKeys } from './sealed'
 import {
   acceptDeletion,
   addAttachment,
+  clearCloudMeta,
+  clearFolderMeta,
   dirtyCount,
   folderPendingCount,
   forget,
@@ -52,8 +57,10 @@ import {
   persistDeviceRegistry,
 } from './vault'
 import { isDevicePath, localDeviceName, recordWrite } from './devices'
-import { pushVersion } from './db'
+import { getMeta, pushVersion, setMeta } from './db'
 import { hashBlob, hashText, isNotePath, mimeForPath, ymd } from './util'
+import { isIgnoredPath } from './ignore'
+import { isProvisional } from './provisional'
 
 /**
  * The name this device signs conflict copies with. One value for every engine:
@@ -113,6 +120,73 @@ export interface EngineConfig {
   describeIdle: (adapter: RemoteAdapter) => string
   /** What the status line says when nothing is attached. */
   idleDetail: string
+}
+
+/**
+ * Two edits of one file as one, or undefined when they cannot be combined.
+ *
+ * Line by line for everything but the encryption keyring, which is merged by
+ * what it means (docs/encryption.md §3.1): two devices that each changed the
+ * password, or set up encryption before ever syncing, must not leave a conflict
+ * copy that only one of them can unlock. That needs no common ancestor, so it
+ * is tried even where the line merge has nothing to merge against.
+ *
+ * An encrypted note is merged by what it says, while the vault is unlocked
+ * (docs/encryption.md §8.1): every side is decrypted, the plaintexts merged,
+ * and a clean result encrypted again if either side was encrypted. Locked, or
+ * with a side that will not decrypt, the stored texts are merged line by line
+ * as they are: an edit to the front matter on one side and to the body on the
+ * other still merges, and two edits to the body, whose ciphertext is one line,
+ * keep a conflict copy.
+ */
+async function mergeFor(
+  path: string,
+  base: string | undefined,
+  local: string,
+  remote: string,
+): Promise<MergeResult | undefined> {
+  if (path === KEYRING_PATH) {
+    const merged = mergeKeyringTexts(local, remote)
+    if (merged !== undefined) return { merged, conflict: false, conflicts: 0 }
+  }
+  if (base === undefined) return undefined
+  const keys = vaultKeys.peek()
+  if (keys && isNotePath(path) && (isSealedText(local) || isSealedText(remote) || isSealedText(base))) {
+    const [b, l, r] = await Promise.all([base, local, remote].map((t) => opened(t, keys)))
+    if (b !== undefined && l !== undefined && r !== undefined) {
+      const m = merge3(b, l, r)
+      if (m.conflict || !(isSealedText(local) || isSealedText(remote))) return m
+      return { ...m, merged: await encryptNote(m.merged, keys) }
+    }
+  }
+  return merge3(base, local, remote)
+}
+
+/** An encrypted note's text decrypted, any other as it is; undefined if it will not decrypt. */
+async function opened(text: string, keys: VaultKeys): Promise<string | undefined> {
+  if (!isSealedText(text)) return text
+  try {
+    return (await decryptNote(text, keys)).text
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * A conflict copy's text. The remote side of an encrypted note is copied
+ * encrypted: decrypted and encrypted again under the copy's own heading while
+ * the vault is unlocked, so the copy reads cleanly, and as it is otherwise.
+ */
+async function conflictCopyText(header: string, remote: string): Promise<string> {
+  const keys = vaultKeys.peek()
+  if (keys && isSealedText(remote)) {
+    try {
+      return await encryptNote(header + (await decryptNote(remote, keys)).text, keys)
+    } catch {
+      // Not ours to open: copied as it is, still encrypted.
+    }
+  }
+  return header + remote
 }
 
 export class SyncEngine {
@@ -296,9 +370,20 @@ export class SyncEngine {
 
       const remoteList = await this.remote().list()
       const remoteFiles = new Map<string, RemoteEntry>()
-      for (const e of remoteList) if (!e.isDir) remoteFiles.set(e.path, e)
+      for (const e of remoteList) if (!e.isDir && !isIgnoredPath(e.path)) remoteFiles.set(e.path, e)
+      await this.adoptTarget(remoteFiles)
 
-      const paths = new Set<string>([...listAll().map((f) => f.path), ...remoteFiles.keys()])
+      /*
+       * Other tools' files — lock files, `.git`, `.obsidian` — on either side.
+       * See core/ignore.ts. Skipped here rather than in each adapter so that one
+       * already in the vault (pulled before this rule, or added by hand) is
+       * left alone too, instead of being pushed at a server that refuses it on
+       * every run.
+       */
+      const local = listAll()
+        .map((f) => f.path)
+        .filter((p) => !isIgnoredPath(p))
+      const paths = new Set<string>([...local, ...remoteFiles.keys()])
       /*
        * Device records are a phase of their own, finished before anything else
        * starts.
@@ -397,6 +482,66 @@ export class SyncEngine {
   }
 
   /**
+   * Make sure every file's record is about the store this run is talking to.
+   *
+   * The records — "it held these bytes, at this revision" — are only true of
+   * the store that made them. Pointing a device at a new WebDAV server, even
+   * one holding a faithful copy of the old, may change every revision and some
+   * of the content, and reading the old records against it deleted notes the
+   * new server lacked and replaced edits with whatever older copy it held. So
+   * the store's identity is kept beside the records, and when it changes, the
+   * records the store cannot vouch for go. See `clearCloudMeta`.
+   *
+   * A record the store *can* vouch for stays: the file is there, at exactly
+   * the revision (or, without revisions, the modified time) the record says
+   * it confirmed. That is the same version, so the record is true of this
+   * store too — a byte-for-byte copy settles without a single download.
+   *
+   * The first time a device runs this code there is no identity recorded, and
+   * the device may or may not have been moved before. Here the listing has to
+   * decide: if most of what the records describe is still there as described,
+   * this is the store they were made against, and the few that differ are
+   * simply edits from other devices — every record stays, and those are
+   * pulled and merged as usual. Otherwise it is treated as a new store.
+   *
+   * After the listing and before any file is reconciled, under the run's lock,
+   * so no run acts on records that are about to go.
+   */
+  private async adoptTarget(remote: Map<string, RemoteEntry>): Promise<void> {
+    const target = this.remote().target?.()
+    if (!target) return
+    const key = `${this.cfg.slot}.target`
+    const known = await getMeta<string>(key)
+    if (known === target) return
+
+    const slot = this.cfg.slot
+    const vouched = (f: VaultFile): boolean => {
+      const m = metaFor(f, slot)
+      const R = remote.get(f.path)
+      if (!R) return false
+      if (R.rev !== undefined) return m.remoteRev !== undefined && R.rev === m.remoteRev
+      return R.mtime !== undefined && m.remoteMtime !== undefined && Math.abs(R.mtime - m.remoteMtime) <= 1500
+    }
+    const recorded = listAll().filter((f) => {
+      const m = metaFor(f, slot)
+      return m.remoteRev !== undefined || m.remoteMtime !== undefined
+    })
+    const sameStore =
+      known === undefined &&
+      recorded.length > 0 &&
+      recorded.filter(vouched).length * 2 >= recorded.length
+
+    if (!sameStore) {
+      const cleared =
+        slot === 'cloud' ? await clearCloudMeta(vouched) : (await clearFolderMeta(), recorded.length)
+      if (cleared) this.setStatus({ detail: `New server — comparing ${cleared} file${cleared === 1 ? '' : 's'} once…` })
+    }
+    // Written after the records are dealt with: interrupted in between, the
+    // next run finds the old identity and simply decides again.
+    await setMeta(key, target)
+  }
+
+  /**
    * Save this run's record of what this device pushed, and push it too.
    *
    * It only becomes pending at the very end of the run that filled it, so
@@ -469,6 +614,13 @@ export class SyncEngine {
     // ---- local-only
     if (!R) {
       if (meta.baseHash === undefined) {
+        /*
+         * A note made a moment ago and not yet written in, which goes again if
+         * it is left that way — see core/provisional.ts. Sent now, every other
+         * device would get an empty Untitled and then lose it on the next run.
+         * The first word typed in it makes it a new file like any other.
+         */
+        if (isProvisional(path)) return
         // Never reconciled with this target: this is simply a new local file.
         return this.push(path, L, undefined)
       }
@@ -707,6 +859,7 @@ export class SyncEngine {
       const copy = this.conflictPath(path)
       await addAttachment(blob, copy)
       conflicts.push(copy)
+      await this.keptAside(path, { baseHash: remoteHash, remoteRev: R.rev, remoteMtime: R.mtime })
       await this.push(path, L, R.rev)
       return
     }
@@ -728,52 +881,49 @@ export class SyncEngine {
       return
     }
 
-    const base = metaFor(L, slot).baseText
-    if (base !== undefined) {
-      const m = merge3(base, localText, remoteText)
-      if (!m.conflict) {
-        // Clean merge: both sets of edits survive.
-        const hash = await hashText(m.merged)
-        const now = Date.now()
-        await pushVersion({
-          path,
-          at: now,
-          text: localText,
-          hash: L.hash,
-          reason: 'conflict-merge',
-          device: localDeviceName(),
-        })
-        const stamped: SyncMeta = {
-          ...metaFor(L, slot),
-          remoteRev: R.rev,
-          remoteMtime: R.mtime,
-        }
-        const installed = await installFromRemote(
-          [
-            {
-              ...L,
-              text: m.merged,
-              hash,
-              size: m.merged.length,
-              mtime: now,
-              // Merged text is new to *both* targets, whichever one produced it.
-              dirty: true,
-              sync: slot === 'cloud' ? stamped : L.sync,
-              folder: slot === 'folder' ? stamped : L.folder,
-            },
-          ],
-          // The merge was of the local text as it was; an edit since means merging again.
-          (p) => getRaw(p)?.hash !== L.hash,
-        )
-        if (!installed) {
-          const fresh = getRaw(path)
-          if (fresh && !fresh.deleted) return this.resolve(path, fresh, R, conflicts, remoteText)
-          return
-        }
-        const merged = getRaw(path)
-        if (merged) await this.push(path, merged, R.rev)
+    const m = await mergeFor(path, metaFor(L, slot).baseText, localText, remoteText)
+    if (m && !m.conflict) {
+      // Clean merge: both sets of edits survive.
+      const hash = await hashText(m.merged)
+      const now = Date.now()
+      await pushVersion({
+        path,
+        at: now,
+        text: localText,
+        hash: L.hash,
+        reason: 'conflict-merge',
+        device: localDeviceName(),
+      })
+      const stamped: SyncMeta = {
+        ...metaFor(L, slot),
+        remoteRev: R.rev,
+        remoteMtime: R.mtime,
+      }
+      const installed = await installFromRemote(
+        [
+          {
+            ...L,
+            text: m.merged,
+            hash,
+            size: m.merged.length,
+            mtime: now,
+            // Merged text is new to *both* targets, whichever one produced it.
+            dirty: true,
+            sync: slot === 'cloud' ? stamped : L.sync,
+            folder: slot === 'folder' ? stamped : L.folder,
+          },
+        ],
+        // The merge was of the local text as it was; an edit since means merging again.
+        (p) => getRaw(p)?.hash !== L.hash,
+      )
+      if (!installed) {
+        const fresh = getRaw(path)
+        if (fresh && !fresh.deleted) return this.resolve(path, fresh, R, conflicts, remoteText)
         return
       }
+      const merged = getRaw(path)
+      if (merged) await this.push(path, merged, R.rev)
+      return
     }
 
     // Overlapping edits, or no common ancestor to merge against. Keep both.
@@ -784,7 +934,7 @@ export class SyncEngine {
       `> This is the version that was on ${this.conflictSource()} when a conflicting edit\n` +
       `> was found. Your version is still in **${path}**. Merge whatever you need from\n` +
       `> here, then delete this file.\n\n`
-    const copyText = header + remoteText
+    const copyText = await conflictCopyText(header, remoteText)
     const copyHash = await hashText(copyText)
     await installFromRemote([
       {
@@ -802,9 +952,32 @@ export class SyncEngine {
       },
     ])
     conflicts.push(copy)
+    await this.keptAside(path, {
+      baseHash: await hashText(remoteText),
+      baseText: remoteText,
+      remoteRev: R.rev,
+      remoteMtime: R.mtime,
+    })
 
     // Now the local version can safely take the canonical path.
     await this.push(path, L, R.rev)
+  }
+
+  /**
+   * Record that the target's version has been dealt with — kept as a copy —
+   * before trying to replace it.
+   *
+   * Without this, a push that failed after the copy was made (a dropped
+   * connection, a server that will not overwrite) left the record saying the
+   * target's version had never been seen, and the next run found the same
+   * disagreement and made another copy: one more every run, until the push
+   * finally went through. With the target's version as the base, the next run
+   * sees only a local change waiting to be sent, and sends it.
+   *
+   * The file stays pending: its bytes are not the ones recorded here.
+   */
+  private async keptAside(path: string, seen: Parameters<typeof markSynced>[1]): Promise<void> {
+    await markSynced(path, seen, this.cfg.slot)
   }
 
   /** What the conflict copy's header calls the side it came from. */

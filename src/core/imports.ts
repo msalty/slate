@@ -26,12 +26,15 @@ import { eventTitle } from './eventname'
 import { moveNoteToFolder } from './folders'
 import { splitWikiInner, formatWikiLink } from './wikilink'
 import {
-  backlinkMap,
+  backstageEvents,
   createNote,
   detachNote,
   getEntry,
   getText,
   isExternal,
+  isHidden,
+  linkableNotes,
+  occupied,
   linkNameFor,
   resolveLink,
 } from './vault'
@@ -62,6 +65,49 @@ function meetingTitle(entry: NoteIndexEntry): string {
   )
 }
 
+/* ------------------------------------------------------------------ kinds */
+
+/**
+ * What an import is, by the one rule everything that treats meetings and
+ * people differently shares: no `start:` at all is a person; a `start:` that
+ * reads as a time is a meeting; a `start:` nobody can read is a meeting with a
+ * broken time — never a person. Write notes and Detach each once had a rule of
+ * their own, and Detach's took every unreadable meeting for a contact: it moved
+ * it into `Contacts/` and took its ownership keys away.
+ */
+export type ImportKind = 'meeting' | 'contact' | 'broken-meeting'
+
+export function importKind(path: string): ImportKind | undefined {
+  const entry = getEntry(path)
+  const text = getText(path)
+  if (!entry || entry.source === undefined || text === undefined) return undefined
+  if (entry.event) return 'meeting'
+  return 'start' in parseFrontmatter(text).data ? 'broken-meeting' : 'contact'
+}
+
+/** Refused, with what to do about it: a meeting whose time cannot be read. */
+export class BrokenMeetingError extends Error {
+  constructor(path: string, doing: 'detach' | 'notes') {
+    super(
+      `"${getEntry(path)?.title ?? path}" has a start time Slate can't read. Fix the time in the ` +
+        `calendar it comes from; once it syncs you can ${doing === 'detach' ? 'detach it' : 'write notes on it'}.`,
+    )
+    this.name = 'BrokenMeetingError'
+  }
+}
+
+/**
+ * A Detach that moved the note but could not take the importer's keys off it.
+ * Carries where it went: the note is in your own folder, still an import and
+ * still read-only, and pressing Detach there again finishes the job.
+ */
+export class DetachIncompleteError extends Error {
+  constructor(readonly dest: string) {
+    super(`Moved to ${dest}, but it is still kept up to date by its importer.`)
+    this.name = 'DetachIncompleteError'
+  }
+}
+
 /* ------------------------------------------------------------------ detach */
 
 /**
@@ -88,9 +134,11 @@ function meetingTitle(entry: NoteIndexEntry): string {
  * changing, and the live one keeps up with the calendar.
  */
 export async function detachAndFile(path: string): Promise<string | undefined> {
-  const entry = getEntry(path)
-  const text = getText(path)
-  if (!entry || entry.source === undefined || text === undefined) return undefined
+  const kind = importKind(path)
+  if (!kind) return undefined
+  if (kind === 'broken-meeting') throw new BrokenMeetingError(path, 'detach')
+  const entry = getEntry(path)!
+  const text = getText(path)!
 
   const data = parseFrontmatter(text).data
   const event = eventFor(data)
@@ -101,40 +149,52 @@ export async function detachAndFile(path: string): Promise<string | undefined> {
         (n) => `${eventNoteName(meetingTitle(entry), startDate(data, event), n)}.md`,
       )
     : await moveNoteToFolder(path, CONTACTS_FOLDER)
-  await detachNote(dest)
+  /*
+   * Checked rather than assumed. A file deleted by a sync as the move began is
+   * moved nowhere, and the destination it was given is a path with nothing at
+   * it; reporting that as detached opened a note that did not exist.
+   */
+  if (!occupied(dest)) throw new Error(`"${entry.title}" was gone before it could be moved.`)
+  try {
+    await detachNote(dest)
+  } catch {
+    throw new DetachIncompleteError(dest)
+  }
+  if (getEntry(dest)?.source !== undefined) throw new DetachIncompleteError(dest)
   return dest
 }
 
 /* ------------------------------------------------------------- write notes */
 
 /**
- * Your own notes on each import, by what names it: `meeting:` for a meeting,
- * `contact:` for a person. Keyed `<key>\u0000<target path>`.
+ * Your own notes on each note they are *about*, by the property that says so:
+ * `meeting:` for a meeting, `contact:` for a person. Keyed
+ * `<key>\u0000<record>` (see `recordOf`).
  *
- * Found through the backlinks, so only notes that link to an import are read,
- * and a note that merely mentions one in passing does not count: the property
- * is what says "these are my notes on this". Worked out once per change to the
- * vault rather than per question — the agenda asks for every imported row on
- * every render, and each answer re-read the frontmatter of every note linking
- * to that meeting.
+ * The property is what says "these are my notes on this"; a note that merely
+ * mentions something in passing does not count. Worked out once per change to
+ * the vault, each note read once — not once per import it links to, which is
+ * what walking the backlinks did — and only the notes whose frontmatter has
+ * one of the two keys are parsed at all. Not only for imports: a person you
+ * have detached is still the person your notes are about, and those notes
+ * still go first in their mentions.
  */
 const notesNamed = computed(() => {
   const out = new Map<string, string[]>()
-  for (const [target, sources] of backlinkMap.value) {
-    if (getEntry(target)?.source === undefined) continue
-    for (const p of sources) {
-      const e = getEntry(p)
-      if (!e || isExternal(e)) continue
-      const data = parseFrontmatter(getText(p) ?? '').data
-      for (const key of ['meeting', 'contact']) {
-        const v = data[key]
-        const link = typeof v === 'string' ? /^\s*\[\[(.*)\]\]\s*$/.exec(v)?.[1] : undefined
-        if (link === undefined || resolveLink(splitWikiInner(link).target) !== target) continue
-        const k = `${key}\u0000${target}`
-        const list = out.get(k)
-        if (list) list.push(p)
-        else out.set(k, [p])
-      }
+  for (const e of linkableNotes.value) {
+    if (isExternal(e) || !e.links.length) continue
+    const text = getText(e.path) ?? ''
+    if (!/^(meeting|contact):/m.test(text)) continue
+    const data = parseFrontmatter(text).data
+    for (const key of ['meeting', 'contact']) {
+      const v = data[key]
+      const link = typeof v === 'string' ? /^\s*\[\[(.*)\]\]\s*$/.exec(v)?.[1] : undefined
+      const target = link === undefined ? undefined : resolveLink(splitWikiInner(link).target)
+      if (!target) continue
+      const k = `${key}\u0000${recordOf(target)}`
+      const list = out.get(k)
+      if (!list) out.set(k, [e.path])
+      else if (!list.includes(e.path)) list.push(e.path)
     }
   }
   for (const list of out.values()) list.sort()
@@ -142,7 +202,46 @@ const notesNamed = computed(() => {
 })
 
 function notesNaming(key: string, target: string): string[] {
-  return notesNamed.value.get(`${key}\u0000${target}`) ?? []
+  return notesNamed.value.get(`${key}\u0000${recordOf(target)}`) ?? []
+}
+
+/**
+ * The record an import stands for — its `source:` and `uid:` — or, for any
+ * other note, its path.
+ *
+ * Notes are kept against the record rather than the file, because one record
+ * can have two files: a trashed meeting restored beside the copy the importer
+ * wrote afresh, or a sync conflict copy. The agenda shows one row per record
+ * (`eventsByDay`), and notes written from the other copy were not that row's —
+ * its pencil stayed unlit, and pressing it made a second `… 2.md`.
+ */
+function recordOf(path: string): string {
+  const e = getEntry(path)
+  return e?.source !== undefined ? `record\u0000${e.source}\u0000${e.uid}` : `path\u0000${path}`
+}
+
+/**
+ * The copy of an import everything else should use: where a record has two
+ * files, the importer's own (the one in backstage), or failing that the first
+ * by path — the same one the agenda shows (`eventsByDay`). Notes are written
+ * against it, so they link to the copy that stays when the other is cleared
+ * away, and two presses on the two copies are one request, not two notes.
+ */
+const canonical = computed(() => {
+  const out = new Map<string, string>()
+  for (const e of [...linkableNotes.value, ...backstageEvents.value]) {
+    if (e.source === undefined) continue
+    const k = recordOf(e.path)
+    const other = out.get(k)
+    const better =
+      !other || (isHidden(e.path) !== isHidden(other) ? isHidden(e.path) : e.path < other)
+    if (better) out.set(k, e.path)
+  }
+  return out
+})
+
+export function canonicalCopy(path: string): string {
+  return getEntry(path)?.source === undefined ? path : (canonical.value.get(recordOf(path)) ?? path)
 }
 
 /** Your own notes about a meeting: the ones whose `meeting:` names it. */
@@ -181,10 +280,11 @@ export function notesAbout(
    * and the agenda pencil in quick succession — both found none and made two.
    * A press while one is under way gets that one's answer.
    */
-  const running = inFlight.get(imported)
+  const target = canonicalCopy(imported)
+  const running = inFlight.get(target)
   if (running) return running
-  const p = findOrMake(imported).finally(() => inFlight.delete(imported))
-  inFlight.set(imported, p)
+  const p = findOrMake(target).finally(() => inFlight.delete(target))
+  inFlight.set(target, p)
   return p
 }
 
@@ -193,18 +293,14 @@ const inFlight = new Map<string, Promise<{ path: string; created: boolean } | un
 async function findOrMake(
   imported: string,
 ): Promise<{ path: string; created: boolean } | undefined> {
-  const entry = getEntry(imported)
-  const text = getText(imported)
-  if (!entry || entry.source === undefined || text === undefined) return undefined
-  /*
-   * A person is an import with no `start:` at all. One that has a `start:`
-   * nobody could read is a meeting with a broken time, not a contact — asked
-   * about as one, it got `Contacts/Notes on Standup (a41b).md`.
-   */
-  if (!entry.event) {
-    const said = parseFrontmatter(text).data
-    return 'start' in said ? undefined : contactNotes(imported, entry)
-  }
+  const kind = importKind(imported)
+  if (!kind) return undefined
+  // Said, not swallowed: the button was there, and pressing it did nothing.
+  if (kind === 'broken-meeting') throw new BrokenMeetingError(imported, 'notes')
+  const entry = getEntry(imported)!
+  const text = getText(imported)!
+  if (kind === 'contact') return contactNotes(imported, entry)
+  if (!entry.event) return undefined // a meeting always has one; this tells the type so
   const meeting = imported
   const existing = notesForMeeting(meeting)
   if (existing.length) return { path: existing[0], created: false }

@@ -13,6 +13,11 @@ import { LinkDialog } from './LinkDialog'
 import { FilePicker } from './FilePicker'
 import { NotePicker } from './NotePicker'
 import { PromptDialog } from './PromptDialog'
+import { openSecretMenu } from './encryptionUi'
+import type { SecretMenuRequest } from '../editor/secrets'
+import { EncryptionDialog } from './EncryptionDialog'
+import { VaultLock } from './VaultLock'
+import { lastLock } from '../core/encryption'
 import { ConfirmDialog } from './ConfirmDialog'
 import { escapeClaimed, modalOpen } from './modal'
 import { NewEventDialog } from './NewEventDialog'
@@ -30,6 +35,8 @@ import { QuickAdd, closeQuickAdd, openQuickAdd, quickAddOpen } from './QuickAdd'
 import { clearedSearch, parseLaunchIntent } from '../core/capture'
 import { settings, update } from '../core/settings'
 import { connectBackend } from '../app/backend'
+import { reconnectFromUi } from './folderReconnect'
+import { printNote } from './printNote'
 import { recentConflicts, recentFailures, status, sync } from '../core/sync'
 import {
   folderConflicts,
@@ -39,7 +46,7 @@ import {
   folderNeedsPermission,
   folderStatus,
   folderSync,
-  reconnectFolder,
+  folderProblem,
 } from '../core/foldersync'
 import { ready, resolveLink } from '../core/vault'
 import {
@@ -137,6 +144,23 @@ export function App() {
     installMirror()
     resumePopouts()
   }, [])
+
+  /*
+   * The vault locking itself is worth a word: the next encrypted note will ask
+   * for the password, and without this nobody would know why.
+   */
+  useEffect(
+    () =>
+      lastLock.subscribe((lock) => {
+        if (!lock) return
+        if (lock.reason === 'idle') {
+          notify(`Vault locked after ${settings.peek().autoLockMinutes} minutes without use.`)
+        } else if (lock.reason === 'keyring-changed') {
+          notify('This vault’s encryption keys changed on another device. Unlock again to carry on.', 'error')
+        }
+      }),
+    [],
+  )
 
   /* ---- theme ------------------------------------------------------- */
   useEffect(() => {
@@ -236,6 +260,8 @@ export function App() {
       )
     }
     const onLinkDialog = () => editLinkAtCaret()
+    // An inline secret's chip: reveal, copy, edit, decrypt.
+    const onSecret = (e: Event) => openSecretMenu((e as CustomEvent<SecretMenuRequest>).detail)
     const onDue = (e: Event) => {
       const { x, y, pos, current } = (
         e as CustomEvent<{ x: number; y: number; pos: number; current?: number }>
@@ -255,6 +281,7 @@ export function App() {
     addEventListener('slate:uri', onUri)
     addEventListener('slate:link-dialog', onLinkDialog)
     addEventListener('slate:due', onDue)
+    addEventListener('slate:secret', onSecret)
     addEventListener('slate:table-band', onTableBandRequest)
     return () => {
       removeEventListener('slate:properties', onProperties)
@@ -264,6 +291,7 @@ export function App() {
       removeEventListener('slate:uri', onUri)
       removeEventListener('slate:link-dialog', onLinkDialog)
       removeEventListener('slate:due', onDue)
+      removeEventListener('slate:secret', onSecret)
       removeEventListener('slate:table-band', onTableBandRequest)
     }
   }, [])
@@ -337,6 +365,16 @@ export function App() {
       } else if (k === 's' && !e.shiftKey) {
         e.preventDefault()
         void sync()
+      } else if (k === 'p' && !e.shiftKey) {
+        /*
+         * The browser's own ⌘P would print the app — panels, list and all —
+         * which is never what anybody pressing it here means. It prints the
+         * note instead, and the dialog it opens is where "Save as PDF" is.
+         */
+        e.preventDefault()
+        const path = activePath.value
+        if (path) void printNote(path)
+        else notify('Open a note to print it.')
       } else if (k === ',') {
         e.preventDefault()
         settingsOpen.value = true
@@ -486,6 +524,7 @@ export function App() {
             <div class="pane-head">
               <VaultSwitcher />
               <span class="spacer" />
+              <VaultLock />
               <button
                 class="icon-btn"
                 onClick={() => (settingsOpen.value = true)}
@@ -625,6 +664,7 @@ export function App() {
       <FilePicker />
       <NotePicker />
       <PromptDialog />
+      <EncryptionDialog />
       <ConfirmDialog />
       <NewEventDialog />
       <Lightbox />
@@ -653,11 +693,15 @@ function FolderStatus() {
     return (
       <button
         class="status-btn"
-        onClick={() => void reconnectFolder()}
-        title={`Slate needs permission to use “${folderName.value}” again`}
+        onClick={() => void reconnectFromUi()}
+        title={
+          folderProblem.value
+            ? `“${folderName.value}” could not be reopened: ${folderProblem.value}`
+            : `Slate needs permission to use “${folderName.value}” again`
+        }
       >
         <IconWarn size={11} style={{ verticalAlign: '-1px', marginRight: 4 }} />
-        Reconnect “{folderName.value}”
+        Reconnect {folderName.value ? `“${folderName.value}”` : 'folder'}
       </button>
     )
   }

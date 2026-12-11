@@ -313,6 +313,53 @@ export const editorTheme = EditorView.theme({
     borderBottom: '6px solid transparent',
   },
   '.cm-line.cm-table': { fontFamily: 'var(--font-mono)', fontSize: '0.88em' },
+  /*
+   * A drawn fence — a diagram in place of its source. See fences.ts.
+   *
+   * The `--pele-*` variables are how the Mermaid renderer is told its colours,
+   * and pointing them at the app's own is the whole of theming it: they
+   * resolve when the SVG is painted, so a diagram changes with the theme
+   * without being drawn again.
+   */
+  '.cm-fence': {
+    padding: '10px 0',
+    maxWidth: '100%',
+    overflowX: 'auto',
+    cursor: 'pointer',
+    '--pele-bg': 'var(--bg)',
+    '--pele-fg': 'var(--text)',
+    '--pele-muted': 'var(--text-muted)',
+    '--pele-line': 'var(--text-muted)',
+    '--pele-surface': 'var(--surface)',
+    '--pele-surface-alt': 'var(--surface-2)',
+    '--pele-border': 'var(--border-strong)',
+    '--pele-accent': 'var(--accent)',
+    '--pele-error': 'var(--danger)',
+    '--pele-font': 'var(--font-body)',
+    '--pele-font-mono': 'var(--font-mono)',
+    '--pele-radius': '6px',
+  },
+  // Under its own source while that is being edited: something to watch, not
+  // something to click.
+  '.cm-fence-beside': { cursor: 'default' },
+  // Held open while the renderer loads, so the note does not jump twice.
+  '.cm-fence-loading': { minHeight: '120px' },
+  '.cm-fence-error': {
+    marginTop: '6px',
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.8em',
+    color: 'var(--danger)',
+    whiteSpace: 'pre-wrap',
+  },
+  '.cm-fence-source': {
+    margin: '0',
+    padding: '8px 12px',
+    borderRadius: '8px',
+    backgroundColor: 'var(--code-bg)',
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.9em',
+    whiteSpace: 'pre-wrap',
+  },
   '.cm-table-wrap': {
     overflowX: 'auto',
     padding: '10px 0',
@@ -446,8 +493,8 @@ export const editorTheme = EditorView.theme({
   /*
    * The cell the toolbar is aimed at, while nothing is focused.
    *
-   * On a phone the Format sheet only opens once the keyboard is down, so the
-   * cell being formatted has necessarily lost its focus ring — and a table you
+   * On a phone the table menu can be worked with the keyboard down, and then
+   * the cell being changed has necessarily lost its focus ring — and a table you
    * are adding a row to with no idea which row you are beside is a guess. The
    * class is only on the editor while a cell really is the target, so this mark
    * disappears the moment the note takes focus back.
@@ -495,11 +542,42 @@ export const editorTheme = EditorView.theme({
     borderRadius: '8px 8px 0 0',
     paddingTop: '7px',
   },
+  /*
+   * The gap under the block is a transparent border, since a line may not have
+   * a margin. The background stops at the padding, and a rounded corner's
+   * inner curve is its radius less the border — so a plain 8px came out
+   * square. 8px across and 8px + the border down leaves 8px of curve inside.
+   */
   '.cm-line.cm-frontmatter-last': {
-    borderRadius: '0 0 8px 8px',
+    borderBottomLeftRadius: '8px 22px',
+    borderBottomRightRadius: '8px 22px',
     paddingBottom: '7px',
     borderBottom: '14px solid transparent',
   },
+  // The fences are the edges of the block, not properties: fainter still.
+  '.cm-line.cm-frontmatter-first, .cm-line.cm-frontmatter-last': {
+    color: 'color-mix(in srgb, var(--text-faint) 60%, transparent)',
+  },
+  /*
+   * The same properties while the caret is elsewhere (PropertiesWidget): keys
+   * and values in the note's own type, ruled off from the note, no box. In
+   * em, so they follow the editor's text size.
+   */
+  '.cm-props': {
+    display: 'grid',
+    gridTemplateColumns: 'max-content minmax(0, 1fr)',
+    columnGap: '22px',
+    rowGap: '4px',
+    padding: '2px 0 12px',
+    marginBottom: '2px',
+    borderBottom: '1px solid var(--border)',
+    fontSize: '0.82em',
+    lineHeight: '1.5',
+    cursor: 'text',
+  },
+  '.cm-props-row': { display: 'contents' },
+  '.cm-props-key': { color: 'var(--text-faint)' },
+  '.cm-props-value': { color: 'var(--text-muted)', overflowWrap: 'anywhere' },
 
   /* --- inline styles markdown has no node for ------------------------ */
   '.cm-underline': { textDecoration: 'underline', textUnderlineOffset: '2px' },
@@ -636,6 +714,40 @@ export const editorTheme = EditorView.theme({
   '.cm-due-chip:hover': { borderColor: 'var(--border-strong)' },
   /* A finished task's date is history; it shouldn't shout. */
   '.cm-task-done .cm-due-chip': { opacity: '0.55', textDecoration: 'none' },
+
+  /*
+   * An inline secret (editor/secrets.ts): a quiet chip in the run of the
+   * text. Revealed, it is the text itself in a tinted box, wrapped like prose,
+   * so a long secret doesn't push the line off the page.
+   */
+  '.cm-secret': {
+    display: 'inline-flex',
+    alignItems: 'baseline',
+    gap: '0.3em',
+    padding: '0 0.45em',
+    borderRadius: '6px',
+    border: '1px solid var(--border)',
+    backgroundColor: 'var(--surface-2)',
+    color: 'var(--text-muted)',
+    fontSize: '0.9em',
+    lineHeight: '1.45',
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+    userSelect: 'none',
+  },
+  '.cm-secret-icon': { alignSelf: 'center', flex: 'none' },
+  '.cm-secret[data-state="hidden"] .cm-secret-text': { letterSpacing: '0.12em' },
+  '.cm-secret[data-state="shown"]': {
+    color: 'var(--text)',
+    borderColor: 'color-mix(in srgb, var(--accent) 45%, transparent)',
+    backgroundColor: 'color-mix(in srgb, var(--accent) 10%, transparent)',
+    whiteSpace: 'pre-wrap',
+    userSelect: 'text',
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.85em',
+  },
+  '.cm-secret[data-state="broken"]': { color: 'var(--danger)' },
+  '.cm-secret:hover': { borderColor: 'var(--border-strong)' },
 
   '.cm-embed': {
     /*

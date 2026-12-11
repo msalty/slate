@@ -215,12 +215,35 @@ export function varText(value: FrontmatterValue | undefined): string | undefined
 const LOCK_KEYS = ['read-only', 'readonly', 'read_only']
 const LOCK_YES = new Set(['true', 'yes', 'on', '1'])
 
-export function isLocked(data: Record<string, FrontmatterValue>): boolean {
-  return LOCK_KEYS.some((k) => {
+/** Whether any of these spellings of a yes/no property is switched on. */
+function flagOn(data: Record<string, FrontmatterValue>, keys: string[]): boolean {
+  return keys.some((k) => {
     const v = data[k]
     if (v === undefined || Array.isArray(v)) return false
     return LOCK_YES.has(String(v).trim().toLowerCase())
   })
+}
+
+export function isLocked(data: Record<string, FrontmatterValue>): boolean {
+  return flagOn(data, LOCK_KEYS)
+}
+
+/**
+ * The property that keeps a note's checkboxes out of the task roll-ups.
+ *
+ * A grocery list, a packing list, a one-off checklist: boxes worth ticking in
+ * the note itself, and not jobs anybody wants to be told about. With this set
+ * the note's tasks stay out of the Tasks view, the rail (its due list and the
+ * calendar's pips), the open-task counts and every Tag Folder that gathers
+ * tasks. In the note they are as they were — tickable, dated, all of it.
+ *
+ * Nothing sets it for you; it is there for whoever adds it. The same spellings
+ * and the same reading of the value as `read-only`, for the same reasons.
+ */
+const HIDE_TASK_KEYS = ['hide-tasks', 'hidetasks', 'hide_tasks']
+
+export function tasksHidden(data: Record<string, FrontmatterValue>): boolean {
+  return flagOn(data, HIDE_TASK_KEYS)
 }
 
 /**
@@ -820,8 +843,22 @@ export function withDue(line: string, date: number | undefined): string {
  * raw syntax would be noise. The source is never modified — this is only ever
  * used for what's shown, so nothing round-trips through it.
  */
+/** What a one-line preview shows for an inline secret (docs/encryption.md §5.2). */
+export const SECRET_MARK = '🔒'
+
+/** An inline secret's code span, as `crypto/note.ts` finds it. */
+const SECRET_SPAN = /`slate-enc:\d+:inline:[0-9a-f]{8}:[A-Za-z0-9+/]+={0,2}`/g
+
+/**
+ * Inline secrets as a padlock: a list row, a snippet, a heading in an outline
+ * or a task in the Tasks view has no business reading out base64.
+ */
+export function maskSecrets(s: string): string {
+  return s.includes('slate-enc:') ? s.replace(SECRET_SPAN, SECRET_MARK) : s
+}
+
 export function stripInline(s: string): string {
-  return wikiAsText(s)
+  return wikiAsText(maskSecrets(s))
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/(\*\*|__|~~|\*|_|`)/g, '')
     .replace(DUE_CUT, '')
@@ -854,7 +891,7 @@ export function excerptOf(
      * would be reading out the punctuation. Taken off before the blockquote `>`
      * goes, so the pattern can still see which line it is on.
      */
-    const clean = wikiAsText(line.replace(/^>\s*\[![A-Za-z]+\][+-]?\s*/, ''))
+    const clean = wikiAsText(maskSecrets(line).replace(/^>\s*\[![A-Za-z]+\][+-]?\s*/, ''))
       .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
       .replace(/[*_~`>]/g, '')
       .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?/, '')

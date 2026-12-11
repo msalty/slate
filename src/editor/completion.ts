@@ -318,10 +318,11 @@ export function tagCompletion(context: CompletionContext): CompletionResult | nu
 /**
  * The callout types, offered as soon as `[!` is typed at the head of a quote.
  *
- * This is the whole discovery story for callouts, and it is deliberately here
- * rather than on the formatting bar: the bar exists only in rich text, while
- * the completion works in all three modes — and it puts the list where the
- * syntax is being written instead of asking anyone to go looking for a button.
+ * This is where a callout's type is chosen in every mode: typed, or opened by
+ * the formatting bar's Callout button, which writes `> [!note]` and puts the
+ * caret here. The bar exists only in rich text, so the type list is the one
+ * place that works in all three modes — and it shows the list where the syntax
+ * is written rather than in a second menu of its own.
  *
  * The `detail` column names the colour family an alias lands in, so the five
  * colours behind two dozen names are visible rather than a surprise.
@@ -335,6 +336,13 @@ export function calloutCompletion(context: CompletionContext): CompletionResult 
   if (!/^(?:[ \t]*>)+[ \t]*$/.test(line.text.slice(0, before.from - line.from))) return null
 
   const q = before.text.slice(2).toLowerCase()
+  /*
+   * The name already in the marker, after the caret — `note`, when the Callout
+   * button wrote it. It goes to the top of the list, highlighted, so Enter
+   * keeps it; the list is otherwise alphabetical and would offer `abstract`.
+   */
+  const after = context.state.sliceDoc(context.pos, line.to)
+  const current = /^([A-Za-z]*)\]/.exec(after)?.[1].toLowerCase()
   const options: Completion[] = []
   for (const name of CALLOUT_NAMES) {
     if (q && !name.startsWith(q)) continue
@@ -343,6 +351,7 @@ export function calloutCompletion(context: CompletionContext): CompletionResult 
       label: name,
       // Canonical types are their own family; saying so twice is noise.
       detail: spec.kind === name ? undefined : spec.kind,
+      boost: !q && name === current ? 99 : undefined,
       apply: applyCallout(name),
     })
   }
@@ -355,11 +364,15 @@ export function calloutCompletion(context: CompletionContext): CompletionResult 
  *
  * `closeBrackets` has very likely auto-inserted the `]` already — typing `[`
  * does that — so the completion has to absorb it or accepting a suggestion
- * leaves `[!note]]` behind, which is not a callout at all.
+ * leaves `[!note]]` behind, which is not a callout at all. For the same reason
+ * it takes any name already after the caret: the toolbar's Callout button
+ * leaves the caret at `[!‸note]`, and picking `warning` there means
+ * `[!warning]`, not `[!warningnote]`.
  */
 function applyCallout(name: string) {
   return (view: EditorView, _c: Completion, from: number, to: number) => {
-    const end = view.state.doc.sliceString(to, to + 1) === ']' ? to + 1 : to
+    const rest = /^[A-Za-z]*\]/.exec(view.state.doc.sliceString(to, view.state.doc.lineAt(to).to))
+    const end = to + (rest ? rest[0].length : 0)
     const insert = `${name}] `
     view.dispatch({
       changes: { from, to: end, insert },

@@ -1,22 +1,23 @@
 /**
  * The formatting controls for Rich Text mode.
  *
- * One component, two presentations, the same as the context menu: a slim bar
- * under the editor head on a pointer device, and a bottom sheet on a phone,
- * where a toolbar of 14 small targets is unusable and the sheet is what the
- * platform's own notes app puts on screen.
+ * One component, two presentations: a slim bar under the editor head on a
+ * pointer device, and on a phone a single floating row that rides on top of
+ * the keyboard and scrolls sideways — the way the platform's own notes app
+ * does it. One row costs the note about as much height as a line of text, and
+ * the keyboard never has to go down to make a word bold.
  *
  * Every button reads its pressed state from `formatSnapshot`, which the editor
  * republishes on each selection change — so the bar always describes the text
  * the caret is actually in, rather than a mode the user has to remember.
  *
  * Both presentations are built from one list of groups, so a control is
- * described once and the bar and the sheet can never drift apart in what they
- * offer or what they call it.
+ * described once and the bar and the floating row can never drift apart in
+ * what they offer or what they call it.
  */
 
 import { Fragment } from 'preact'
-import { useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useLayoutEffect, useRef } from 'preact/hooks'
 import {
   type BlockStyle,
   applyBlockStyle,
@@ -24,6 +25,7 @@ import {
   applyInline,
   applyList,
   applyQuote,
+  applyCallout,
   formatSnapshot,
 } from '../editor/format'
 import type { EditorView } from '@codemirror/view'
@@ -32,10 +34,22 @@ import { editLinkAtCaret } from './linkActions'
 import { openMenu, type MenuItem } from './Menu'
 import { openTableMenu } from './tableMenu'
 import { canTransform, openTransform } from './TransformDialog'
+import { encryptSelectionFlow } from './encryptionUi'
+import { encryptionStatus } from '../core/encryption'
+import { getEntry } from '../core/vault'
+import { activePath } from './state'
+
+/** Whether the note on screen is encrypted whole. */
+function openNoteEncrypted(): boolean {
+  const p = activePath.value
+  return !!p && !!getEntry(p)?.encrypted
+}
 import {
+  IconChevronDown,
   IconCode,
   IconHighlight,
   IconIndent,
+  IconLock,
   IconLink,
   IconListBullet,
   IconListCheck,
@@ -44,6 +58,7 @@ import {
   IconSparkle,
   IconOutdent,
   IconQuote,
+  IconCallout,
   IconTable,
 } from './Icons'
 
@@ -79,7 +94,7 @@ interface BarGroup {
 export interface FormatBarProps {
   /** Read at click time: the view is rebuilt whenever the open note changes. */
   getView: () => EditorView | null
-  variant: 'bar' | 'sheet'
+  variant: 'bar' | 'float'
 }
 
 export function FormatBar({ getView, variant }: FormatBarProps) {
@@ -98,15 +113,16 @@ export function FormatBar({ getView, variant }: FormatBarProps) {
   /**
    * Run a command against the live view.
    *
-   * The bar takes focus back afterwards; the sheet deliberately does not,
-   * because it runs with the editor blurred so the phone keyboard stays down
-   * and focusing here would bring it straight back up.
+   * The bar takes focus back afterwards. The floating row only does when
+   * focus has actually gone somewhere: its presses never take it, and on a
+   * phone a table cell is its own editing host — pulling focus from the cell
+   * into the note would move the caret out from under the keyboard.
    */
   const run = (cmd: (view: EditorView) => unknown) => () => {
     const view = getView()
     if (!view) return
     cmd(view)
-    if (variant === 'bar') view.focus()
+    if (variant === 'bar' || !view.dom.contains(view.dom.ownerDocument.activeElement)) view.focus()
   }
 
   /**
@@ -123,14 +139,10 @@ export function FormatBar({ getView, variant }: FormatBarProps) {
   const tableMenu = (at: At) => {
     const view = getView()
     if (!view) return
-    /*
-     * The sheet runs with the keyboard down, and every one of these edits
-     * rebuilds the table's DOM. Focusing a cell in the new one would bring the
-     * keyboard back up over the sheet, so on a phone the cell is marked instead
-     * and the next operation still lands on it.
-     */
+    // The keyboard is up on either presentation, so the new table's first
+    // cell takes the caret and the next character lands in it.
     if (!table) {
-      insertTable(view, { refocus: variant === 'bar' })
+      insertTable(view)
       return
     }
     openTableMenu(at, getView, table)
@@ -179,11 +191,9 @@ export function FormatBar({ getView, variant }: FormatBarProps) {
       })),
     },
     /*
-     * Lists, indentation and the quote are three groups rather than the one
-     * row they read as. They are already drawn with separators between them,
-     * so the bar looks no different — but the bar overflows a group at a time,
-     * and as a single group of six they went to the menu together and left a
-     * third of the bar empty. The sheet merges them back into one row.
+     * Lists, indentation and the quote are three groups rather than one row
+     * of six: they are different kinds of thing, and the separators between
+     * them say so — on the bar, and as rules in the overflow menu.
      */
     {
       id: 'lists',
@@ -239,15 +249,25 @@ export function FormatBar({ getView, variant }: FormatBarProps) {
     },
     {
       id: 'quote',
-      aria: 'Block quote',
+      aria: 'Quotes and callouts',
       items: [
         {
           id: 'quote',
           label: 'Block quote',
           hint: 'Block quote (⌘⇧9)',
           glyph: <IconQuote size={18} />,
-          pressed: f.quote,
+          // Inside a callout it is the Callout button that is pressed: that
+          // quote is the callout's, and this one would only strip it line by line.
+          pressed: f.quote && !f.callout,
           run: run(applyQuote),
+        },
+        {
+          id: 'callout',
+          label: 'Callout',
+          hint: 'Callout',
+          glyph: <IconCallout size={18} />,
+          pressed: f.callout,
+          run: run(applyCallout),
         },
       ],
     },
@@ -289,7 +309,7 @@ export function FormatBar({ getView, variant }: FormatBarProps) {
    * where nobody found it. The bar is already the thing that acts on selected
    * text, so a control that rewrites selected text belongs beside the ones that
    * embolden it — and being a group like any other, it collapses into the ⋯
-   * overflow when the pane is narrow and appears in the phone's Format sheet
+   * overflow when the pane is narrow and appears on the phone's floating row
    * without another line of code.
    *
    * Absent rather than disabled when no provider is configured, the same as
@@ -317,6 +337,30 @@ export function FormatBar({ getView, variant }: FormatBarProps) {
     })
   }
 
+  /*
+   * Encrypt the selection in place (docs/encryption.md §4.2). Only once
+   * encryption is set up — before that the palette offers it, and starts setup
+   * — and not in a note that is encrypted whole, where it would add nothing.
+   */
+  const status = encryptionStatus.value
+  if ((status === 'locked' || status === 'unlocked') && !openNoteEncrypted()) {
+    groups.push({
+      id: 'secret',
+      aria: 'Encrypt',
+      items: [
+        {
+          id: 'encrypt',
+          label: 'Encrypt selection',
+          hint: f.hasSelection ? 'Encrypt selection' : 'Select some text to encrypt it',
+          glyph: <IconLock size={17} />,
+          disabled: !f.hasSelection,
+          opens: true,
+          run: () => encryptSelectionFlow(getView()),
+        },
+      ],
+    })
+  }
+
   /**
    * Wire a button to its command without stealing the selection.
    *
@@ -332,30 +376,61 @@ export function FormatBar({ getView, variant }: FormatBarProps) {
    * and closes itself again. The press is still cancelled, so the editor keeps
    * its selection and a table cell keeps its focus while the menu decides what
    * it is acting on.
+   *
+   * The floating row is wired differently, because it scrolls: a cancelled
+   * `touchstart` is also a cancelled scroll, and a swipe that began on a
+   * button — which on a row made of buttons is every swipe — would go nowhere.
+   * So the touch is left alone until it ends, and only a touch that ended
+   * where it began counts as a tap. Cancelling `touchend` is what stops the
+   * browser following it with the mouse events and the focus change, so the
+   * keyboard stays where it is.
    */
   const wire = (it: Pick<BarItem, 'opens' | 'run'>) =>
-    it.opens
+    variant === 'float'
       ? {
           onMouseDown: (e: MouseEvent) => e.preventDefault(),
           onClick: (e: MouseEvent) => it.run(e),
           onTouchStart: (e: TouchEvent) => {
-            // Cancelling touchstart also cancels the click the browser would
-            // synthesise from it, so this is the only handler that runs on touch.
-            e.preventDefault()
             const t = e.touches[0]
+            tap = t ? { x: t.clientX, y: t.clientY, moved: false } : null
+          },
+          onTouchMove: (e: TouchEvent) => {
+            const t = e.touches[0]
+            if (!tap || !t) return
+            if (Math.hypot(t.clientX - tap.x, t.clientY - tap.y) > TAP_SLOP) tap.moved = true
+          },
+          onTouchEnd: (e: TouchEvent) => {
+            if (e.cancelable) e.preventDefault()
+            const t = e.changedTouches[0]
+            const was = tap
+            tap = null
+            if (!was || was.moved) return
             it.run({ clientX: t?.clientX ?? 0, clientY: t?.clientY ?? 0 })
           },
+          onTouchCancel: () => (tap = null),
         }
-      : {
-          onMouseDown: (e: Event) => {
-            e.preventDefault()
-            it.run(ORIGIN)
-          },
-          onTouchStart: (e: Event) => {
-            e.preventDefault()
-            it.run(ORIGIN)
-          },
-        }
+      : it.opens
+        ? {
+            onMouseDown: (e: MouseEvent) => e.preventDefault(),
+            onClick: (e: MouseEvent) => it.run(e),
+            onTouchStart: (e: TouchEvent) => {
+              // Cancelling touchstart also cancels the click the browser would
+              // synthesise from it, so this is the only handler that runs on touch.
+              e.preventDefault()
+              const t = e.touches[0]
+              it.run({ clientX: t?.clientX ?? 0, clientY: t?.clientY ?? 0 })
+            },
+          }
+        : {
+            onMouseDown: (e: Event) => {
+              e.preventDefault()
+              it.run(ORIGIN)
+            },
+            onTouchStart: (e: Event) => {
+              e.preventDefault()
+              it.run(ORIGIN)
+            },
+          }
 
   const button = (it: BarItem) => (
     <button
@@ -374,69 +449,79 @@ export function FormatBar({ getView, variant }: FormatBarProps) {
 
   const groupBody = (g: BarGroup) => g.items.map(button)
 
-  const byId = (id: string) => groups.find((g) => g.id === id)!
-
-  /**
-   * Several groups drawn as one row, separators between them.
-   *
-   * The sheet uses this to put lists, indentation and the quote back in the
-   * single row they have always been on a phone — where nothing overflows, so
-   * the finer grouping the bar needs would only cost a row of the note.
-   */
-  const mergedRow = (ids: string[], aria: string) => (
-    <div class="fmt-row" role="group" aria-label={aria}>
-      {ids.map((id, i) => (
-        <Fragment key={id}>
-          {i > 0 && <span class="fmt-sep" />}
-          {groupBody(byId(id))}
-        </Fragment>
-      ))}
-    </div>
-  )
-
-  const groupRow = (g: BarGroup, extra = '') => (
-    <div key={g.id} class={`fmt-row${extra}`} role="group" aria-label={g.aria}>
-      {groupBody(g)}
-    </div>
-  )
-
-  if (variant === 'sheet') {
+  if (variant === 'float') {
     /*
-     * No title bar: the sheet is three rows of controls that explain
-     * themselves, and on a phone every row it does not have is a row of the
-     * note you can still see. It is a flex child of the pane rather than an
-     * overlay, so the editor above it shrinks and the caret stays visible.
+     * Every group on one line, separators between them, and the line scrolls.
+     * Nothing goes to an overflow menu: a sideways swipe is cheaper on a phone
+     * than a menu, and the row is the one place to look for all of it.
      *
-     * Nothing here overflows: the sheet is as wide as the phone and lays its
-     * groups out over three rows, which is the whole reason the bar needs an
-     * overflow menu and this does not.
+     * A flex child of the editor pane, which already stops at the top of the
+     * keyboard — so the row sits on the keys and the note above it is simply
+     * a line shorter, rather than having the row drawn over its last line.
      */
     return (
-      <div class="fmt-sheet" role="group" aria-label="Format">
-        {groupRow(byId('styles'), ' fmt-styles')}
-        {groupRow(byId('marks'))}
-        <div class="fmt-row fmt-row-split">
-          {mergedRow(['lists', 'indent', 'quote'], 'Lists and indentation')}
-          {/*
-            * The sheet lists its groups by name rather than walking `groups`,
-            * so anything added to the bar has to be named here too or the phone
-            * quietly never gets it. The model button rides with Insert: both
-            * open something rather than toggling it, and the sheet's three rows
-            * are worth more than a fourth for one control.
-            */}
-          {groups.some((g) => g.id === 'ai')
-            ? mergedRow(['insert', 'ai'], 'Insert and change')
-            : groupRow(byId('insert'))}
+      <div class="fmt-float" role="toolbar" aria-label="Formatting">
+        <div class="fmt-float-track">
+          {groups.map((g, i) => (
+            <Fragment key={g.id}>
+              {i > 0 && <span class="fmt-sep" />}
+              <div
+                class={`fmt-row${g.id === 'styles' ? ' fmt-styles' : ''}`}
+                role="group"
+                aria-label={g.aria}
+              >
+                {groupBody(g)}
+              </div>
+            </Fragment>
+          ))}
         </div>
       </div>
     )
   }
 
-  return <Bar groups={groups} groupBody={groupBody} />
+  return <Bar groups={groups} button={button} wire={wire} />
 }
 
 /** A press that isn't aimed anywhere: the commands that act at once ignore it. */
 const ORIGIN: At = { clientX: 0, clientY: 0 }
+
+/** How far a finger may drift and still be tapping rather than scrolling. */
+const TAP_SLOP = 8
+
+/** The touch in progress on the floating row. Only one finger taps at a time. */
+let tap: { x: number; y: number; moved: boolean } | null = null
+
+/**
+ * Whether a group sits on the bar as one dropdown rather than a button each.
+ *
+ * Only the paragraph styles. As pills they were the widest thing on the bar —
+ * four words, close to half its natural width — and the least often reached
+ * for: a paragraph's style is set once, while bold and lists are pressed all
+ * through the writing. So they fold into one control that names the current
+ * style and opens the four, the way Notes' "Aa" does on the desktop, and the
+ * width they gave back goes to the buttons that are pressed far more often.
+ * The marks stay out on the bar for the same reason: a popover in front of
+ * bold would be one more click on the commonest thing the bar does.
+ *
+ * The phone's floating row keeps its pills. It scrolls rather than running
+ * out of room, so there is nothing for a dropdown to save there.
+ */
+const collapsed = (g: BarGroup) => g.id === 'styles'
+
+/** The menu rows for a run of a group's controls. */
+function menuRows(items: BarItem[], at: () => At, separated: boolean): MenuItem[] {
+  return items.map((it, i) => ({
+    label: it.label,
+    // A style row is set in the style it applies, so the menu reads as a
+    // specimen the way the pills did; the label is the whole of it.
+    icon: it.pill ? undefined : it.glyph,
+    labelClass: it.pill ? `fmt-style-${it.pill}` : undefined,
+    disabled: it.disabled,
+    checked: it.pressed,
+    separated: separated && i === 0,
+    onSelect: () => it.run(at()),
+  }))
+}
 
 /**
  * The bar, and the "…" that appears when it runs out of room.
@@ -448,22 +533,29 @@ const ORIGIN: At = { clientX: 0, clientY: 0 }
  * hidden nothing said so, which made Link and Table look like features that
  * did not exist rather than controls just out of view.
  *
- * Groups overflow whole rather than button by button. It costs a little
- * packing efficiency — a group moves to the menu while its width would nearly
- * have fitted — and buys the two things that matter: the `role="group"`
- * labelling and the separators stay intact, and the bar never strands one
- * orphaned button from a group whose siblings are all in the menu.
+ * Controls overflow one at a time, from the end. They used to go a group at a
+ * time, which kept every group whole but threw away whatever room was left
+ * when the next group did not quite fit — a group of three buttons going to
+ * the menu with two buttons' worth of empty bar beside it read as a bar that
+ * was hiding things for no reason. A group cut part-way keeps its label and
+ * its separator; the menu starts with the rest of it.
  */
 function Bar({
   groups,
-  groupBody,
+  button,
+  wire,
 }: {
   groups: BarGroup[]
-  groupBody: (g: BarGroup) => preact.ComponentChildren
+  button: (it: BarItem) => preact.ComponentChildren
+  wire: (it: Pick<BarItem, 'opens' | 'run'>) => Record<string, unknown>
 }) {
   const ref = useRef<HTMLDivElement>(null)
-  /** Index of the first group that did not fit; groups.length means all fit. */
-  const [cut, setCut] = useState(groups.length)
+  /**
+   * How many controls are on the bar, counted in bar order; the rest are in
+   * the menu. A ref, not state: only the menu reads it, and only when it
+   * opens, so a resize has no reason to re-render the bar.
+   */
+  const shown = useRef(Infinity)
 
   useLayoutEffect(() => {
     const el = ref.current
@@ -471,71 +563,90 @@ function Bar({
 
     const measure = () => {
       const more = el.querySelector<HTMLElement>('[data-fmt-more]')
-      const parts = Array.from(el.querySelectorAll<HTMLElement>('[data-fmt-part]'))
-      if (!parts.length) return
+      const rows = Array.from(el.querySelectorAll<HTMLElement>('[data-fmt-part="group"]'))
+      const seps = Array.from(el.querySelectorAll<HTMLElement>('[data-fmt-part="sep"]'))
+      if (!more || !rows.length) return
+      /** Each group's controls, as the bar draws them: a dropdown is one. */
+      const controls = rows.map((r) => Array.from(r.children) as HTMLElement[])
 
       /*
        * Natural widths first, which means un-hiding everything before reading
-       * anything: a group left hidden from the last pass measures zero and the
-       * bar would then never grow back when the pane widens. Every part is
+       * anything: a control left hidden from the last pass measures zero and
+       * the bar would then never grow back when the pane widens. Everything is
        * `flex: 0 0 auto`, so these widths are the same whether or not the bar
        * is currently too narrow to hold them.
+       *
+       * The attributes are this pass's alone — the render never sets them — so
+       * there is one place that decides what is hidden, and a re-render on the
+       * next keystroke cannot put back an answer this has since changed.
        */
-      for (const p of parts) p.removeAttribute('data-overflow')
-      more?.removeAttribute('data-overflow')
+      for (const x of [more, ...rows, ...seps, ...controls.flat()]) x.removeAttribute('data-overflow')
 
       const css = getComputedStyle(el)
       const gap = parseFloat(css.columnGap) || 0
+      const inner = parseFloat(getComputedStyle(rows[0]).columnGap) || 0
       const room =
         el.clientWidth - (parseFloat(css.paddingLeft) || 0) - (parseFloat(css.paddingRight) || 0)
       /*
-       * Margins included. `offsetWidth` leaves them out, and each separator
-       * carries 5px of it either side — three of them was 30px the bar thought
-       * it had and did not, which is exactly enough to still clip the last
-       * group it decided would fit.
+       * Margins included, and fractional. `offsetWidth` leaves margins out —
+       * each separator carries 5px either side — and rounds, and a bar decided
+       * on rounded widths is a pixel out often enough to clip its last control.
        */
-      const widths = parts.map((p) => {
-        const m = getComputedStyle(p)
-        return p.offsetWidth + (parseFloat(m.marginLeft) || 0) + (parseFloat(m.marginRight) || 0)
-      })
-      const total = widths.reduce((a, w) => a + w, 0) + gap * (parts.length - 1)
+      const width = (x: HTMLElement) => {
+        const m = getComputedStyle(x)
+        return (
+          x.getBoundingClientRect().width +
+          (parseFloat(m.marginLeft) || 0) +
+          (parseFloat(m.marginRight) || 0)
+        )
+      }
+      const sep = seps.length ? width(seps[0]) : 0
+      /*
+       * What each control costs the bar: its own width and what showing it
+       * brings along — the gap to the control before it, or, for the first of
+       * a group, the separator and the gap either side of it.
+       */
+      const costs = controls.flatMap((cs, g) =>
+        cs.map((c, i) => width(c) + (i ? inner : g ? 2 * gap + sep : 0)),
+      )
 
-      let next = groups.length
-      if (total > room) {
+      let next = costs.length
+      if (costs.reduce((a, c) => a + c, 0) > room) {
         // Room for the "…" has to come out of the budget before deciding what
-        // fits, or the last group in would be pushed straight back out by it.
-        const budget = room - (more?.offsetWidth ?? 0) - gap
+        // fits, or the last control in would be pushed straight back out by it.
+        const budget = room - width(more) - gap
         let used = 0
         next = 0
-        for (let i = 0; i < parts.length; i++) {
-          const w = widths[i] + (i ? gap : 0)
-          if (used + w > budget) break
-          used += w
-          // Separators are interleaved before every group but the first, so a
-          // part index maps to a group only on the group's own element.
-          if (parts[i].dataset.fmtPart === 'group') next++
+        for (const c of costs) {
+          if (used + c > budget) break
+          used += c
+          next++
         }
-        /*
-         * Applied here as well as through the state below. The state is what
-         * fills the menu, but a Preact re-render lands a tick later and the
-         * un-hiding above would flash the full-width bar until it did.
-         */
-        let group = 0
-        for (const p of parts) {
-          const isGroup = p.dataset.fmtPart === 'group'
-          // A separator belongs to the group it precedes.
-          if ((isGroup ? group : group + 1) >= next) p.setAttribute('data-overflow', '1')
-          if (isGroup) group++
-        }
-      } else {
-        more?.setAttribute('data-overflow', '1')
       }
-      setCut(next)
+
+      let k = 0
+      controls.forEach((cs, g) => {
+        // A group with nothing left on the bar goes, and the separator that
+        // introduces it goes with it.
+        if (k >= next) {
+          rows[g].setAttribute('data-overflow', '1')
+          if (g) seps[g - 1]?.setAttribute('data-overflow', '1')
+        }
+        for (const c of cs) if (k++ >= next) c.setAttribute('data-overflow', '1')
+      })
+      if (next >= costs.length) more.setAttribute('data-overflow', '1')
+      shown.current = next
     }
 
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(el)
+    /*
+     * The style dropdown too: its width follows the style it names, and that
+     * changes with the caret without the bar changing size at all.
+     */
+    const pick = el.querySelector('[data-fmt-styles]')
+    if (pick) ro.observe(pick)
     return () => ro.disconnect()
     /*
      * Set up once, not on every render. The bar re-renders on every keystroke
@@ -543,60 +654,73 @@ function Bar({
      * and building a ResizeObserver per keystroke to answer a question only
      * the pane's width can change is pure waste. Nothing this measures depends
      * on the render that triggered it: `measure` reads the DOM, and pressed and
-     * disabled states move no button by a pixel. `groups.length` is a constant
-     * and is listed only so the default is not read from a stale closure.
+     * disabled states move no button by a pixel. The one control whose width
+     * does follow the caret is observed above. `groups.length` changes only
+     * when a group comes or goes, which is a different set of things to fit.
      */
   }, [groups.length])
 
-  const hidden = groups.slice(cut)
+  /** Below a control on the bar, left-aligned with it: where its menu opens. */
+  const below = (sel: string): At => {
+    const box = ref.current?.querySelector(sel)?.getBoundingClientRect()
+    return { clientX: box ? box.left : 0, clientY: box ? box.bottom + 4 : 0 }
+  }
 
   const openOverflow = () => {
-    const box = ref.current?.querySelector('[data-fmt-more]')?.getBoundingClientRect()
-    const at = { clientX: box ? box.left : 0, clientY: box ? box.bottom + 4 : 0 }
+    const at = () => below('[data-fmt-more]')
     const items: MenuItem[] = []
-    for (const g of hidden) {
-      for (const [i, it] of g.items.entries()) {
-        items.push({
-          label: it.label,
-          icon: it.glyph,
-          disabled: it.disabled,
-          checked: it.pressed,
-          // A group boundary is worth a rule; the ones a group draws inside
-          // itself are not, in a list where every row is already on its own.
-          separated: i === 0 && items.length > 0,
-          onSelect: () => it.run(at),
-        })
-      }
+    let k = 0
+    for (const g of groups) {
+      const units = collapsed(g) ? [g.items] : g.items.map((it) => [it])
+      const hidden = units.filter((_, i) => k + i >= shown.current).flat()
+      k += units.length
+      // A group boundary is worth a rule; the ones a group draws inside
+      // itself are not, in a list where every row is already on its own.
+      if (hidden.length) items.push(...menuRows(hidden, at, items.length > 0))
     }
-    openMenu(at, items, 'More formatting')
+    openMenu(at(), items, 'More formatting')
+  }
+
+  const styleControl = (g: BarGroup) => {
+    const current = g.items.find((it) => it.pressed)
+    const open = () => {
+      const at = () => below('[data-fmt-styles]')
+      openMenu(at(), menuRows(g.items, at, false))
+    }
+    return (
+      <button
+        key={g.id}
+        class="fmt-style-pick"
+        data-fmt-styles="1"
+        title="Paragraph style"
+        aria-label={`Paragraph style: ${current?.label ?? 'mixed'}`}
+        aria-haspopup="menu"
+        {...wire({ opens: true, run: open })}
+      >
+        <span>{current?.label ?? 'Style'}</span>
+        <IconChevronDown size={14} />
+      </button>
+    )
   }
 
   return (
     <div class="fmt-bar" role="toolbar" aria-label="Formatting" ref={ref}>
       {groups.map((g, i) => (
         <Fragment key={g.id}>
-          {i > 0 && (
-            <span
-              class="fmt-sep"
-              data-fmt-part="sep"
-              data-overflow={i >= cut ? '1' : undefined}
-            />
-          )}
+          {i > 0 && <span class="fmt-sep" data-fmt-part="sep" />}
           <div
-            class={`fmt-row${g.id === 'styles' ? ' fmt-styles' : ''}`}
+            class="fmt-row"
             role="group"
             aria-label={g.aria}
             data-fmt-part="group"
-            data-overflow={i >= cut ? '1' : undefined}
           >
-            {groupBody(g)}
+            {collapsed(g) ? styleControl(g) : g.items.map(button)}
           </div>
         </Fragment>
       ))}
       <button
         class="fmt-btn fmt-more"
         data-fmt-more="1"
-        data-overflow={cut >= groups.length ? '1' : undefined}
         title="More formatting"
         aria-label="More formatting"
         aria-haspopup="menu"

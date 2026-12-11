@@ -40,6 +40,73 @@ export { isDelimiterRow }
 
 /* ------------------------------------------------------------------ ruler */
 
+/** One property as the list shows it: its key, its value, and the line it is on. */
+export interface PropertyRow {
+  key: string
+  value: string
+  line: number
+}
+
+/**
+ * A note's frontmatter in live preview, while the caret is somewhere else: a
+ * short list of keys and values in the note's own type, ruled off from what
+ * follows, rather than a grey box of YAML at the top of the page.
+ *
+ * Pressing a row puts the caret at the end of that property's line, which
+ * turns the block back into the YAML it is, to be edited as text — the way
+ * live preview shows any other markup once you are working on it. Reading
+ * mode starts editing from the same press (editor/reading.ts) and keeps the
+ * caret this put there.
+ */
+export class PropertiesWidget extends WidgetType {
+  constructor(readonly rows: readonly PropertyRow[]) {
+    super()
+  }
+  eq(other: PropertiesWidget) {
+    return (
+      other.rows.length === this.rows.length &&
+      other.rows.every((r, i) => {
+        const t = this.rows[i]
+        return r.key === t.key && r.value === t.value && r.line === t.line
+      })
+    )
+  }
+  get estimatedHeight() {
+    return this.rows.length * 24 + 16
+  }
+  toDOM(view: EditorView) {
+    const el = document.createElement('div')
+    el.className = 'cm-props'
+    for (const r of this.rows) {
+      const row = document.createElement('div')
+      row.className = 'cm-props-row'
+      row.dataset.line = String(r.line)
+      const key = document.createElement('span')
+      key.className = 'cm-props-key'
+      key.textContent = r.key
+      const value = document.createElement('span')
+      value.className = 'cm-props-value'
+      value.textContent = r.value
+      row.append(key, value)
+      el.append(row)
+    }
+    el.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return
+      const row = (e.target as HTMLElement).closest<HTMLElement>('.cm-props-row')
+      // Between rows, or under the last: the first property.
+      const n = Number(row?.dataset.line ?? this.rows[0]?.line)
+      if (!n || n > view.state.doc.lines) return
+      e.preventDefault()
+      view.dispatch({ selection: { anchor: view.state.doc.line(n).to }, userEvent: 'select.pointer' })
+      if (view.state.facet(EditorView.editable)) view.focus()
+    })
+    return el
+  }
+  ignoreEvent() {
+    return true
+  }
+}
+
 export class HrWidget extends WidgetType {
   eq() {
     return true
@@ -758,7 +825,7 @@ export class TableWidget extends WidgetType {
     } else if (this.typeable) {
       /*
        * Nothing to focus, but the toolbar may still be aimed at a cell in this
-       * table: an edit made from the phone's Format sheet, or the commit that
+       * table: an edit made from the phone's table menu, or the commit that
        * happens when a cell blurs to open it. The new DOM has to show which
        * cell that is, or the buttons act on something invisible.
        */

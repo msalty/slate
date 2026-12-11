@@ -22,6 +22,8 @@ import { apply, BUILD_ID, check, reinstall, updateReady } from '../app/update'
 import { IconClose, IconWarn } from './Icons'
 import { FolderCard } from './FolderCard'
 import { VaultsCard } from './VaultsCard'
+import { encryptionStatus } from '../core/encryption'
+import { EncryptionCard } from './EncryptionCard'
 import { vaults } from '../core/vaults'
 import { createFolder } from '../core/folders'
 import { createNote } from '../core/vault'
@@ -37,7 +39,7 @@ import { hasSnippets, snippets, SNIPPETS_NOTE } from '../core/snippets'
 import { openNote } from './state'
 import { claimEscape, useModalLayer } from './modal'
 
-type Tab = 'vaults' | 'sync' | 'editor' | 'files' | 'ai' | 'about'
+type Tab = 'vaults' | 'sync' | 'editor' | 'files' | 'ai' | 'encryption' | 'about'
 
 /**
  * The four features, and what each of them needs to be switched on.
@@ -60,6 +62,7 @@ const TAB_LABEL: Record<Tab, string> = {
   editor: 'Editor',
   files: 'Images',
   ai: 'AI',
+  encryption: 'Encryption',
   about: 'About',
 }
 
@@ -237,7 +240,8 @@ export function Settings() {
         </div>
 
         <div class="tabs" role="tablist">
-          {(['vaults', 'sync', 'editor', 'files', 'ai', 'about'] as Tab[]).map((t) => (
+          {(['vaults', 'sync', 'editor', 'files', 'ai', 'encryption', 'about'] as Tab[])
+            .map((t) => (
             <button
               key={t}
               class="tab"
@@ -252,6 +256,8 @@ export function Settings() {
 
         <div class="dialog-body">
           {tab === 'vaults' && <VaultsCard />}
+
+          {tab === 'encryption' && <EncryptionCard />}
 
           {tab === 'sync' && (
             <>
@@ -889,6 +895,28 @@ export function Settings() {
                         takes — 8000 for a small local model, 100000+ for a hosted one.
                       </small>
                     </label>
+                    {/*
+                      * Only where there is something encrypted to send. Off by
+                      * default, and asked on each device (docs/encryption.md §7).
+                      */}
+                    {encryptionStatus.value !== 'off' && (
+                      <label class="check">
+                        <input
+                          type="checkbox"
+                          checked={!!s.ai.sendDecrypted}
+                          onChange={(e) => updateAi({ sendDecrypted: (e.target as HTMLInputElement).checked })}
+                        />
+                        <span>
+                          Send decrypted content to AI
+                          <small>
+                            Lets Ask, Summarise and Change this passage read encrypted notes while
+                            the vault is unlocked, which sends their text to the provider above.
+                            Anything made from them is saved encrypted. Off, encrypted notes are
+                            sent as their properties alone.
+                          </small>
+                        </span>
+                      </label>
+                    )}
                   </div>
 
                   {/*

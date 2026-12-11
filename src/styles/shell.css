@@ -773,6 +773,10 @@
   display: flex;
   color: var(--text-faint);
 }
+/* A row that is the answer, among rows that are context for it. */
+.menu-strong {
+  font-weight: 600;
+}
 /* A toggle that is on, drawn the way the same control looks as a button. */
 .menu-item[data-checked='1'] {
   color: var(--accent);
@@ -1150,4 +1154,87 @@
 }
 .tabbar-add:active .tabbar-add-dot {
   transform: scale(0.9);
+}
+
+/* ==========================================================================
+   Printing a note — see ui/printNote.ts
+
+   The sheet is a copy of the note as Slate draws it, made just before the
+   print dialog opens. On screen it is never shown; while printing it is the
+   only thing in the document, so the app around it (panels, list, status bar)
+   stays off the page. A ⌘P that somehow reaches the browser without going
+   through Slate still prints the app as it is, since `.printing` is only set
+   when a sheet is there to print.
+   ========================================================================== */
+
+.print-sheet {
+  display: none;
+}
+
+@page {
+  margin: 16mm 15mm;
+}
+
+@media print {
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+    position: static !important;
+  }
+  body.printing > :not(.print-sheet) {
+    display: none !important;
+  }
+  body.printing > .print-sheet {
+    display: block;
+    color: var(--text);
+    background: #fff;
+    /* Code blocks, callouts and highlights are tinted, and the tint is the
+       point of them; without this the browser leaves every background off. */
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* The editor as a page: no scroller, no fixed height, no room kept below
+     the last line for typing into, no caret or selection layers. */
+  .print-sheet .cm-editor,
+  .print-sheet .cm-scroller {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: transparent !important;
+  }
+  .print-sheet .cm-content {
+    padding-bottom: 0 !important;
+    min-height: 0 !important;
+  }
+  .print-sheet .cm-cursorLayer,
+  .print-sheet .cm-selectionLayer,
+  .print-sheet .cm-code-copy,
+  .print-sheet .cm-callout-fold,
+  .print-sheet .cm-table-handle,
+  .print-sheet .cm-gutters {
+    display: none !important;
+  }
+  /* Links are blue words on paper, not buttons. */
+  .print-sheet a {
+    color: inherit;
+    text-decoration: underline;
+  }
+
+  /* Keep the things that stop making sense when cut in half whole, and a
+     heading on the same page as what it heads. */
+  .print-sheet .cm-fence,
+  .print-sheet .cm-table-wrap tr,
+  .print-sheet img,
+  .print-sheet svg {
+    break-inside: avoid;
+  }
+  .print-sheet .cm-h1,
+  .print-sheet .cm-h2,
+  .print-sheet .cm-h3,
+  .print-sheet .cm-h4 {
+    break-after: avoid;
+  }
 }

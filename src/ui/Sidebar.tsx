@@ -1,5 +1,6 @@
 /** Smart lists, the folder tree, Tag Folders, and tags. */
 
+import { useEffect, useRef } from 'preact/hooks'
 import { allTags, attachments, contentNotes, tasks, trashItems, unresolvedLinks } from '../core/vault'
 import {
   isFolderOpen,
@@ -35,6 +36,7 @@ import { openTagFolderDialog } from './TagFolderDialog'
 import { openPrompt } from './PromptDialog'
 import { folderDropProps } from './dragNote'
 import { closeDrawer } from './layout'
+import { revealedFolder } from './whereMenu'
 import {
   IconCheck,
   IconChevron,
@@ -80,6 +82,7 @@ function Row({
   drop,
   onContextMenu,
   longPress,
+  reveal,
   children,
 }: {
   target: Scope
@@ -91,13 +94,22 @@ function Row({
   drop?: string
   onContextMenu?: (e: MouseEvent) => void
   longPress?: ReturnType<typeof useLongPress>
+  /** Set when this row has been asked to come into view; see whereMenu.tsx. */
+  reveal?: { flash: boolean }
   children?: preact.ComponentChildren
 }) {
   const current = sameScope(scope.value, target)
+  const ref = useRef<HTMLButtonElement>(null)
+  // Also on mount: the row may only exist because its folders were just opened.
+  useEffect(() => {
+    if (reveal) ref.current?.scrollIntoView({ block: 'nearest' })
+  }, [reveal])
   return (
     <button
+      ref={ref}
       class="side-row"
       aria-current={current}
+      data-flash={reveal?.flash ? '1' : undefined}
       style={{ paddingLeft: `${10 + indent * 15}px` }}
       onClick={() => select(target)}
       onContextMenu={onContextMenu}
@@ -235,6 +247,7 @@ function FolderRow({ node, depth }: { node: FolderNode; depth: number }) {
   const setOpen = (want: boolean) => setFolderOpen(node.path, want)
   const hasKids = node.children.length > 0
   const longPress = useLongPress(() => folderMenu(node), () => node.name)
+  const revealed = revealedFolder.value
 
   return (
     <>
@@ -246,6 +259,7 @@ function FolderRow({ node, depth }: { node: FolderNode; depth: number }) {
         indent={depth}
         drop={node.path}
         longPress={longPress}
+        reveal={revealed?.path === node.path ? revealed : undefined}
         onContextMenu={(e) => {
           e.preventDefault()
           openMenu(e, folderMenu(node), node.name)

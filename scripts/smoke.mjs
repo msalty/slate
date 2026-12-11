@@ -15,9 +15,11 @@ import { readFile, mkdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { extname, join, resolve } from 'node:path'
 
-const DIST = resolve('dist')
-const SHOTS = resolve('screenshots')
-const PORT = 4178
+// Overridable so several runs can go at once — a flaky check shows itself
+// far sooner across four parallel runs than across four in a row.
+const DIST = process.env.SMOKE_DIST || resolve('dist')
+const SHOTS = process.env.SMOKE_SHOTS || resolve('screenshots')
+const PORT = Number(process.env.SMOKE_PORT) || 4178
 
 /*
  * Deliberately served from a SUBDIRECTORY, not the root.
@@ -195,22 +197,31 @@ page.on('pageerror', (e) => consoleErrors.push(`pageerror: ${e.message}`))
  * answering a click aimed at those instead.
  */
 /**
+ * The day the run started, which every day offset below counts from.
+ *
+ * Not "now" at the moment each is asked for: a fixture dated two days ago and
+ * the check that looks for it on the calendar are minutes apart, and a run that
+ * crossed midnight in between put them on different days and failed both.
+ */
+const RUN_DAY = new Date()
+const runDay = (offset) => {
+  const d = new Date(RUN_DAY)
+  d.setDate(d.getDate() + offset)
+  return d
+}
+
+/**
  * A date as the app writes it into a task line: local, not UTC, so a run near
  * midnight in a western timezone does not date "today" as tomorrow.
  */
 const isoDay = (offset = 0) => {
-  const d = new Date()
-  d.setDate(d.getDate() + offset)
+  const d = runDay(offset)
   const p = (n) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
 /** The calendar cell for a day, addressed by the label it announces. */
-const calCell = (offset = 0) => {
-  const d = new Date()
-  d.setDate(d.getDate() + offset)
-  return page.locator(`.cal-day[aria-label^="${d.toDateString()}"]`)
-}
+const calCell = (offset = 0) => page.locator(`.cal-day[aria-label^="${runDay(offset).toDateString()}"]`)
 
 /*
  * The same cell, brought into view first. A month grid runs from the Sunday
@@ -1652,8 +1663,21 @@ try {
     await page.locator('.cm-line').first().click()
     await page.keyboard.press('Control+End')
     const beforeWiki = await page.locator('.cm-content').innerText()
-    await page.keyboard.type('\nPacking List\n')
+    /*
+     * The line to select goes in as one insertion, and the caret is then put
+     * after it by a key the editor answers itself. Typed key by key at
+     * Playwright's pace — a millisecond or two apart, in a page still busy
+     * from the answer that just streamed — Chrome now and then reports the
+     * caret *before* the character it has just inserted, CodeMirror believes
+     * it, and the rest of the line lands in front: "acking List" with the "P"
+     * on the line below, and ⌘⇧K wrapping a word nobody typed. Logged at the
+     * transaction level, the slip is in that one keystroke's own change, with
+     * nothing else writing; it goes away at a typist's pace. What this checks
+     * is the shortcut, not the keyboard, so it is set up so it cannot happen.
+     */
+    await page.keyboard.insertText('\nPacking List\n')
     await page.waitForTimeout(300)
+    await page.keyboard.press('Control+End')
     await page.keyboard.press('ArrowUp')
     await page.keyboard.press('Home')
     await page.keyboard.press('Shift+End')
@@ -1690,7 +1714,10 @@ try {
      */
     await page.locator('.cm-line').first().click()
     await page.keyboard.press('Control+Home')
-    await page.keyboard.type('---\nsecret_key: do-not-send-this\n---\n')
+    // One insertion, for the reason given at ⌘⇧K above: typed, one character
+    // out of place breaks a `---` line, the block stops being frontmatter, and
+    // the check fails on text that is, correctly, sent as part of the body.
+    await page.keyboard.insertText('---\nsecret_key: do-not-send-this\n---\n')
     await page.waitForTimeout(900)
 
     llm.replyFor = (body) =>
@@ -1870,8 +1897,23 @@ try {
    * today: pick an empty cell in this month, take the offer, and the note has
    * to come back filed under that day rather than under the day it was made.
    */
-  const otherDay = page.locator('.cal-day[data-outside="0"][data-today="0"]').first()
-  const otherLabel = await otherDay.getAttribute('aria-label')
+  /*
+   * Not today, and not the next few days either: later sections put events
+   * and their offers on those, and a daily note made here on the 1st of a
+   * month — when the first day that is not today is tomorrow — took the offer
+   * they look for.
+   */
+  const soonDays = [0, 1, 2, 3].map((n) => runDay(n).toDateString())
+  const otherLabel = await page
+    .locator('.cal-day[data-outside="0"][data-today="0"]')
+    .filter({ hasNot: page.locator('.cal-dot') })
+    .and(page.locator(soonDays.map((t) => `:not([aria-label^="${t}"])`).join('')))
+    .first()
+    .getAttribute('aria-label')
+  // Held to that day by its label: a locator is asked again each time it is
+  // used, and once this day has its note it no longer matches "no dot".
+  // The date only: the label goes on to count the day's notes, which changes.
+  const otherDay = page.locator(`.cal-day[aria-label^="${otherLabel.split(',')[0]},"]`)
   await otherDay.click()
   await page.waitForTimeout(300)
   check('an empty day offers a daily note', (await page.locator('.list-pane .daily-row').count()) === 1, otherLabel)
@@ -1920,11 +1962,15 @@ try {
   await page.click('.dialog-foot .btn-primary')
   await page.waitForTimeout(250)
 
-  const blankDay = page
+  // Clear of the next few days for the reason `otherDay` is, and held to the
+  // day it picks.
+  const blankLabel = await page
     .locator('.cal-day[data-outside="0"][data-today="0"]')
     .filter({ hasNot: page.locator('.cal-dot') })
+    .and(page.locator(soonDays.map((t) => `:not([aria-label^="${t}"])`).join('')))
     .first()
-  const blankLabel = await blankDay.getAttribute('aria-label')
+    .getAttribute('aria-label')
+  const blankDay = page.locator(`.cal-day[aria-label^="${blankLabel.split(',')[0]},"]`)
   await blankDay.click()
   await page.waitForTimeout(300)
   const asked = page.locator('.dialog:has-text("Start a note for this day?")')
@@ -2111,15 +2157,34 @@ try {
   await page.keyboard.type('Toolbar line')
   await page.waitForTimeout(250)
 
-  await page.locator('.fmt-bar .fmt-style:text-is("Heading")').click()
+  /*
+   * The paragraph styles are one dropdown on the desktop bar, naming the style
+   * the caret is in and opening the four.
+   */
+  const stylePick = page.locator('.fmt-bar [data-fmt-styles]')
+  check('the bar names the current paragraph style', (await stylePick.innerText()).trim() === 'Body')
+  await stylePick.click()
+  await page.waitForTimeout(300)
+  check(
+    'and opens all four styles, the current one ticked',
+    JSON.stringify(await page.locator('.menu-item').allInnerTexts()) ===
+      JSON.stringify(['Title', 'Heading', 'Subheading', 'Body']) &&
+      (await page.locator('.menu-item[data-checked="1"]').innerText()).trim() === 'Body',
+    JSON.stringify(await page.locator('.menu-item').allInnerTexts()),
+  )
+  await page.locator('.menu-item', { hasText: /^Heading$/ }).click()
   await page.waitForTimeout(400)
   check(
-    'the Heading button writes "## " into the markdown',
+    'the Heading style writes "## " into the markdown',
     (await noteAfterEdit('Toolbar line', '## Toolbar line')).includes('## Toolbar line'),
   )
   check(
     'the bar reports Heading as the active style',
-    (await page.getAttribute('.fmt-bar .fmt-style:text-is("Heading")', 'aria-pressed')) === 'true',
+    (await stylePick.innerText()).trim() === 'Heading',
+  )
+  check(
+    'and the editor has its caret back to keep typing',
+    await page.evaluate(() => (document.activeElement?.className ?? '').includes('cm-content')),
   )
   check(
     'the heading marker itself stays hidden',
@@ -2154,13 +2219,37 @@ try {
     page.evaluate(() => {
       const bar = document.querySelector('.fmt-bar')
       if (!bar) return null
-      const groups = [...bar.querySelectorAll('[data-fmt-part="group"]')]
+      const controls = [...bar.querySelectorAll('[data-fmt-part="group"] > *')]
+      const on = controls.filter((c) => !c.closest('[data-overflow]'))
       const more = bar.querySelector('[data-fmt-more]')
+      // Every group still on the bar, past the first, is introduced by its
+      // separator; a hidden group takes its separator with it.
+      const parts = [...bar.querySelectorAll('[data-fmt-part]')]
+      const seps = parts.filter((p, i) => {
+        if (p.dataset.fmtPart !== 'sep') return false
+        const next = parts[i + 1]
+        return next.hasAttribute('data-overflow') !== p.hasAttribute('data-overflow')
+      })
+      const last = on.at(-1)?.getBoundingClientRect()
+      // A hidden control measures nothing, so show it for the reading — and
+      // its group, if the whole group went — then put both back.
+      const firstOff = controls.find((c) => c.closest('[data-overflow]'))
+      let nextNeeds = 0
+      if (firstOff) {
+        const off = [firstOff, firstOff.parentElement].filter((x) => x.hasAttribute('data-overflow'))
+        off.forEach((x) => x.removeAttribute('data-overflow'))
+        nextNeeds = firstOff.getBoundingClientRect().width
+        off.forEach((x) => x.setAttribute('data-overflow', '1'))
+      }
       return {
         clipped: bar.scrollWidth - bar.clientWidth,
-        shown: groups.filter((g) => !g.hasAttribute('data-overflow')).length,
-        hidden: groups.filter((g) => g.hasAttribute('data-overflow')).length,
+        shown: on.length,
+        hidden: controls.length - on.length,
         moreShown: !more.hasAttribute('data-overflow'),
+        sepsWrong: seps.length,
+        // The room the bar left empty, against what the next control needed.
+        slack: last ? more.getBoundingClientRect().left - last.right : 0,
+        nextNeeds,
       }
     })
 
@@ -2175,13 +2264,32 @@ try {
     narrow.hidden > 0 && narrow.moreShown,
     `${narrow.shown} shown, ${narrow.hidden} hidden`,
   )
+  check(
+    'every group on the bar keeps its separator, and none is left orphaned',
+    narrow.sepsWrong === 0,
+    `${narrow.sepsWrong} wrong`,
+  )
+  /*
+   * And it fills what it has. Controls go to the menu one at a time, so the
+   * space left by the "…" is never enough for the one that went — the bar used
+   * to send a whole group of three with two buttons' worth of empty bar beside
+   * it. (The control's own width is a floor on what it needs: there is a gap
+   * before it, and a separator too if it starts a group.)
+   */
+  check(
+    'and it never hides a control there was room for',
+    narrow.slack < narrow.nextNeeds + 8,
+    `${Math.round(narrow.slack)}px free, next needs ${Math.round(narrow.nextNeeds)}px`,
+  )
 
   await page.locator('.fmt-more').click()
   await page.waitForTimeout(300)
   const overflowRows = await page.locator('.menu-item').allInnerTexts()
   check(
     'and the menu holds exactly what the bar dropped',
-    overflowRows.includes('Insert table') && overflowRows.includes('Add link'),
+    overflowRows.length === narrow.hidden &&
+      overflowRows.includes('Insert table') &&
+      overflowRows.includes('Add link'),
     JSON.stringify(overflowRows),
   )
   check(
@@ -2214,16 +2322,16 @@ try {
   await page.screenshot({ path: join(SHOTS, '21-format-overflow.png') })
 
   /*
-   * Give the bar room and it takes its groups back — the measuring pass has to
-   * un-hide before it measures, or a group once dropped could never return.
+   * Give the bar room and it takes its controls back — the measuring pass has
+   * to un-hide before it measures, or a control once dropped could never return.
    */
   await page.setViewportSize({ width: 1800, height: 900 })
   await page.waitForTimeout(600)
   const wide = await barState()
   check(
-    'widening the pane brings the groups back',
+    'widening the pane brings the controls back',
     wide.shown > narrow.shown && wide.clipped === 0,
-    `${narrow.shown} → ${wide.shown} groups`,
+    `${narrow.shown} → ${wide.shown} controls`,
   )
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.waitForTimeout(500)
@@ -2231,7 +2339,7 @@ try {
   check(
     'and narrowing it hides them again',
     backAgain.shown === narrow.shown && backAgain.clipped === 0,
-    `${wide.shown} → ${backAgain.shown} groups`,
+    `${wide.shown} → ${backAgain.shown} controls`,
   )
 
   /* ---- rich text, where the caret is in markup it cannot see -------------
@@ -4693,14 +4801,38 @@ try {
   await page.waitForSelector('.cm-embed-pdf canvas', { timeout: 20000 }).catch(() => {})
   check('a PDF is inserted as its own first page', (await pdfEmbed.count()) >= 1)
 
-  const inline = await page.evaluate(() => {
-    const c = document.querySelector('.cm-embed-pdf canvas')
-    if (!c?.width) return { width: 0 }
-    const d = c.getContext('2d').getImageData(0, 0, c.width, Math.min(c.height, 400)).data
-    let ink = 0
-    for (let i = 0; i < d.length; i += 4) if (d[i] < 200 || d[i + 1] < 200 || d[i + 2] < 200) ink++
-    return { width: c.width, ink, meta: document.querySelector('.cm-embed-pdf-meta')?.textContent }
-  })
+  /*
+   * What is on a canvas, read off its pixels: dark, *opaque* ones only. A
+   * canvas nothing has drawn on yet is transparent, and transparent reads as
+   * black — counted as ink, an undrawn page passed for a drawn one. And a
+   * fresh canvas is 300px wide before anything sizes it, so "has a width" is
+   * no sign of a picture either; waiting on that, the checks below read the
+   * page in the moment before it was drawn, about one run in ten.
+   */
+  const inkOn = (selector) =>
+    page.evaluate((sel) => {
+      const c = document.querySelector(sel)
+      if (!c?.width) return { width: 0, ink: 0 }
+      const d = c.getContext('2d').getImageData(0, 0, c.width, Math.min(c.height, 400)).data
+      let ink = 0
+      for (let i = 0; i < d.length; i += 4)
+        if (d[i + 3] > 200 && (d[i] < 200 || d[i + 1] < 200 || d[i + 2] < 200)) ink++
+      return { width: c.width, ink }
+    }, selector)
+  /** Until the canvas holds a drawing, or 20 seconds; what it holds either way. */
+  const drawnOn = async (selector, also = async () => true) => {
+    let seen = await inkOn(selector)
+    for (let i = 0; i < 100 && !(seen.ink > 100 && (await also())); i++) {
+      await page.waitForTimeout(200)
+      seen = await inkOn(selector)
+    }
+    return seen
+  }
+
+  const inline = {
+    ...(await drawnOn('.cm-embed-pdf canvas')),
+    meta: await page.locator('.cm-embed-pdf-meta').first().textContent(),
+  }
   check('the page in the note is drawn, not described', inline.width > 0 && inline.ink > 100, JSON.stringify(inline))
   check('and it says how many more pages there are', /4 pages/.test(inline.meta ?? ''), inline.meta)
   check(
@@ -4713,29 +4845,13 @@ try {
   const pdfPages = await page.locator('.pdf-page').count()
   check('every page of a multi-page PDF is laid out', pdfPages === 4, `${pdfPages} pages`)
 
-  // Pages arrive as they are drawn, so wait for ink rather than for an element.
-  await page
-    .waitForFunction(
-      () => {
-        const c = document.querySelector('.pdf-page canvas')
-        return c && c.width > 0
-      },
-      null,
-      { timeout: 20000 },
-    )
-    .catch(() => {})
-
-  const painted = await page.evaluate(() => {
-    const c = document.querySelector('.pdf-page canvas')
-    if (!c?.width) return { width: 0 }
-    const d = c.getContext('2d').getImageData(0, 0, c.width, Math.min(c.height, 400)).data
-    let ink = 0
-    for (let i = 0; i < d.length; i += 4) if (d[i] < 200 || d[i + 1] < 200 || d[i + 2] < 200) ink++
-    return { width: c.width, ink }
-  })
+  // Pages arrive as they are drawn, so wait for ink — and for the words laid
+  // over it, which are built on their own schedule — rather than for an element.
+  const firstWords = () => page.locator('.pdf-page .pdf-text').first().innerText().catch(() => '')
+  const painted = await drawnOn('.pdf-page canvas', async () => /Page 1/.test(await firstWords()))
   check('the first page is drawn, not framed', painted.width > 0 && painted.ink > 100, JSON.stringify(painted))
 
-  const pdfWords = await page.locator('.pdf-page .pdf-text').first().innerText().catch(() => '')
+  const pdfWords = await firstWords()
   check(
     'the words on the page can be selected and searched',
     /Page 1 of 4/.test(pdfWords.replace(/\s+/g, ' ')),
@@ -5585,15 +5701,25 @@ try {
     check('and nothing has been written yet', (await opfsPaths()).length === 0)
 
     await page.click('.dialog .btn-primary:has-text("Connect this folder")')
-    // Wait for the first sweep to finish rather than for a fixed moment: how
-    // long it takes to write the vault out depends on how big the vault is.
+    /*
+     * Wait for the first sweep to finish rather than for a fixed moment: how
+     * long it takes to write the vault out depends on how big the vault is.
+     * Connecting only returns once that sweep has, and the preview goes then.
+     * The row is not the signal: it says "In sync with" from the moment the
+     * folder is attached, a beat before the sweep gets as far as "Syncing",
+     * and a loaded machine reads it in that beat and finds nothing written.
+     */
+    await page
+      .locator('.callout:has-text("what connecting would do")')
+      .waitFor({ state: 'detached', timeout: 30000 })
     await page.waitForSelector('.folder-row:has-text("In sync with"), .folder-row:has-text("failed")', {
       timeout: 20000,
     })
     const written = await opfsPaths()
     // Named fixtures rather than a count, so what the check means does not
     // depend on how many notes the rest of the run happens to have left behind.
-    const expected = ['Budget.md', 'Groceries.md', 'Daily/2026-09-01.md', 'backstage/config.json']
+    // The daily note is whichever day the calendar section picked, named then.
+    const expected = ['Budget.md', 'Groceries.md', `Daily/${dailyName}`, 'backstage/config.json']
     const missing = expected.filter((p) => !written.includes(p))
     check(
       'connecting writes the vault out as ordinary files, in its own folders',
@@ -6038,10 +6164,10 @@ try {
     `reading=${phoneTapped.flag}, focused ${phoneTapped.focused || 'nothing'}`,
   )
 
-  /* ---- the phone's Format sheet -----------------------------------------
-   * Rich text on a phone has one rule: the keyboard and the Format sheet never
-   * share the screen. Between them they leave almost no note visible, and
-   * nobody formats and types in the same moment anyway.
+  /* ---- the phone's floating formatting row -------------------------------
+   * Rich text on a phone formats the way Notes does: one row of controls
+   * resting on the keyboard while you type, scrolled sideways for the rest.
+   * It never takes the keyboard away, and costs the note a single line.
    */
   /** Choose an editor mode from the note-actions menu, which lists all three. */
   const chooseMode = async (label) => {
@@ -6052,7 +6178,7 @@ try {
   }
   await chooseMode('Rich text')
   await startEditing()
-  check('the phone can switch to rich text', (await page.locator('.fmt-open').count()) === 1)
+  check('the phone has no Aa button to open a sheet with', (await page.locator('.fmt-open').count()) === 0)
   const richAt = await noteTextPoint('.editor-overlay')
   await page.mouse.click(richAt.x, richAt.y)
   await page.waitForTimeout(250)
@@ -6060,41 +6186,97 @@ try {
     'tapping the note focuses it for typing',
     await page.evaluate(() => document.activeElement?.classList.contains('cm-content')),
   )
+  check('and the formatting row comes up with it', (await page.locator('.fmt-float').count()) === 1)
 
-  await page.locator('.fmt-open').click()
-  await page.waitForTimeout(400)
   const fmt = await page.evaluate(() => {
-    const s = document.querySelector('.fmt-sheet')?.getBoundingClientRect()
+    const s = document.querySelector('.fmt-float')?.getBoundingClientRect()
+    const track = document.querySelector('.fmt-float-track')
     const body = document.querySelector('.editor-body')?.getBoundingClientRect()
-    const cursor = document.querySelector('.cm-cursor')
-    if (!s || !body) return null
+    const pane = document.querySelector('.editor-overlay .editor-pane')?.getBoundingClientRect()
+    if (!s || !track || !body || !pane) return null
     return {
       height: Math.round(s.height),
-      share: Math.round((s.height / window.innerHeight) * 100),
       bodyEndsAt: Math.round(body.bottom),
-      sheetStartsAt: Math.round(s.top),
-      cursorShown: cursor ? getComputedStyle(cursor).display : 'none',
-      focused: document.activeElement?.className ?? '',
+      rowStartsAt: Math.round(s.top),
+      rowEndsAt: Math.round(s.bottom),
+      paneEndsAt: Math.round(pane.bottom),
+      overflows: track.scrollWidth > track.clientWidth + 4,
+      controls: track.querySelectorAll('button').length,
     }
   })
-  check('the Format sheet is compact', !!fmt && fmt.share <= 20, `${fmt?.height}px, ${fmt?.share}% of the screen`)
-  check('the sheet has no title bar to pay for', (await page.locator('.fmt-sheet h2').count()) === 0)
+  check('the formatting row is a single line', !!fmt && fmt.height <= 52, `${fmt?.height}px`)
   check(
-    'the note shrinks rather than hiding under the sheet',
-    !!fmt && fmt.bodyEndsAt <= fmt.sheetStartsAt + 1,
-    `note ends at ${fmt?.bodyEndsAt}, sheet starts at ${fmt?.sheetStartsAt}`,
+    'it sits at the foot of the note, which shrinks rather than hiding under it',
+    !!fmt && fmt.bodyEndsAt <= fmt.rowStartsAt + 1 && fmt.paneEndsAt - fmt.rowEndsAt <= 16,
+    `note ends at ${fmt?.bodyEndsAt}, row ${fmt?.rowStartsAt}–${fmt?.rowEndsAt}, pane ends at ${fmt?.paneEndsAt}`,
   )
-  check('opening the sheet dismisses the keyboard', !!fmt && !fmt.focused.includes('cm-content'), fmt?.focused)
-  check('the caret stays visible with the editor blurred', fmt?.cursorShown === 'block', fmt?.cursorShown)
+  check(
+    'every control is on the row, the ones that do not fit a scroll away',
+    !!fmt && fmt.overflows && fmt.controls >= 17,
+    `${fmt?.controls} controls, overflows: ${fmt?.overflows}`,
+  )
   await page.screenshot({ path: join(SHOTS, '18-phone-format.png') })
 
+  // A swipe that starts on a button scrolls the row and presses nothing.
+  const rowCdp = await page.context().newCDPSession(page)
+  const rowFinger = (type, x, y) =>
+    rowCdp.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: type === 'touchEnd' ? [] : [{ x: Math.round(x), y: Math.round(y) }],
+    })
+  const boldBox = await page.locator('.fmt-float .fmt-btn[aria-label="Bold (⌘B)"]').boundingBox()
+  const noteBeforeSwipe = await page.evaluate(() => document.querySelector('.cm-content').textContent)
+  const swipeY = boldBox.y + boldBox.height / 2
+  await rowFinger('touchStart', boldBox.x + boldBox.width / 2, swipeY)
+  for (let i = 1; i <= 8; i++) await rowFinger('touchMove', boldBox.x + boldBox.width / 2 - i * 20, swipeY)
+  await rowFinger('touchEnd', 0, 0)
+  await page.waitForTimeout(400)
+  const swiped = await page.evaluate(() => ({
+    scrolled: Math.round(document.querySelector('.fmt-float-track').scrollLeft),
+    text: document.querySelector('.cm-content').textContent,
+    focused: document.activeElement?.className ?? '',
+  }))
+  check('a sideways swipe scrolls the row', swiped.scrolled > 40, `scrollLeft ${swiped.scrolled}`)
+  check('and runs nothing it started on', swiped.text === noteBeforeSwipe)
+  check('the keyboard stays up through the swipe', swiped.focused.includes('cm-content'), swiped.focused)
+  await page.evaluate(() => (document.querySelector('.fmt-float-track').scrollLeft = 0))
+
+  /** Tap a row button the way a finger does: scrolled to first, if it is off the end. */
+  const tapRow = async (selector) => {
+    await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ inline: 'center' }), selector)
+    await page.waitForTimeout(100)
+    const box = await page.locator(selector).boundingBox()
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
+  }
+
+  // A tap formats, and leaves the caret — and so the keyboard — in the note.
+  const bulletBtn = '.fmt-float .fmt-btn[aria-label="Bulleted list (⌘⇧8)"]'
+  await tapRow(bulletBtn)
+  await page.waitForTimeout(300)
+  const rowTapped = await page.evaluate(() => ({
+    pressed: document.querySelector('.fmt-float .fmt-btn[aria-label^="Bulleted list"]')?.getAttribute('aria-pressed'),
+    focused: document.activeElement?.className ?? '',
+  }))
+  check('a tap on the row formats the line', rowTapped.pressed === 'true', `aria-pressed=${rowTapped.pressed}`)
+  check('without taking the keyboard away', rowTapped.focused.includes('cm-content'), rowTapped.focused)
+  await tapRow(bulletBtn)
+  await page.waitForTimeout(300)
+  check(
+    'and a second tap takes it off again',
+    (await page.getAttribute(bulletBtn, 'aria-pressed')) !== 'true',
+  )
+
+  // The keyboard going away takes the row with it.
+  await page.evaluate(() => document.activeElement?.blur())
+  await page.waitForTimeout(300)
+  check('the row goes down with the keyboard', (await page.locator('.fmt-float').count()) === 0)
   const backToTyping = await noteTextPoint('.editor-overlay')
   await page.mouse.click(backToTyping.x, backToTyping.y)
   await page.waitForTimeout(400)
-  check('touching the note closes the sheet', (await page.locator('.fmt-sheet').count()) === 0)
   check(
-    'and the editor takes focus back for typing',
-    await page.evaluate(() => document.activeElement?.classList.contains('cm-content')),
+    'and comes back when the note is touched to type',
+    (await page.locator('.fmt-float').count()) === 1 &&
+      (await page.evaluate(() => document.activeElement?.classList.contains('cm-content'))),
   )
 
   // The keyboard itself: the shell is shortened by it rather than covered.
@@ -6295,14 +6477,12 @@ try {
 
   await page.evaluate(() => document.documentElement.style.removeProperty('--kb-inset'))
 
-  /* ---- editing a table from the phone's Format sheet ----------------------
-   * The one case where the sheet acts on something that is not the editor's
-   * caret. A cell is its own editing host, so opening the sheet takes its focus
-   * away along with the keyboard — and the buttons still have to know which
-   * row and column they are aimed at. Everything below is what "the table lost
-   * focus and the note jumped to the top" looked like before: the cell is
-   * marked rather than focused, the note stays where it was, and an operation
-   * from the sheet does not summon the keyboard back over it.
+  /* ---- editing a table from the phone's formatting row --------------------
+   * The one case where the row acts on something that is not the editor's
+   * caret. A cell is its own editing host, so the buttons have to know which
+   * row and column they are aimed at without taking the cell's focus — and an
+   * operation has to leave the keyboard where it was, with the next cell
+   * ready to type in and the row still on the keys for the next operation.
    */
   await page.locator('.editor-overlay [aria-label="Back"]').click()
   await page.waitForTimeout(350)
@@ -6317,6 +6497,7 @@ try {
     'tapping a cell on a phone starts editing it',
     (await page.evaluate(() => document.activeElement?.className)) === 'cm-table-cell',
   )
+  check('the formatting row comes up for a cell too', (await page.locator('.fmt-float').count()) === 1)
 
   const tableTop = async () =>
     page.evaluate(() => {
@@ -6324,60 +6505,51 @@ try {
       const body = document.querySelector('.editor-body')?.getBoundingClientRect()
       return t && body ? { top: Math.round(t.top), from: Math.round(body.top), to: Math.round(body.bottom) } : null
     })
-  const beforeSheet = await tableTop()
-  await page.locator('.fmt-open').tap()
-  await page.waitForTimeout(450)
-  const armed = await page.evaluate(() => ({
-    marked: document.querySelectorAll('.cm-table-cell[data-armed="1"]').length,
-    at: document.querySelector('.cm-table-cell[data-armed="1"]')?.dataset ?? {},
-    focused: document.activeElement?.className ?? '',
-  }))
-  const afterSheet = await tableTop()
-  check('the Format sheet opens over a table', (await page.locator('.fmt-sheet').count()) === 1)
-  check('opening it lets the keyboard go', !armed.focused.includes('cm-table-cell'), armed.focused)
-  check(
-    'the cell being formatted is still marked',
-    armed.marked === 1 && armed.at.row === '1' && armed.at.col === '1',
-    `${armed.marked} marked, row ${armed.at.row} col ${armed.at.col}`,
-  )
-  check(
-    'the table does not jump off the screen',
-    !!afterSheet && afterSheet.top >= afterSheet.from - 1 && afterSheet.top <= afterSheet.to,
-    `table at ${afterSheet?.top}, note spans ${afterSheet?.from}–${afterSheet?.to} (was ${beforeSheet?.top})`,
-  )
+  const tableBtn = '.fmt-float .fmt-btn[aria-label="Table rows and columns"]'
   check(
     'the table button knows it is in a table',
-    (await page.getAttribute('.fmt-sheet .fmt-btn[aria-label="Table rows and columns"]', 'aria-pressed')) === 'true',
+    (await page.getAttribute(tableBtn, 'aria-pressed')) === 'true',
   )
 
+  const beforeMenu = await tableTop()
   const rowsBefore = await page.locator('.cm-table-render tr').count()
-  await page.locator('.fmt-sheet .fmt-btn[aria-label="Table rows and columns"]').tap()
+  await tapRow(tableBtn)
   await page.waitForTimeout(350)
   check('the table menu opens as a sheet', (await page.locator('.menu-sheet').count()) === 1)
   await page.locator('.menu-item', { hasText: 'Insert row below' }).tap()
   await page.waitForTimeout(450)
   const after = await page.evaluate(() => ({
     rows: document.querySelectorAll('.cm-table-render tr').length,
-    at: document.querySelector('.cm-table-cell[data-armed="1"]')?.dataset ?? {},
-    focused: document.activeElement?.className ?? '',
-    sheet: document.querySelectorAll('.fmt-sheet').length,
+    cls: document.activeElement?.className ?? '',
+    row: document.activeElement?.dataset?.row,
+    col: document.activeElement?.dataset?.col,
+    float: document.querySelectorAll('.fmt-float').length,
   }))
-  check('inserting a row from the sheet adds one', after.rows === rowsBefore + 1, `${rowsBefore} → ${after.rows}`)
-  check('the mark follows the new row', after.at.row === '2' && after.at.col === '1', `row ${after.at.row} col ${after.at.col}`)
-  check('the sheet stays open for the next operation', after.sheet === 1)
-  check('and the keyboard stays down', !after.focused.includes('cm-table-cell'), after.focused)
+  const afterMenu = await tableTop()
+  check('inserting a row from the table menu adds one', after.rows === rowsBefore + 1, `${rowsBefore} → ${after.rows}`)
+  check(
+    'and the new row is the one being typed in',
+    after.cls === 'cm-table-cell' && after.row === '2' && after.col === '1',
+    `${after.cls} row ${after.row} col ${after.col}`,
+  )
+  check('the formatting row stays up for the next operation', after.float === 1)
+  check(
+    'the table does not jump off the screen',
+    !!afterMenu && afterMenu.top >= afterMenu.from - 1 && afterMenu.top <= afterMenu.to,
+    `table at ${afterMenu?.top}, note spans ${afterMenu?.from}–${afterMenu?.to} (was ${beforeMenu?.top})`,
+  )
   check(
     'the note still holds a plain GFM table',
     /\| a +\| b +\| c +\|/.test(await noteContaining('# Heading one')),
   )
 
-  /* ---- aligning a column from the sheet ---------------------------------
+  /* ---- aligning a column from the formatting row -------------------------
    *
    * The alignment is `:--:` in the delimiter row, which both rendered modes
    * hide — so before this it was the one property of a table that could only
    * be set by switching to source and typing it.
    */
-  await page.locator('.fmt-sheet .fmt-btn[aria-label="Table rows and columns"]').tap()
+  await tapRow(tableBtn)
   await page.waitForTimeout(350)
   const alignItem = (await page.locator('.menu-item', { hasText: 'Align column' }).innerText()).trim()
   check(
@@ -6406,15 +6578,14 @@ try {
   check('and the rendered table follows it', aligned === 'right', aligned)
   await page.screenshot({ path: join(SHOTS, '19-phone-table-format.png') })
 
-  // Back to typing. The sheet and the keyboard swap places rather than sharing
-  // the screen, which is what tapping a cell with the sheet up used to do.
+  // Back to typing: the cell is still the one with the keyboard.
   await page.locator('.cm-table-cell[data-row="2"][data-col="1"]').tap()
   await page.waitForTimeout(350)
-  check('tapping a cell again closes the sheet', (await page.locator('.fmt-sheet').count()) === 0)
   check(
-    'and hands the cell back for typing',
+    'tapping a cell hands it back for typing',
     (await page.evaluate(() => document.activeElement?.className)) === 'cm-table-cell',
   )
+  check('with the formatting row still on the keys', (await page.locator('.fmt-float').count()) === 1)
 
   /* ---- the handles, with a thumb -----------------------------------------
    *
@@ -6725,15 +6896,17 @@ try {
    */
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.waitForTimeout(400)
-  await page.evaluate(async () => {
-    const iso = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10)
+  // Dated here rather than in the page, and in local time: a UTC date is
+  // tomorrow's for an evening west of Greenwich, which moved this task off the
+  // day the calendar checks below look for it on.
+  await page.evaluate(async (tilesDue) => {
     const text = [
       '# Kitchen',
       '',
       '#home',
       '',
       '- [ ] Fix the dripping tap',
-      `- [ ] Order the tiles 📅 ${iso(-2)}`,
+      `- [ ] Order the tiles 📅 ${tilesDue}`,
       '- [x] Measure the worktop',
       '- [ ] Ring the plumber #urgent',
       '',
@@ -6750,7 +6923,7 @@ try {
       dirty: true, dirtyFlag: 1, sync: {},
     })
     await new Promise((res) => { tx.oncomplete = res })
-  })
+  }, isoDay(-2))
   await page.reload({ waitUntil: 'networkidle' })
   await page.waitForSelector('.note-row')
   await page.waitForTimeout(400)
@@ -7604,8 +7777,7 @@ try {
    * it lands on the same day wherever the suite runs.
    */
   function zonedNoon(offset) {
-    const d = new Date()
-    d.setDate(d.getDate() + offset)
+    const d = runDay(offset)
     d.setHours(12, 0, 0, 0)
     const local = -d.getTimezoneOffset()
     const zone = ['Asia/Tokyo', 'America/New_York'].find((z) => {
@@ -7654,6 +7826,10 @@ try {
   }, [
     ['Priya Natarajan.md', '# Priya Natarajan\n\nRuns the platform team.\n'],
     ['Quarterly planning with the Budapest and Tokyo offices.md', zonedNoon(2)],
+    [
+      'Contacts/Address Book/Fastmail/Dana Reyes.md',
+      '---\nname: Dana Reyes\nemail_work: dana@example.com\nsource: fastmail\nuid: dana-1\n---\n\n# Dana Reyes\n\n## Email\n\n- work · [dana@example.com](mailto:dana@example.com)\n',
+    ],
     ['Notes on Priya.md', '# Notes on Priya\n\nAsk [[Priya Natarajan]] about the migration.\n'],
     [
       `backstage/calendar/Fastmail/${isoDay(2).slice(0, 4)}/${isoDay(2).slice(5, 7)}/Platform sync (a41b).md`,
@@ -7853,6 +8029,42 @@ try {
     priyaAfter.some((r) => r.includes(`Platform sync - ${isoDay(2)}`)),
     JSON.stringify(priyaAfter),
   )
+  await page.locator('.side-row:has-text("All Notes")').first().click()
+  await page.waitForTimeout(400)
+  /*
+   * A person, as the bridge writes one. Found by a search that names its
+   * folder — everything in there is an import, and a rule used to search
+   * your own notes only — and opened as the importer's, with Write notes for
+   * a note of your own on them.
+   */
+  await page.fill('.search-box input', 'in:"contacts/address book/fastmail"')
+  await page.waitForTimeout(500)
+  const contactRows = await page.locator('.note-row').allInnerTexts()
+  check(
+    'a search naming an importer’s folder finds the contacts in it',
+    contactRows.length === 1 && contactRows[0].includes('Dana Reyes'),
+    contactRows.join(' | '),
+  )
+  await page.locator('.note-row', { hasText: 'Dana Reyes' }).first().click()
+  await page.waitForTimeout(600)
+  const contactBanner = page.locator('.source-banner')
+  check(
+    'an imported contact opens with the banner, and Write notes for a person',
+    (await contactBanner.count()) === 1 &&
+      ((await contactBanner.locator('button', { hasText: 'Write notes' }).getAttribute('title')) ?? '')
+        .includes('person'),
+  )
+  await contactBanner.locator('button', { hasText: 'Write notes' }).click()
+  await page.waitForTimeout(700)
+  const personNotes = await importedText('Contacts/Notes on Dana Reyes.md')
+  check(
+    'Write notes on a person makes one note of your own, linked back',
+    personNotes.includes('contact: "[[Dana Reyes]]"') &&
+      (await page.locator('.editor-title-input').inputValue()) === 'Notes on Dana Reyes',
+    personNotes.split('\n').slice(0, 3).join(' / '),
+  )
+  await page.fill('.search-box input', '')
+  await page.waitForTimeout(300)
   await page.locator('.side-row:has-text("All Notes")').first().click()
   await page.waitForTimeout(400)
   check(

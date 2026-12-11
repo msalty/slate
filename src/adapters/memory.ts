@@ -15,7 +15,11 @@ interface Row {
   mtime: number
 }
 
+let servers = 0
+
 export class MemoryServer {
+  /** Which server this is, so two in one test are two targets. */
+  readonly id = `memory-${++servers}`
   readonly files = new Map<string, Row>()
   private counter = 0
 
@@ -79,6 +83,9 @@ export class MemoryAdapter implements RemoteAdapter {
 
   describe() {
     return 'in-memory test server'
+  }
+  target() {
+    return `memory:${this.server.id}`
   }
   isConnected() {
     return this.connected

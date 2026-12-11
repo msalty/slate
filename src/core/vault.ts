@@ -17,6 +17,7 @@
  */
 
 import { signal, computed } from '@preact/signals'
+import { isIgnoredPath } from './ignore'
 import {
   BACKSTAGE,
   TRASH,
@@ -29,6 +30,7 @@ import {
 import {
   allFiles,
   deleteFileRow as dbDeleteFileRow,
+  deleteVersions,
   getFile,
   getFiles,
   putFile as dbPutFile,
@@ -50,8 +52,10 @@ import {
   scanMdLinks,
   scanTags,
   scanTasks,
+  tasksHidden,
   scanWikiLinks,
   splitSizeFragment,
+  SECRET_MARK,
   stripInline,
   withDue,
 } from './markdown'
@@ -66,6 +70,29 @@ import {
   pendingDeviceRecord,
   writerFor,
 } from './devices'
+import {
+  connectVault,
+  failureFor,
+  forget as forgetPlain,
+  hasInlineSecrets,
+  isSealed,
+  isSealedText,
+  lockedError,
+  openInline,
+  openNow,
+  pendingInline,
+  plainFor,
+  remember as rememberPlain,
+  requestOpen,
+  sealSecret,
+  sealText,
+  type SecretRange,
+  searchView,
+  vaultKeys,
+  viewOf,
+} from './sealed'
+import { EncryptionError } from './crypto/errors'
+import { encryptNote, findEncryptedBody, findInlineTokens } from './crypto/note'
 import {
   buildSearchIndexSlice,
   dropNote as dropFromSearchIndex,
@@ -85,6 +112,7 @@ import {
   extname,
   hashBlob,
   hashText,
+  isNotePath,
   joinPath,
   mimeForPath,
   normPath,
@@ -93,6 +121,7 @@ import {
   safeSegment,
   startOfDay,
   titleFromPath,
+  utf8Length,
 } from './util'
 
 /* ------------------------------------------------------------------- state */
@@ -111,6 +140,18 @@ function bump() {
 }
 
 /*
+ * Encrypted notes decrypted in the background are indexed again from what they
+ * say, the way a note pulled in by sync would be. See core/sealed.ts.
+ */
+connectVault(
+  (path) => files.get(path),
+  (paths) => {
+    for (const p of paths) reindex(p)
+    bump()
+  },
+)
+
+/*
  * How many files are waiting to be pushed, kept as a running total.
  *
  * The sync engine asks for this on every progress tick — several hundred times
@@ -127,13 +168,24 @@ let dirtyFiles = 0
 /** The same running total for the connected folder. See `pendingFor`. */
 let folderPendingFiles = 0
 
+/**
+ * Whether a path counts towards "pending" at all.
+ *
+ * Not one the sync engine skips (core/ignore.ts): an Office lock file that
+ * found its way into the vault is never going anywhere, and counting it would
+ * leave "1 pending" in the status bar for good.
+ */
+const counted = (path: string) => !isIgnoredPath(path)
+
 function setFile(path: string, f: VaultFile): void {
   mustHold(path)
   const prev = files.get(path)
-  if (prev?.dirty) dirtyFiles--
-  if (prev && pendingFor(prev, 'folder')) folderPendingFiles--
-  if (f.dirty) dirtyFiles++
-  if (pendingFor(f, 'folder')) folderPendingFiles++
+  if (counted(path)) {
+    if (prev && pendingFor(prev, 'cloud')) dirtyFiles--
+    if (prev && pendingFor(prev, 'folder')) folderPendingFiles--
+    if (pendingFor(f, 'cloud')) dirtyFiles++
+    if (pendingFor(f, 'folder')) folderPendingFiles++
+  }
   files.set(path, f)
   // A file gone from a path takes its identity with it; see `noteId`.
   if (f.deleted) dropId(path)
@@ -142,8 +194,10 @@ function setFile(path: string, f: VaultFile): void {
 function dropFile(path: string): void {
   mustHold(path)
   const prev = files.get(path)
-  if (prev?.dirty) dirtyFiles--
-  if (prev && pendingFor(prev, 'folder')) folderPendingFiles--
+  if (counted(path)) {
+    if (prev && pendingFor(prev, 'cloud')) dirtyFiles--
+    if (prev && pendingFor(prev, 'folder')) folderPendingFiles--
+  }
   files.delete(path)
   dropId(path)
 }
@@ -163,12 +217,21 @@ export function metaFor(f: VaultFile, slot: SyncSlot): SyncMeta {
 /**
  * Is there anything for this target to do about this file?
  *
- * The cloud slot keeps the answer as a stored flag, because it has always had
- * one and because IndexedDB indexes it. The folder slot derives it, which is
- * both cheaper — no second boolean to keep honest through every write in this
- * file — and, more to the point, correct by construction: "pending" means the
- * bytes here are not the bytes that target last confirmed, and comparing the
- * two hashes *is* that sentence.
+ * The folder slot derives it, which is correct by construction: "pending"
+ * means the bytes here are not the bytes that target last confirmed, and
+ * comparing the two hashes *is* that sentence.
+ *
+ * The cloud slot keeps a stored flag, because it has always had one — and that
+ * flag alone used to be the whole answer. A row whose flag was wrong (written
+ * by an older build, or by a window that had not yet heard about an edit made
+ * in another) then held content the server had never seen while every part of
+ * the app agreed there was nothing to send: the status bar at zero, every run
+ * passing over it, and nothing that would ever look again. So the hashes are
+ * asked here too. The flag still counts — a fresh write that the cloud has
+ * already been told about is pending by it alone — but a live file whose bytes
+ * are not the ones the cloud last confirmed is pending whatever the flag says.
+ *
+ * A tombstone has no bytes to compare, so for one the flag is still the answer.
  *
  * A tombstone is the one case where content cannot answer, since a deleted file
  * has no bytes to compare. There, what is owed is the deletion itself, and it is
@@ -176,7 +239,7 @@ export function metaFor(f: VaultFile, slot: SyncSlot): SyncMeta {
  * folder never held it, so there is nothing there to remove.
  */
 export function pendingFor(f: VaultFile, slot: SyncSlot): boolean {
-  if (slot === 'cloud') return f.dirty
+  if (slot === 'cloud') return f.dirty || (!f.deleted && f.hash !== f.sync?.baseHash)
   const m = f.folder
   if (f.deleted) return !!m && (m.baseHash !== undefined || m.remoteRev !== undefined)
   return f.hash !== m?.baseHash
@@ -200,6 +263,54 @@ export function folderPendingCount(): number {
  * so it goes too — otherwise a note deleted while a folder was attached would
  * sit in the database forever waiting for a folder that is never coming back.
  */
+export async function clearCloudMeta(
+  /** Files whose record the new store has just confirmed, and which keep it. */
+  keep: (f: VaultFile) => boolean = () => false,
+): Promise<number> {
+  /*
+   * The cloud's half of what `clearFolderMeta` below does for a folder, run
+   * when the backend this vault syncs with is a different store from the one
+   * these records were made against — a new server, a different folder on the
+   * same one. See `adoptTarget` in core/engine.ts.
+   *
+   * Read against the new store those records are wrong in the most dangerous
+   * way. A file the new server lacks read as one some device had deleted, so
+   * switching to an empty server deleted the notes; a copy of the old server
+   * taken before the last edit read as a newer version from somewhere else,
+   * so the edit was quietly replaced by the older text.
+   *
+   * With no record, every file is new to the store. One only here is sent;
+   * one only there is fetched; one on both sides is compared — the same bytes
+   * settle, and different ones keep both, as a conflict copy, since nothing
+   * can say which is newer. Nothing is deleted on the strength of an absence.
+   *
+   * A tombstone keeps its claim on the cloud, so a file deleted here and still
+   * on the new server comes back rather than being removed from a store that
+   * may hold a version nobody here has seen: an edit beats a delete.
+   */
+  const paths = [...files.values()]
+    .filter((f) => (Object.keys(f.sync ?? {}).length > 0 || !f.dirty) && !keep(f))
+    .map((f) => f.path)
+    .sort()
+  if (!paths.length) return 0
+  await withPathLocks(paths, async () => {
+    const next: VaultFile[] = []
+    for (const path of paths) {
+      const f = files.get(path)
+      if (!f) continue
+      // A tombstone the cloud had already honoured is only being kept for the
+      // folder; the new store never held it, so it owes the cloud nothing.
+      if (f.deleted && !f.dirty) next.push({ ...f, sync: {} })
+      else next.push({ ...f, dirty: true, sync: {} })
+    }
+    // Durable before adopted, for the reason spelled out over `writeFile`.
+    await putFiles(next)
+    for (const f of next) setFile(f.path, f)
+  })
+  bump()
+  return paths.length
+}
+
 export async function clearFolderMeta(): Promise<void> {
   const doomed: string[] = []
   const paths = [...files.values()].filter((f) => f.folder !== undefined).map((f) => f.path)
@@ -430,7 +541,12 @@ function owner(
 
 function buildEntry(f: VaultFile): NoteIndexEntry | undefined {
   if (f.kind !== 'note' || f.deleted) return undefined
-  const text = f.text ?? ''
+  /*
+   * An encrypted note is indexed from its view: what its body says while that
+   * is known, and its front matter alone otherwise (docs/encryption.md §5.1).
+   */
+  const sealed = isSealed(f)
+  const text = sealed ? viewOf(f) : (f.text ?? '')
   const fm = parseFrontmatter(text)
   const tags = new Set(scanTags(text))
   const fmTags = fm.data.tags
@@ -500,6 +616,8 @@ function buildEntry(f: VaultFile): NoteIndexEntry | undefined {
     aliases,
     ...owner(fm.data),
     hasTasks: raw.length > 0,
+    ...(tasksHidden(fm.data) ? { hideTasks: true } : {}),
+    ...(sealed ? { encrypted: plainFor(f) === undefined ? ('sealed' as const) : ('open' as const) } : {}),
     tasks: raw.map((t) => ({
       id: `${f.path}:${t.line}`,
       path: f.path,
@@ -512,13 +630,15 @@ function buildEntry(f: VaultFile): NoteIndexEntry | undefined {
       tags: [...new Set([...t.tags, ...inherited])],
       ownTags: t.tags,
     })),
-    size: f.size,
+    // Counted from the text rather than taken from `f.size`, which for a note is its length in characters.
+    size: utf8Length(f.text ?? ''),
   }
 }
 
 function reindex(path: string) {
   const f = files.get(path)
   const e = f ? buildEntry(f) : undefined
+  if (e && needsOpening(e, f!)) requestOpen(path)
   if (e) {
     indexMap.set(path, e)
     // The search index follows the note index exactly, so that every path one
@@ -536,6 +656,7 @@ function reindexAll() {
   for (const f of files.values()) {
     const e = buildEntry(f)
     if (e) indexMap.set(f.path, e)
+    if (e && needsOpening(e, f)) requestOpen(f.path)
   }
   // A whole vault arriving at once is cheaper to index again from nothing than
   // to fold in a note at a time — and cheapest of all not to, until asked.
@@ -543,13 +664,23 @@ function reindexAll() {
 }
 
 /**
- * What a note is searched over: its title and its text.
+ * Whether a note has something to decrypt: its body, or an inline secret
+ * (docs/encryption.md §5.1). Only acted on while unlocked.
+ */
+function needsOpening(e: NoteIndexEntry, f: VaultFile): boolean {
+  if (e.encrypted === 'sealed') return !failureFor(f)
+  return pendingInline(viewOf(f))
+}
+
+/**
+ * What a note is searched over: its title and its text, with any inline
+ * secret that has been decrypted in place of its token.
  *
  * The title is not in the file — it is the name of the file — and searching
  * finds notes by it, so it has to be indexed alongside the body it isn't in.
  */
 function searchableText(entry: NoteIndexEntry, f: VaultFile | undefined): string {
-  return `${entry.title}\n${f?.text ?? ''}`
+  return `${entry.title}\n${f ? searchView(f).text : ''}`
 }
 
 /**
@@ -809,7 +940,8 @@ export const pathSet = computed(() => {
 })
 
 /**
- * Every task in the vault, from every note that is your own material.
+ * Every task in the vault, from every note that is your own material and has
+ * not asked to keep its checkboxes to itself (`hide-tasks`).
  *
  * A merge of what the index already holds, not a scan: the parsing happened in
  * `buildEntry` when the note was last written. All this decides is which notes
@@ -817,7 +949,7 @@ export const pathSet = computed(() => {
  */
 export const tasks = computed<TaskItem[]>(() => {
   const out: TaskItem[] = []
-  for (const e of contentNotes.value) for (const t of e.tasks) out.push(t)
+  for (const e of contentNotes.value) if (!e.hideTasks) for (const t of e.tasks) out.push(t)
   return out.sort((a, b) => {
     if (a.done !== b.done) return a.done ? 1 : -1
     if (a.due && b.due) return a.due - b.due
@@ -1130,8 +1262,14 @@ function inheritedSync(path: string): Pick<VaultFile, 'sync' | 'folder'> {
   return { sync: was.sync, folder: was.folder }
 }
 
+/**
+ * A note's text as it reads: for an encrypted note, the decrypted text while
+ * the vault is unlocked and its front matter alone while it is locked. What is
+ * stored is `getRaw(path).text`.
+ */
 export function getText(path: string): string | undefined {
-  return files.get(path)?.text
+  const f = files.get(path)
+  return f && f.text !== undefined ? viewOf(f) : undefined
 }
 
 export function exists(path: string): boolean {
@@ -1431,9 +1569,286 @@ function folderKey(dir: string): string {
   return `\u0000folder:${dir}`
 }
 
-/** Save note text. Called from the editor's debounced autosave. */
-export async function saveNote(path: string, text: string): Promise<void> {
-  await editNote(path, () => text, { revive: true })
+/**
+ * Save note text. Called from the editor's debounced autosave.
+ *
+ * `sealed` says the text is an encrypted note's decrypted body, which the
+ * editor knows and the vault, for a note deleted elsewhere in the meantime,
+ * might not: it is then encrypted whatever is stored.
+ */
+export async function saveNote(path: string, text: string, opts: { sealed?: boolean } = {}): Promise<void> {
+  await editNote(path, () => text, { revive: true, sealed: opts.sealed })
+}
+
+/* ------------------------------------------------------- encrypted notes */
+
+/**
+ * How a writer sees a note, and so how what it hands back is stored
+ * (docs/encryption.md §5.3):
+ *
+ * - `plain`: not encrypted. Stored as handed back.
+ * - `open`: encrypted, and decrypted for the writer. Encrypted again, with a
+ *   fresh nonce under the current key, before it is stored.
+ * - `sealed`: encrypted, and not readable now: the vault is locked, or the
+ *   body will not decrypt. The writer is handed the stored text, and may change
+ *   its front matter and nothing else.
+ */
+interface WriteView {
+  mode: 'plain' | 'open' | 'sealed'
+  text: string
+}
+
+async function writeView(f: VaultFile): Promise<WriteView> {
+  const stored = f.text ?? ''
+  /*
+   * A deleted note that was encrypted, read as what it said. The editor saves
+   * what it held for a note as it is renamed away (see `relocate`), and that
+   * save brings the note back unless it matches the tombstone. A tombstone
+   * keeps only the hash of what was stored, so an encrypted note's decrypted
+   * buffer never matched it, and renaming one left a second copy under its
+   * old name. Its decrypted text is still remembered, under the same hash.
+   */
+  if (f.deleted) {
+    const said = f.kind === 'note' ? plainFor(f) : undefined
+    return said === undefined ? { mode: 'plain', text: stored } : { mode: 'open', text: said }
+  }
+  if (!isSealed(f)) return { mode: 'plain', text: stored }
+  if (vaultKeys.peek()) {
+    try {
+      return { mode: 'open', text: await openNow(f) }
+    } catch {
+      // Damaged: treated as locked, so its properties can still be edited.
+    }
+  }
+  return { mode: 'sealed', text: stored }
+}
+
+/**
+ * The body, for telling whether a locked write touched it. Whitespace around
+ * it does not count: adding the first property puts a blank line after the
+ * new front matter, and that is not a change to what is encrypted.
+ */
+function bodyOf(text: string): string {
+  return text.slice(parseFrontmatter(text).bodyStart).trim()
+}
+
+/**
+ * What to store for `text`, handed back by a writer that was shown `view`.
+ * Throws `EncryptionError` for a change that would need the vault unlocked.
+ */
+async function toStore(view: WriteView, text: string, sealed = false): Promise<string> {
+  switch (view.mode) {
+    case 'plain':
+      return sealed ? sealText(text) : text
+    case 'open':
+      // Text that is already encrypted (an old version restored) is kept as it is.
+      return sealText(text)
+    case 'sealed':
+      if (bodyOf(text) !== bodyOf(view.text)) throw lockedError()
+      return text
+  }
+}
+
+/** The decrypted text to remember for what was stored, if it is an encrypted note. */
+function plainOf(view: WriteView, text: string, stored: string, sealed = false): string | undefined {
+  if (stored === text || !isSealedText(stored)) return undefined
+  return view.mode === 'open' || sealed ? text : undefined
+}
+
+/**
+ * Encrypt a note's body, or decrypt it for good. Resolves to whether anything
+ * changed. Encrypting needs the vault unlocked; so does decrypting, which
+ * throws `locked` otherwise.
+ *
+ * `dropPlainVersions` deletes the plain-text copies of the note kept in this
+ * device's version history, which encrypting does not otherwise touch (§8.4).
+ */
+export async function setNoteEncrypted(
+  path: string,
+  on: boolean,
+  opts: { dropPlainVersions?: boolean } = {},
+): Promise<boolean> {
+  const changed = await withPathLock(path, async () => {
+    const f = files.get(path)
+    if (!f || f.deleted || f.kind !== 'note') return false
+    const stored = f.text ?? ''
+    if (isSealed(f) === on) return false
+    const keys = vaultKeys.peek()
+    if (!keys) throw lockedError()
+    const plainText = on ? stored : await openNow(f)
+    const text = on ? await encryptNote(stored, keys) : plainText
+    const hash = await hashText(text)
+    await pushVersion({
+      path,
+      at: Date.now(),
+      text: stored,
+      hash: f.hash,
+      reason: 'edit',
+      device: localDeviceName(),
+    })
+    await writeFile({ ...f, text, hash, size: text.length, mtime: Date.now(), dirty: true })
+    if (on) rememberPlain(path, hash, plainText)
+    else forgetPlain(path)
+    reindex(path)
+    bump()
+    return true
+  })
+  if (changed && on && opts.dropPlainVersions) {
+    await deleteVersions(path, (v) => !isSealedText(v.text))
+  }
+  return changed
+}
+
+/* ------------------------------------------------------- key rotation */
+
+/** The key a token was made with: `slate-enc:<v>:<kind>:<key id>:…`. */
+const keyOf = (token: string) => token.split(':')[3]
+
+/**
+ * Notes holding something encrypted under a key other than the current one,
+ * as far as can be seen. Backstage is left alone: the recovery kit only shows
+ * the format, and deleted notes stay readable because old keys are kept.
+ * What is looked at: a whole note's fence, its inline secrets, and the
+ * inline secrets inside an encrypted body that has been decrypted. What a
+ * locked body holds is found when it is re-encrypted.
+ */
+export function staleEncrypted(): string[] {
+  const current = vaultKeys.peek()?.current
+  if (!current) return []
+  const out: string[] = []
+  for (const f of files.values()) {
+    if (f.kind !== 'note' || f.deleted || isHidden(f.path) || !f.text?.includes('slate-enc:')) continue
+    const body = findEncryptedBody(f.text)
+    const stale =
+      (body !== undefined && keyOf(body.token) !== current) ||
+      findInlineTokens(viewOf(f)).some((t) => keyOf(t.token) !== current)
+    if (stale) out.push(f.path)
+  }
+  return out
+}
+
+/**
+ * Encrypt a note again under the current key (§3.4): its body, and every
+ * inline secret in it, whatever key each was made with. What it says does not
+ * change, so no version is kept. Resolves to whether anything was written;
+ * throws `locked`, or the error of a part that would not decrypt.
+ */
+export async function reencryptNote(path: string): Promise<boolean> {
+  return withPathLock(path, async () => {
+    const f = files.get(path)
+    if (!f || f.deleted || f.kind !== 'note') return false
+    const keys = vaultKeys.peek()
+    if (!keys) throw lockedError()
+    const stored = f.text ?? ''
+    const sealed = isSealed(f)
+    const view = sealed ? await openNow(f) : stored
+    let next = ''
+    let at = 0
+    for (const t of findInlineTokens(view)) {
+      next += view.slice(at, t.from)
+      next +=
+        keyOf(t.token) === keys.current ? view.slice(t.from, t.to) : await sealSecret(await openInline(t.token))
+      at = t.to
+    }
+    next += view.slice(at)
+    const bodyStale = sealed && keyOf(findEncryptedBody(stored)!.token) !== keys.current
+    const text = sealed ? (bodyStale || next !== view ? await encryptNote(next, keys) : stored) : next
+    if (text === stored) return false
+    const hash = await hashText(text)
+    await writeFile({ ...f, text, hash, size: text.length, mtime: Date.now(), dirty: true })
+    if (sealed) rememberPlain(path, hash, next)
+    reindex(path)
+    bump()
+    return true
+  })
+}
+
+/**
+ * Everything encrypted under an older key, encrypted again under the current
+ * one. A note that will not decrypt is skipped and counted; one that changes
+ * while this runs is simply done in its turn, under its lock. Stops if the
+ * vault locks, and can be run again to finish.
+ */
+export async function reencryptVault(
+  onProgress?: (done: number, total: number) => void,
+): Promise<{ changed: number; failed: number }> {
+  // Every note with anything encrypted in it, not only the ones known to be
+  // stale: an encrypted body not yet decrypted may hide older inline secrets.
+  // One already current costs a decryption and writes nothing.
+  const paths = [...files.values()]
+    .filter((f) => f.kind === 'note' && !f.deleted && !isHidden(f.path) && f.text?.includes('slate-enc:'))
+    .map((f) => f.path)
+  let changed = 0
+  let failed = 0
+  for (let i = 0; i < paths.length; i++) {
+    onProgress?.(i, paths.length)
+    if (!vaultKeys.peek()) throw lockedError()
+    try {
+      if (await reencryptNote(paths[i])) changed++
+    } catch (e) {
+      if (e instanceof EncryptionError && e.code === 'locked') throw e
+      failed++
+    }
+  }
+  onProgress?.(paths.length, paths.length)
+  return { changed, failed }
+}
+
+/**
+ * The decrypted text of an encrypted note, now: from memory if it has been
+ * decrypted, otherwise decrypted here. Throws `locked` while locked, and the
+ * decryption's own error for a body that will not decrypt.
+ */
+export async function openNote(path: string): Promise<string> {
+  const f = files.get(path)
+  if (!f || !isSealed(f)) return f?.text ?? ''
+  const text = await openNow(f)
+  // Indexed from it now, rather than when the background queue reaches it.
+  if (indexMap.get(path)?.encrypted === 'sealed' && files.get(path) === f) {
+    reindex(path)
+    bump()
+  }
+  return text
+}
+
+/**
+ * Decrypt now every encrypted note the background queue hasn't reached yet,
+ * while unlocked, so what links to a file is known before it moves. Just
+ * after an unlock (the rename dialog's “Unlock and rename”) most of them
+ * still are. One that will not decrypt is left out, as it is while locked.
+ */
+async function openSealedNotes(): Promise<void> {
+  if (!vaultKeys.peek()) return
+  for (const e of indexMap.values()) {
+    if (e.encrypted === 'sealed') await openNote(e.path).catch(() => undefined)
+  }
+}
+
+/** Whether a note is stored encrypted. */
+export function isEncrypted(path: string): boolean {
+  return isSealed(files.get(path))
+}
+
+/** Why an encrypted note will not decrypt, while unlocked. */
+export function encryptionFailure(path: string): EncryptionError | undefined {
+  const f = files.get(path)
+  return f ? failureFor(f) : undefined
+}
+
+/**
+ * Index every note with anything encrypted in it again: called when the vault
+ * locks or unlocks, so each is read from its locked view, or queued to be
+ * decrypted. Notes with inline secrets are among them, so that what those say
+ * leaves the search index on lock.
+ */
+export function reviewEncrypted(): void {
+  let any = false
+  for (const f of files.values()) {
+    if (!isSealed(f) && !(f.kind === 'note' && !f.deleted && hasInlineSecrets(f.text))) continue
+    reindex(f.path)
+    any = true
+  }
+  if (any) bump()
 }
 
 /**
@@ -1459,15 +1874,25 @@ export async function editNote(
    * another device in the meantime is the newer truth; ticking a task on it
    * used to bring the note back, here and then everywhere.
    */
-  opts: { revive?: boolean } = {},
+  opts: {
+    revive?: boolean
+    /** The text handed back is an encrypted note's: see `saveNote`. */
+    sealed?: boolean
+  } = {},
 ): Promise<boolean> {
   let edited = false
   const plan = await withPathLock(path, async () => {
     const f = files.get(path)
     if (!f || (f.deleted && !opts.revive)) return undefined
-    const text = edit(f.text ?? '')
-    if (text === undefined) return undefined
+    // Decrypted for the writer, and encrypted again below: see `WriteView`.
+    const view = await writeView(f)
+    const handed = edit(view.text)
+    if (handed === undefined) return undefined
     edited = true
+    if (handed === view.text && !(opts.sealed && view.mode === 'plain' && !isSealedText(handed))) {
+      return undefined
+    }
+    const text = await toStore(view, handed, opts.sealed)
     if (f.text === text) return undefined
     const hash = await hashText(text)
     if (hash === f.hash) return undefined
@@ -1496,6 +1921,8 @@ export async function editNote(
     const renames = f.deleted || mayRename(f.text, text)
     const plan = renames ? planChange({ arrivals: [next] }) : undefined
     await writeFile(next)
+    const plain = plainOf(view, handed, text, opts.sealed)
+    if (plain !== undefined) rememberPlain(path, hash, plain)
     reindex(path)
     bump()
     return plan
@@ -1620,6 +2047,7 @@ export async function renameNote(path: string, newTitle: string): Promise<string
 export async function relocate(moves: ReadonlyMap<string, string>): Promise<void> {
   if (!moves.size) return
   checkMoves(moves)
+  await openSealedNotes()
   const plan = planReferences({ moves })
   const landing = [...moves].filter(([from, to]) => from !== to).map(([, to]) => to)
   for (const to of landing) reservedPaths.add(to)
@@ -2092,8 +2520,10 @@ function planReferences(change: Change, after = afterState(change)): Plan {
   const planned = new Map<string, Planned>()
   for (const f of files.values()) {
     if (f.kind !== 'note' || f.deleted || !f.text) continue
-    const text = rewrite(f.path, f.text)
-    if (text !== undefined) planned.set(f.path, { was: f.text, text })
+    // What the note says: an encrypted note's links are in its decrypted body.
+    const was = viewOf(f)
+    const text = rewrite(f.path, was)
+    if (text !== undefined) planned.set(f.path, { was, text })
   }
   return { notes: planned, rewrite }
 }
@@ -2120,7 +2550,12 @@ async function writePlanned(
     let { was, text } = first
     // Bounded, so a note being rewritten continuously cannot hold this forever.
     for (let tries = 0; tries < 8; tries++) {
-      const hash = await hashText(text)
+      /*
+       * Hashed before the lock, for a plain note, so the lock is held for as
+       * short a time as it can be. An encrypted note is encrypted under the
+       * lock instead: what it stores depends on its body as it is then.
+       */
+      const plainHash = isSealed(files.get(at)) ? undefined : await hashText(text)
       // Checked, written and made durable under the note's lock, one note at a time.
       const done = await withPathLock(at, async () => {
         const f = files.get(at)
@@ -2137,20 +2572,46 @@ async function writePlanned(
          * refreshes, rather than by parsing each note in the plan again.
          */
         if (indexMap.get(at)?.source !== undefined) return true
-        if (f.text !== was) return false
-        await writeFile({ ...f, text, hash, size: text.length, mtime: Date.now(), dirty: true })
+        if (viewOf(f) !== was) return false
+        const open = plainFor(f) !== undefined
+        let stored = text
+        let hash = plainHash
+        if (isSealed(f) || hash === undefined) {
+          try {
+            stored = await storedFromView(f, text)
+          } catch {
+            // Locked while this ran: the note keeps its links, as one locked throughout would.
+            return true
+          }
+          hash = await hashText(stored)
+        }
+        await writeFile({ ...f, text: stored, hash, size: stored.length, mtime: Date.now(), dirty: true })
+        if (open) rememberPlain(at, hash, text)
         reindex(at)
         wrote = true
         return true
       })
       if (done) break
-      was = files.get(at)?.text ?? ''
+      const now = files.get(at)
+      was = now ? viewOf(now) : ''
       const again = plan.rewrite(path, was)
       if (again === undefined) break
       text = again
     }
   }
   if (wrote) bump()
+}
+
+/**
+ * What to store for a note whose view (`viewOf`) is now `text`: encrypted
+ * again if it was decrypted, and for one that is not, the new front matter
+ * over the body as stored. Only ever called holding the note's lock.
+ */
+async function storedFromView(f: VaultFile, text: string): Promise<string> {
+  if (!isSealed(f)) return text
+  if (plainFor(f) !== undefined) return sealText(text)
+  const stored = f.text ?? ''
+  return text + stored.slice(viewOf(f).length)
 }
 
 /**
@@ -2322,6 +2783,39 @@ export async function tombstone(path: string): Promise<void> {
   dropFromSearchIndex(path)
   releaseUrl(path)
   bump()
+}
+
+/**
+ * Take back a note that was made and never written in — see core/provisional.ts.
+ *
+ * Not `deleteNote`: there is nothing in it to recover, so it does not go to
+ * Deleted and leaves no version behind. A note nobody wrote in is a note that
+ * was never really there, and a Deleted list that filled up with empty Untitleds
+ * every time somebody changed their mind would be a list nobody reads.
+ *
+ * Only while it still holds exactly the bytes it was made with (`hash`), checked
+ * under the note's lock: an edit that got in first — a save, a sync pull, a task
+ * ticked from a list — means it is not untouched any more, and it stays.
+ *
+ * A tombstone rather than dropping the row, so a sync that already sent it up
+ * takes it back down; one that never did just forgets it. Resolves to whether it
+ * went.
+ */
+export async function discardUntouched(path: string, hash: string): Promise<boolean> {
+  // Its name goes back to whatever else may carry it, as it would on a delete.
+  const plan = planChange({ departures: [path] })
+  const done = await withPathLock(path, async () => {
+    const f = files.get(path)
+    if (!f || f.deleted || f.kind !== 'note' || f.hash !== hash) return false
+    return tombstoneHeld(path)
+  })
+  if (!done) return false
+  indexMap.delete(path)
+  dropFromSearchIndex(path)
+  releaseUrl(path)
+  bump()
+  if (plan) await writePlanned(plan, () => true, (p) => p)
+  return true
 }
 
 /** `tombstone`, for a caller already holding the path's lock. */
@@ -2528,27 +3022,40 @@ export async function readBackstage<T>(name: string): Promise<T | undefined> {
 
 /** Write a JSON file into backstage/. Synced like any other file, hidden in UI. */
 export async function writeBackstage(name: string, value: unknown): Promise<void> {
+  await writeBackstageText(name, JSON.stringify(value, null, 2))
+}
+
+/**
+ * Write a text file into backstage/, replacing whatever is there.
+ *
+ * Stored the way sync will bring it back on another device: markdown, plain
+ * text and JSON as text, anything else (the recovery kit's `.py` and `.html`)
+ * as bytes. Written as anything else, a pull would turn it into the other kind
+ * and every device would see a change that was not one.
+ */
+export async function writeBackstageText(name: string, text: string): Promise<void> {
   const path = joinPath(BACKSTAGE, name)
-  const text = JSON.stringify(value, null, 2)
-  const hash = await hashText(text)
+  const asText = isNotePath(path) || path.endsWith('.json')
+  const blob = asText ? undefined : new Blob([text], { type: mimeForPath(path) })
+  const hash = blob ? await hashBlob(blob) : await hashText(text)
   // Compared and merged with the file as it is under its lock, like any other write.
   await withPathLock(path, async () => {
     const existing = files.get(path)
-    if (existing?.text === text) return
+    if (existing && !existing.deleted && existing.hash === hash) return
     const now = Date.now()
-    await writeFile({
+    const common = {
       path,
-      kind: 'note',
-      text,
-      mime: 'application/json',
-      size: text.length,
-      hash,
       mtime: now,
       ctime: existing?.ctime ?? now,
       dirty: true,
       sync: existing?.sync ?? {},
       folder: existing?.folder,
-    })
+    }
+    await writeFile(
+      blob
+        ? { ...common, kind: 'attachment', blob, mime: blob.type, size: blob.size, hash }
+        : { ...common, kind: 'note', text, mime: mimeForPath(path), size: text.length, hash },
+    )
   })
 }
 
@@ -2578,7 +3085,7 @@ export function search(query: string, limit = 200): SearchHit[] {
   const hits: SearchHit[] = []
   for (const e of searchScope(terms)) {
     const f = files.get(e.path)
-    const text = f?.text ?? ''
+    const { text, secrets } = f ? searchView(f) : { text: '', secrets: [] }
     const body = text.toLowerCase()
     const title = e.title.toLowerCase()
     let score = 0
@@ -2620,7 +3127,11 @@ export function search(query: string, limit = 200): SearchHit[] {
     if (!ok) continue
     // Recency is a mild tiebreaker, never enough to outrank a title match.
     score += Math.max(0, 10 - (Date.now() - e.mtime) / (86_400_000 * 30))
-    hits.push({ entry: e, score, snippet: snippetAt(text, snipAt, snipLen, Math.max(prose, 0)) })
+    hits.push({
+      entry: e,
+      score,
+      snippet: snippetAt(text, snipAt, snipLen, Math.max(prose, 0), secrets),
+    })
   }
   return hits.sort((a, b) => b.score - a.score).slice(0, limit)
 }
@@ -2689,9 +3200,14 @@ function proseStart(text: string): number {
  * `from` is the floor for the leading context. Without it the 40 characters
  * of run-up walk straight back out of the prose and into the frontmatter and
  * heading the match was deliberately found past.
+ *
+ * `secrets` are the stretches that came from inline secrets
+ * (docs/encryption.md §5.2): a match inside one says only that, and one
+ * passing through the window shows as a padlock.
  */
-function snippetAt(text: string, at: number, len: number, from = 0): string {
+function snippetAt(text: string, at: number, len: number, from = 0, secrets: SecretRange[] = []): string {
   if (at < 0) return ''
+  if (secrets.some(([a, b]) => a <= at && at < b)) return `${SECRET_MARK} Match in encrypted text`
   /*
    * A short run-up on purpose. The list pane is narrow — around forty
    * characters of preview before it ellipsises, shared with the date — so
@@ -2705,7 +3221,15 @@ function snippetAt(text: string, at: number, len: number, from = 0): string {
     if (sp >= 0 && sp < at) start = sp + 1
   }
   const end = Math.min(text.length, at + len + 80)
-  const clean = stripInline(text.slice(start, end).replace(/^#{1,6}\s+/gm, ''))
+  let window = ''
+  let p = start
+  for (const [a, b] of secrets) {
+    if (b < start || a > end) continue
+    window += text.slice(p, Math.max(p, a)) + ` ${SECRET_MARK} `
+    p = Math.max(p, Math.min(b, end))
+  }
+  window += text.slice(p, end)
+  const clean = stripInline(window.replace(/^#{1,6}\s+/gm, ''))
   if (!clean) return ''
   return `${start > from ? '…' : ''}${clean}${end < text.length ? '…' : ''}`
 }
@@ -2817,7 +3341,8 @@ async function editTaskLine(
     const t = scanTasks(l)[0]
     return t && stripInline(t.text)
   }
-  const now = files.get(path)?.text?.split('\n')[line]
+  const f = files.get(path)
+  const now = f?.text === undefined ? undefined : viewOf(f).split('\n')[line]
   if (now === undefined) return false
   if (expect !== undefined && shown(now) !== expect) return false
   return editNote(path, (text) => {

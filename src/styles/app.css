@@ -420,6 +420,20 @@ textarea {
   color: var(--text);
   font-weight: 500;
 }
+/*
+ * "Show in sidebar" from the menu beside a note's title: the folder lights up
+ * and fades back to whatever it was, selected or not. Runs as long as FLASH_MS
+ * in whereMenu.tsx, which is when the attribute comes off again.
+ */
+.side-row[data-flash='1'] {
+  animation: side-flash 1.6s ease-out;
+}
+@keyframes side-flash {
+  0%,
+  40% {
+    background: color-mix(in srgb, var(--accent) 34%, transparent);
+  }
+}
 .side-row .side-icon {
   color: var(--accent);
   flex: 0 0 auto;
@@ -933,7 +947,6 @@ body.resizing .pane-resizer::after {
 
 .editor-pane {
   background: var(--bg);
-  /* The Format sheet anchors to the bottom of the pane. */
   position: relative;
 }
 .editor-head {
@@ -973,6 +986,74 @@ body.resizing .pane-resizer::after {
 .editor-title-input:hover,
 .editor-title-input:focus {
   background: var(--surface-2);
+}
+/*
+ * The title and the chevron after it, as one thing to point at — see the
+ * comments where they are drawn in EditorPane.tsx and whereMenu.tsx.
+ *
+ * The title takes the width of its own text, from the mirror under it in the
+ * same grid cell, and gives way first when the bar is narrow: the chevron is
+ * never the part that is cut off. The field's own `size` is 1, so its idea of
+ * a natural width does not hold a short title open to twenty characters.
+ */
+.editor-title {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  border-radius: 6px;
+}
+.editor-title:hover,
+.editor-title:focus-within,
+.editor-title[data-open='1'] {
+  background: var(--surface-2);
+}
+.editor-title-fit {
+  display: grid;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.editor-title-fit > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.editor-title-mirror {
+  visibility: hidden;
+  overflow: hidden;
+  white-space: pre;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 4px 6px;
+}
+.editor-title .editor-title-input,
+.editor-title .editor-title-input:hover,
+.editor-title .editor-title-input:focus {
+  width: 100%;
+  text-overflow: ellipsis;
+  background: none;
+}
+.editor-where {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 22px;
+  margin-right: 3px;
+  border-radius: 5px;
+  color: var(--text-faint);
+  visibility: hidden;
+}
+.editor-title:hover .editor-where,
+.editor-title:focus-within .editor-where,
+.editor-title[data-open='1'] .editor-where {
+  visibility: visible;
+}
+.editor-where:hover,
+.editor-where:focus-visible,
+.editor-title[data-open='1'] .editor-where {
+  background: var(--row-hover);
+  color: var(--text);
 }
 .editor-body {
   flex: 1 1 auto;
@@ -1221,7 +1302,7 @@ button.property-kind:hover {
   margin-top: 14px;
 }
 
-/* ---- rich text: the formatting bar and its phone sheet ----------------- */
+/* ---- rich text: the formatting bar and its phone row ------------------- */
 
 .fmt-bar {
   display: flex;
@@ -1293,6 +1374,34 @@ button.property-kind:hover {
   cursor: default;
 }
 
+/*
+ * The paragraph style on the desktop bar: one dropdown naming the current
+ * style. Wide enough for the longest name, so moving the caret from a body
+ * line to a subheading does not shove every button after it sideways.
+ */
+.fmt-style-pick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 112px;
+  height: 28px;
+  padding: 0 8px 0 10px;
+  border-radius: 7px;
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  transition: background var(--dur), color var(--dur);
+  -webkit-tap-highlight-color: transparent;
+}
+.fmt-style-pick svg {
+  color: var(--text-muted);
+}
+.fmt-style-pick:hover {
+  background: var(--row-hover);
+}
+
 /* The paragraph-style pills show their own style, as Notes' sheet does. */
 .fmt-style {
   padding: 3px 10px;
@@ -1327,104 +1436,86 @@ button.property-kind:hover {
 .fmt-style-body {
   font-size: 12.5px;
 }
-.fmt-sheet .fmt-style-title {
-  font-size: 17px;
-}
-.fmt-sheet .fmt-style-heading {
-  font-size: 15px;
-}
-.fmt-sheet .fmt-style-subheading,
-.fmt-sheet .fmt-style-body {
-  font-size: 14px;
-}
-
-.icon-btn.fmt-open {
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.fmt-sheet {
-  /*
-   * A flex child of the editor pane, not an overlay: the note above it gets
-   * shorter, so the line being formatted is never hidden underneath it.
-   */
+/*
+ * The phone's formatting row: one line of controls floating on the keyboard,
+ * the way Notes does it. A pill rather than a full-width strip so it reads as
+ * something resting on the keys, not more of the app's chrome; it scrolls
+ * sideways instead of wrapping, so it never costs more than its one line.
+ */
+.fmt-float {
+  /* A flex child of the pane, which already stops at the top of the keyboard. */
   flex: 0 0 auto;
+  margin: 4px 8px 6px;
   background: var(--surface-float);
-  border-top: 1px solid var(--border);
-  border-radius: 14px 14px 0 0;
+  border: 1px solid var(--border);
+  border-radius: 999px;
   box-shadow: var(--shadow-float);
-  padding: 6px 10px calc(8px + env(safe-area-inset-bottom));
-  animation: fmt-sheet-in 160ms ease;
+  overflow: hidden;
+  animation: fmt-float-in 140ms ease;
 }
-@keyframes fmt-sheet-in {
+@keyframes fmt-float-in {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(6px);
   }
 }
-.fmt-sheet .fmt-row {
-  gap: 6px;
-  padding: 3px 0;
-}
-.fmt-sheet .fmt-styles {
-  justify-content: space-between;
-  padding-bottom: 4px;
-}
-/*
- * Lists and the two insert buttons share the sheet's last row. Nine full-width
- * targets would be a fourth row of the note you can no longer see, and the
- * insert pair is narrow enough to ride along on the end.
- */
-.fmt-sheet .fmt-row-split {
+.fmt-float-track {
   display: flex;
-  gap: 10px;
-  padding: 0;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 12px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  /*
+   * Faded at both ends, so a control cut off by the edge reads as "more this
+   * way" rather than as the end of the row. The fade sits over the padding, so
+   * at either end of the scroll nothing is dimmed.
+   */
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);
 }
-.fmt-sheet .fmt-row-split > .fmt-row {
-  flex: 1 1 auto;
-}
-.fmt-sheet .fmt-row-split > .fmt-row:last-child {
-  flex: 0 0 auto;
-}
-.fmt-sheet .fmt-row-split > .fmt-row:last-child .fmt-btn {
-  flex: 0 0 auto;
-  width: 44px;
-}
-/* Phone targets: fill the width in equal parts, at a size a thumb can hit. */
-.fmt-sheet .fmt-btn {
-  flex: 1 1 0;
-  height: 40px;
-  border-radius: 10px;
-  background: var(--surface-2);
-  font-size: 16px;
-}
-.fmt-sheet .fmt-btn[aria-pressed='true'] {
-  background: var(--accent-soft);
-}
-.fmt-sheet .fmt-style {
-  padding: 5px 10px;
-}
-.fmt-sheet .fmt-sep {
-  height: 24px;
-  margin: 0 2px;
-}
-
-/*
- * The sheet runs with the editor blurred, so the keyboard stays down — but the
- * caret is what every button acts on, and CodeMirror hides it when the editor
- * is not focused. Keep it on screen for as long as the sheet is up.
- */
-.editor-pane[data-format-open='1'] .cm-cursor {
-  display: block;
-}
-/*
- * ...unless the typing is happening in a table cell, which has a caret of its
- * own. The editor's would be drawn at the edge of the block the table occupies,
- * where it means nothing and reads as a stray line.
- */
-.editor-pane[data-format-open='1'] .cm-editor.cm-cell-editing .cm-cursor {
+.fmt-float-track::-webkit-scrollbar {
   display: none;
+}
+.fmt-float .fmt-row {
+  gap: 2px;
+}
+/* Phone targets: a thumb's width, and no hover state left stuck on after a tap. */
+.fmt-float .fmt-btn {
+  width: 40px;
+  height: 36px;
+  border-radius: 999px;
+  font-size: 17px;
+}
+.fmt-float .fmt-style {
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 999px;
+}
+.fmt-float .fmt-btn:hover:not(:disabled):not([aria-pressed='true']),
+.fmt-float .fmt-style:hover:not([aria-pressed='true']) {
+  background: none;
+  color: var(--text-muted);
+}
+.fmt-float .fmt-btn:active:not(:disabled),
+.fmt-float .fmt-style:active {
+  background: var(--row-hover);
+}
+.fmt-float .fmt-style-title {
+  font-size: 17px;
+}
+.fmt-float .fmt-style-heading {
+  font-size: 15px;
+}
+.fmt-float .fmt-style-subheading,
+.fmt-float .fmt-style-body {
+  font-size: 14px;
+}
+.fmt-float .fmt-sep {
+  height: 22px;
+  margin: 0 4px;
 }
 
 /* ---- linked mentions, at the end of the note ---------------------------
@@ -2515,8 +2606,32 @@ button.property-kind:hover {
   font-weight: 650;
 }
 .dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   padding: 6px 18px 20px;
+}
+/*
+ * The head and foot keep their size; only the body between them scrolls. And
+ * they are placed by `order`, so a head, a body and a foot show in that order
+ * whatever order a re-render left their elements in.
+ */
+.dialog-head,
+.dialog-foot {
+  flex-shrink: 0;
+}
+.dialog-head {
+  order: -1;
+}
+.dialog-foot {
+  order: 1;
+}
+/* One step of the encryption dialog: its body and foot, laid out as the dialog's own. */
+.enc-step {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .dialog-foot {
   display: flex;
@@ -2632,7 +2747,7 @@ button.property-kind:hover {
   font-size: 13px;
   font-weight: 500;
 }
-.btn:hover {
+.btn:hover:not(:disabled) {
   background: var(--border);
 }
 .btn-primary {
@@ -2640,8 +2755,16 @@ button.property-kind:hover {
   border-color: transparent;
   color: var(--text-on-accent);
 }
-.btn-primary:hover {
+/* Its own colour, brighter: ‘.btn:hover’ would otherwise grey it out. */
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent);
   filter: brightness(1.08);
+}
+/* A button that can’t be pressed yet has to look it: a disabled primary
+   button looked exactly like one waiting to be clicked. */
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 .btn-danger {
   color: var(--danger);
@@ -3910,4 +4033,135 @@ button.property-kind:hover {
 .probe-none {
   padding-left: 18px;
   color: var(--text-faint);
+}
+
+/* ---- encryption ---------------------------------------------------------- */
+
+/* A button that reads as a link, for the quiet alternative under a field. */
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.link-btn:hover {
+  text-decoration: underline;
+}
+
+.enc-text {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-muted);
+  margin: 10px 0 4px;
+}
+
+.enc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.callout .enc-actions {
+  margin-top: 10px;
+}
+
+.enc-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.enc-status[data-unlocked='1'] > svg {
+  color: var(--accent);
+}
+.enc-status strong {
+  font-size: 13.5px;
+}
+.enc-status small {
+  display: block;
+  font-size: 12px;
+  color: var(--text-faint);
+  margin-top: 1px;
+}
+.enc-status .spacer {
+  flex: 1;
+}
+
+/* The recovery key, big enough to copy down by hand without misreading it. */
+.enc-key {
+  display: block;
+  margin: 12px 0 0;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px dashed var(--border);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 1.7;
+  letter-spacing: 0.04em;
+  text-align: center;
+  word-spacing: 0.2em;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.enc-key-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 10px;
+}
+
+.field input.enc-recovery-input {
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.enc-strength {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.enc-meter {
+  display: inline-flex;
+  gap: 3px;
+  flex: none;
+}
+.enc-meter i {
+  width: 18px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.enc-strength[data-level='1'] .enc-meter i:nth-child(-n + 1) {
+  background: var(--danger);
+}
+.enc-strength[data-level='2'] .enc-meter i:nth-child(-n + 2) {
+  background: #d4a017;
+}
+.enc-strength[data-level='3'] .enc-meter i {
+  background: var(--accent);
+}
+
+/* The padlock beside Settings: quiet when locked, the accent when it is open. */
+.vault-lock[data-unlocked='1'] {
+  color: var(--accent);
+}
+
+/* An encrypted note: its padlock by the title, and the panel standing in for
+   its body while it can't be read (docs/encryption.md §9). */
+.note-enc {
+  color: var(--text-faint);
+}
+.note-enc[data-open='1'] {
+  color: var(--accent);
+}
+.sealed-card {
+  margin-top: 10vh;
 }

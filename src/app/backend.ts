@@ -35,21 +35,50 @@ export function buildAdapter(s: AppSettings): RemoteAdapter | undefined {
   return undefined
 }
 
+/** The settings the targets were last brought into line with. */
 let lastSignature = ''
+/**
+ * Bumped by every call that has something to do. A call checks it after each
+ * wait, so one overtaken by newer settings stops instead of finishing last and
+ * attaching the target those older settings described.
+ */
+let attempt = 0
 
 /**
  * (Re)build the adapter from current settings and restart the sync loop.
  * Idempotent: called on boot and whenever the relevant settings change, and a
  * no-op when nothing that matters has moved.
+ *
+ * Never rejects. Its callers do not wait for it (boot, a settings change), so a
+ * rejection would go nowhere anybody looks — and it used to leave the cloud
+ * backend unattached for the rest of the session: the signature had already
+ * been recorded, so every later call, "Connect and test" included, saw nothing
+ * to do. The status bar counted edits as pending while Settings said "Not
+ * connected", about a server the test had just listed in full.
  */
 export async function connectBackend(): Promise<void> {
   const s = settings.value
-  setDeviceLabel(s.deviceName)
-  // Renaming the device in Settings renames it in everyone else's history too,
-  // from the next sync on.
-  setLocalDevice(s.deviceId, s.deviceName)
+  const sig = signatureOf(s)
+  if (sig === lastSignature) return
+  /*
+   * Recorded now rather than at the end, so the same settings arriving again
+   * while this call is still waiting (boot and an effect, say) do not start a
+   * second one. Taken back below if this call does not finish.
+   */
+  lastSignature = sig
+  const mine = ++attempt
+  try {
+    await applyTargets(s, () => mine === attempt)
+  } catch (e) {
+    console.warn('[slate] could not connect the sync targets', e)
+    // Not done, so not recorded: the next call, or the next press of
+    // "Connect and test", tries again instead of seeing nothing to do.
+    if (mine === attempt) lastSignature = ''
+  }
+}
 
-  const sig = JSON.stringify([
+function signatureOf(s: AppSettings): string {
+  return JSON.stringify([
     s.backend,
     s.webdav.url,
     s.webdav.username,
@@ -62,8 +91,14 @@ export async function connectBackend(): Promise<void> {
     s.folder.enabled,
     s.folder.pollSec,
   ])
-  if (sig === lastSignature) return
-  lastSignature = sig
+}
+
+/** `current` is false once newer settings have taken over from these. */
+async function applyTargets(s: AppSettings, current: () => boolean): Promise<void> {
+  setDeviceLabel(s.deviceName)
+  // Renaming the device in Settings renames it in everyone else's history too,
+  // from the next sync on.
+  setLocalDevice(s.deviceId, s.deviceName)
 
   /*
    * The folder first, and never conditional on the backend above.
@@ -74,8 +109,21 @@ export async function connectBackend(): Promise<void> {
    * what `backend` says.
    */
   setFolderPollSec(s.folder.pollSec)
-  await restoreFolder(s.folder.enabled)
-  void setVaultTargets(targetsOf(s))
+  /*
+   * A folder that cannot be restored — moved, deleted, its handle gone stale —
+   * is the folder's problem and nobody else's. The two targets are independent
+   * (see the top of this file), and a failure here used to end the call before
+   * the cloud backend was ever attached.
+   */
+  try {
+    await restoreFolder(s.folder.enabled)
+  } catch (e) {
+    console.warn('[slate] could not restore the connected folder', e)
+  }
+  if (!current()) return
+  void setVaultTargets(targetsOf(s)).catch((e) =>
+    console.warn('[slate] could not record the vault targets', e),
+  )
 
   stopAutoSync()
   const adapter = buildAdapter(s)

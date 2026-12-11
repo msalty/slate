@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { signal } from '@preact/signals'
+import { computed, signal } from '@preact/signals'
 import { keyboardInset, layoutMode } from './layout'
 import { Z_MENU, claimEscape, useModalLayer } from './modal'
 import { IconCheck } from './Icons'
@@ -26,6 +26,8 @@ export interface MenuItem {
    * is a pressed button rather than a menu row.
    */
   checked?: boolean
+  /** A class for the label, for a row that should look like what it does. */
+  labelClass?: string
 }
 
 interface MenuState {
@@ -42,6 +44,13 @@ interface MenuState {
 const menu = signal<MenuState | null>(null)
 
 /**
+ * The class of the menu that is open, if any — for a control that has to stay
+ * drawn as "open" while its menu is up, which the scrim over it otherwise hides
+ * the hover that was showing it.
+ */
+export const openMenuClass = computed(() => menu.value?.cls)
+
+/**
  * Where the last menu was anchored.
  *
  * An item whose job is to open a *second* menu has no event of its own to open
@@ -55,9 +64,14 @@ export function menuAnchor(): { clientX: number; clientY: number } {
   return anchor
 }
 
-export function openMenu(e: { clientX: number; clientY: number }, items: MenuItem[], title?: string) {
+export function openMenu(
+  e: { clientX: number; clientY: number },
+  items: MenuItem[],
+  title?: string,
+  opts: { cls?: string } = {},
+) {
   anchor = { clientX: e.clientX, clientY: e.clientY }
-  menu.value = { x: e.clientX, y: e.clientY, items, title }
+  menu.value = { x: e.clientX, y: e.clientY, items, title, ...opts }
 }
 
 /**
@@ -216,7 +230,7 @@ export function ContextMenu() {
           }}
         >
           {item.icon && <span class="menu-icon">{item.icon}</span>}
-          <span>{item.label}</span>
+          <span class={item.labelClass}>{item.label}</span>
           {item.checked && (
             <span class="menu-check">
               <IconCheck size={15} />

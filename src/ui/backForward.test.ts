@@ -138,4 +138,93 @@ describe('back and forward', () => {
     // The note that was deleted is not somewhere to go forward to.
     expect(trail.forwardTarget.value).toBeUndefined()
   })
+
+  describe('where you were in the note', () => {
+    /*
+     * The pane's part — taking a snapshot and scrolling to it — is CodeMirror's
+     * and is checked in a browser. What is held here is the bookkeeping: that a
+     * position goes with the visit it was taken on, and only the arrows use it.
+     */
+    async function withScroll() {
+      const env = await fresh()
+      /*
+       * Stands in for the pane, which is asked as a note is being left — still
+       * showing it, though `activePath` already names the next one. Where it
+       * has each note scrolled to is made up, and stands in for the snapshot.
+       */
+      const at = new Map<string, number>()
+      env.trail.registerScrollReader((p) =>
+        at.has(p) ? { effect: {} as never, parsedTo: at.get(p)! } : undefined,
+      )
+      const taken = (p: string) => env.trail.takeScrollRestore(p)?.parsedTo
+      return { ...env, at, taken }
+    }
+
+    it('goes back to where you had scrolled to, and forward to where you were there', async () => {
+      const { vault, state, trail, at, taken } = await withScroll()
+      const a = await vault.createNote('', 'Alpha', '# Alpha\n')
+      const b = await vault.createNote('', 'Beta', '# Beta\n')
+
+      state.openNote(a)
+      at.set(a, 400)
+      state.openNote(b)
+      at.set(b, 900)
+
+      trail.goBack()
+      expect(taken(a)).toBe(400)
+      trail.goForward()
+      expect(taken(b)).toBe(900)
+    })
+
+    it('remembers each visit, not the note — the same note twice is two places', async () => {
+      const { vault, state, trail, at, taken } = await withScroll()
+      const a = await vault.createNote('', 'Alpha', '# Alpha\n')
+      const b = await vault.createNote('', 'Beta', '# Beta\n')
+
+      state.openNote(a)
+      at.set(a, 100)
+      state.openNote(b)
+      state.openNote(a)
+      at.set(a, 700)
+      state.openNote(b)
+
+      trail.goBack()
+      expect(taken(a)).toBe(700)
+      trail.goBack()
+      expect(taken(b)).toBeUndefined()
+      trail.goBack()
+      expect(taken(a)).toBe(100)
+    })
+
+    it('opens a note at the top when you get to it any other way', async () => {
+      const { vault, state, trail, at, taken } = await withScroll()
+      const a = await vault.createNote('', 'Alpha', '# Alpha\n')
+      const b = await vault.createNote('', 'Beta', '# Beta\n')
+
+      state.openNote(a)
+      at.set(a, 400)
+      state.openNote(b)
+      expect(taken(a)).toBeUndefined()
+
+      // An arrow's position not taken before somewhere new is opened is dropped.
+      trail.goBack()
+      state.openNote(b)
+      expect(taken(a)).toBeUndefined()
+      expect(taken(b)).toBeUndefined()
+    })
+
+    it('is only ever given to the note it was taken on', async () => {
+      const { vault, state, trail, at, taken } = await withScroll()
+      const a = await vault.createNote('', 'Alpha', '# Alpha\n')
+      const b = await vault.createNote('', 'Beta', '# Beta\n')
+
+      state.openNote(a)
+      at.set(a, 400)
+      state.openNote(b)
+      trail.goBack()
+      expect(taken(b)).toBeUndefined()
+      // Asking consumed it, whichever note it was asked for.
+      expect(taken(a)).toBeUndefined()
+    })
+  })
 })

@@ -28,8 +28,8 @@ import {
 import { parseSearch, type SearchQuery } from '../core/searchquery'
 import { evaluateQuery } from '../core/tagquery'
 import { settings } from '../core/settings'
-import type { AppSettings, NoteIndexEntry, TaskItem } from '../core/types'
-import { matchesAll, searchTerms, startOfDay } from '../core/util'
+import type { AppSettings, NoteIndexEntry, TaskItem, VaultFile } from '../core/types'
+import { basename, matchesAll, searchTerms, startOfDay } from '../core/util'
 import { layoutMode } from './layout'
 
 export type Scope =
@@ -57,8 +57,20 @@ export const query = signal('')
  * always about the list underneath it.
  */
 export function setScope(s: Scope) {
+  navigations++
   query.value = ''
   scope.value = s
+}
+
+/**
+ * How many times somebody has gone somewhere — opened a note, changed what the
+ * list shows. For work that navigates when it finishes: it takes this before
+ * it starts, and if the count has moved by the end, somebody has gone
+ * somewhere since, and the newer intent wins over the older one arriving late.
+ */
+let navigations = 0
+export function navigationMark(): number {
+  return navigations
 }
 
 /**
@@ -82,9 +94,6 @@ export function goToScope(s: Scope) {
 export const activePath = signal<string | undefined>(undefined)
 export const selectedDay = signal<number>(startOfDay(Date.now()))
 export const calendarMonth = signal<number>(startOfDay(Date.now()))
-
-/** Open state of the phone's Format sheet (rich mode). */
-export const formatSheetOpen = signal(false)
 
 /**
  * Whether the note's properties form is showing (rich text only).
@@ -239,6 +248,7 @@ export function openNote(
     align?: 'center' | 'start'
   },
 ) {
+  navigations++
   noteNavigation.value =
     opts?.line === undefined ? undefined : { path, line: opts.line, align: opts.align ?? 'center' }
   openForWriting = opts?.editing ? path : undefined
@@ -377,9 +387,7 @@ export function dayNotesDuplicated(s: Scope, day: number): boolean {
 
 export function closeMobileEditor() {
   mobileEditorOpen.value = false
-  // Leaving the note leaves formatting too; otherwise the sheet is waiting,
-  // still open, the next time a note is opened. The same goes for properties.
-  formatSheetOpen.value = false
+  // Properties belong to the note being left, not the next one opened.
   propertiesOpen.value = false
 }
 
@@ -591,11 +599,35 @@ export function scopeLabel(s: Scope): string {
 function comparator(
   sort: AppSettings['sortBy'],
 ): (a: NoteIndexEntry, b: NoteIndexEntry) => number {
-  return sort === 'title'
-    ? (a, b) => a.title.localeCompare(b.title)
-    : sort === 'ctime'
-      ? (a, b) => b.ctime - a.ctime
-      : (a, b) => b.mtime - a.mtime
+  switch (sort) {
+    case 'title':
+      return (a, b) => a.title.localeCompare(b.title)
+    case 'ctime':
+      return (a, b) => b.ctime - a.ctime
+    case 'size':
+      // Largest first, which is what sorting by size is for: finding what takes the room.
+      return (a, b) => b.size - a.size || a.title.localeCompare(b.title)
+    default:
+      return (a, b) => b.mtime - a.mtime
+  }
+}
+
+/**
+ * Files, in the order the sort menu says. The same four orders as notes, by
+ * file name where notes go by title, so the one menu means the same thing in
+ * both lists rather than nothing at all in Files.
+ */
+function fileComparator(sort: AppSettings['sortBy']): (a: VaultFile, b: VaultFile) => number {
+  switch (sort) {
+    case 'title':
+      return (a, b) => basename(a.path).localeCompare(basename(b.path))
+    case 'ctime':
+      return (a, b) => b.ctime - a.ctime
+    case 'size':
+      return (a, b) => b.size - a.size || basename(a.path).localeCompare(basename(b.path))
+    default:
+      return (a, b) => b.mtime - a.mtime
+  }
 }
 
 /** The notes shown in the middle column, after scope and search are applied. */
@@ -630,9 +662,10 @@ export const visibleNotes = computed<NoteIndexEntry[]>(() => {
      * your own material, and six hundred meetings tagged by an importer would
      * otherwise come back the moment a word was typed after the rule.
      */
+    const about = node ? inRuleCorpus(node) : () => true
     return node
       ? hits
-          .filter((n) => inRuleCorpus(n, node) && evaluateQuery(node, contextFor(n)))
+          .filter((n) => about(n) && evaluateQuery(node, contextFor(n)))
           .slice(0, LIST_LIMIT)
       : hits
   }
@@ -703,7 +736,9 @@ export const trashList = computed(() =>
 )
 
 export const fileList = computed(() =>
-  attachments.value.filter((f) => matchesAll(f.path, terms.value)),
+  attachments.value
+    .filter((f) => matchesAll(f.path, terms.value))
+    .sort(fileComparator(settings.value.sortBy)),
 )
 
 export const unlinkedList = computed(() =>
@@ -748,7 +783,8 @@ export const sections = computed<Section[]>(() => {
   const pinned = list.filter((n) => n.pinned)
   const rest = list.filter((n) => !n.pinned)
 
-  if (sortBy === 'title') {
+  // Only the date orders are grouped by date: a list by name or by size reads straight down.
+  if (sortBy === 'title' || sortBy === 'size') {
     const out: Section[] = []
     if (pinned.length) out.push({ title: 'Pinned', items: pinned })
     if (rest.length) out.push({ title: pinned.length ? 'Notes' : '', items: rest })

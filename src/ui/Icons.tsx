@@ -94,6 +94,12 @@ export const IconChevron = (p: P) => (
   </Svg>
 )
 
+export const IconChevronDown = (p: P) => (
+  <Svg {...p}>
+    <path d="m6 9 6 6 6-6" />
+  </Svg>
+)
+
 export const IconChevronLeft = (p: P) => (
   <Svg {...p}>
     <path d="m15 5-7 7 7 7" />
@@ -327,6 +333,13 @@ export const IconQuote = (p: P) => (
   </Svg>
 )
 
+export const IconCallout = (p: P) => (
+  <Svg {...p}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+    <path d="M12 11.2v4.6M12 8.2h.01" stroke-width="2" />
+  </Svg>
+)
+
 export const IconHighlight = (p: P) => (
   <Svg {...p}>
     <path d="M14.5 4.5 19.5 9.5 11 18H6.5l-1-3.5z" />
@@ -353,6 +366,14 @@ export const IconLock = (p: P) => (
   <Svg {...p}>
     <rect x="4.5" y="10.5" width="15" height="10" rx="2.2" />
     <path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7" />
+  </Svg>
+)
+
+/** The vault unlocked: the shackle lifted clear of the body. */
+export const IconLockOpen = (p: P) => (
+  <Svg {...p}>
+    <rect x="4.5" y="10.5" width="15" height="10" rx="2.2" />
+    <path d="M8 10.5V7.8a4 4 0 0 1 7.7-1.6" />
   </Svg>
 )
 

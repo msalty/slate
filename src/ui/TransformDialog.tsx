@@ -12,6 +12,7 @@
  * one people close and never open again.
  */
 
+import { hasInlineSecrets } from '../core/sealed'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { signal } from '@preact/signals'
 import { streamText } from '../adapters/llm'
@@ -27,7 +28,8 @@ import {
   verdict,
 } from '../core/transform'
 import { activeEditor } from '../editor/context'
-import { notify } from './state'
+import { aiMayRead, aiRefusal } from '../core/aitext'
+import { activePath, notify } from './state'
 import { IconClose } from './Icons'
 import { claimEscape, useModalLayer } from './modal'
 
@@ -61,6 +63,12 @@ export function openTransform(): boolean {
    * still lets you select) was rewritten all the same, and on an import that
    * edit is a conflict copy on the importer's next run.
    */
+  // An encrypted note's passage is its decrypted text (docs/encryption.md §7).
+  const may = activePath.value ? aiMayRead(activePath.value) : 'yes'
+  if (may !== 'yes') {
+    notify(aiRefusal(may), 'error')
+    return false
+  }
   if (view.state.readOnly) {
     notify('This note is read-only, so nothing in it can be changed', 'error')
     return false
@@ -70,7 +78,17 @@ export function openTransform(): boolean {
     notify('Select the text you want to change first', 'error')
     return false
   }
-  target.value = { from, to, text: view.state.sliceDoc(from, to) }
+  const text = view.state.sliceDoc(from, to)
+  /*
+   * An inline secret can't go to a model as its token — the rewrite would
+   * come back without it, or mangled — and sending what it says would be a
+   * decision this passage didn't ask for (docs/encryption.md §7).
+   */
+  if (hasInlineSecrets(text)) {
+    notify('The selection includes encrypted text. Select around it, or remove its encryption first.', 'error')
+    return false
+  }
+  target.value = { from, to, text }
   return true
 }
 

@@ -47,11 +47,15 @@ import {
   DueChipWidget,
   EmbedWidget,
   HrWidget,
+  PropertiesWidget,
+  type PropertyRow,
   TableWidget,
   VarWidget,
   isDelimiterRow,
 } from './widgets'
 import { parseCallout } from './callout'
+import { type FenceRenderer, fenceRendererFor } from './fences'
+import { FenceWidget } from './fenceWidget'
 import { findDue, isTaskLine, resolveVars, scanVars, varText } from '../core/markdown'
 import { frontmatterEnd, frontmatterLines, frontmatterOf } from './vars'
 import { noteContext } from './context'
@@ -60,6 +64,7 @@ import { resolveEmbed, resolveLink } from '../core/vault'
 import { decodeLinkPath } from '../core/util'
 import { escapePositions, splitWikiInner, unescapeWiki } from '../core/wikilink'
 import { revision } from '../core/vault'
+import { revealChanged, secretDecoration, secretToken } from './secrets'
 
 /** Which of the two rendering modes the preview extensions are running in. */
 export type PreviewMode = 'live' | 'rich'
@@ -237,17 +242,48 @@ function lineTouched(
   return touched(state, a, b, kind)
 }
 
-const TAG_RE = /(^|[\s(>])(#[A-Za-z0-9_][A-Za-z0-9/_-]*)/g
+/**
+ * True while the caret is on the underline of the setext heading ending at
+ * `to` — in either mode, since the underline is being written, not formatted.
+ */
+function editingSetextUnderline(state: EditorState, to: number): boolean {
+  const line = state.doc.lineAt(to)
+  return touched(state, line.from, line.to)
+}
 
-/** Inline styles the markdown parser has no node for: `<u>text</u>`, `==text==`. */
+const TAG_RE =/(^|[\s(>])(#[A-Za-z0-9_][A-Za-z0-9/_-]*)/g
+
+/**
+ * Inline styles the markdown parser has no node for: `<u>text</u>`, `==text==`.
+ *
+ * `d` for the group's own position: where the styled text starts is where the
+ * regex found it, not wherever its first occurrence in the match happens to be
+ * (in `<u>u</u>` that is the `u` of the tag).
+ *
+ * A highlight's `==` may not be one end of a longer run of `=`. A divider like
+ * `===== IPSEC =====` is text, and read as a highlight it was worse than ugly:
+ * `=====` is `==`, `=`, `==` — a highlight of one `=` that hid nothing in front
+ * of it, and asking the editor to hide an empty range throws, which switched
+ * off every rich-text mark in the note.
+ */
 const INLINE_EXTRAS: Array<[RegExp, Decoration]> = [
-  [/<u>(.+?)<\/u>/g, underlined],
-  [/==(?!\s)(.+?)(?<!\s)==/g, highlighted],
+  [/<u>(.+?)<\/u>/dg, underlined],
+  [/(?<!=)==(?![\s=])(.+?)(?<![\s=])==(?!=)/dg, highlighted],
 ]
 
 function buildDecorations(view: EditorView): DecorationSet {
   const { state } = view
   const out: Array<Range<Decoration>> = []
+  /*
+   * Every hidden run goes through here. An empty one is skipped rather than
+   * handed to CodeMirror, which throws on it — and an exception anywhere in
+   * this function switches the whole plugin off, so one bad mark on one line
+   * would leave the entire note as raw markdown (on screen as it scrolls into
+   * view, and all at once when printed).
+   */
+  const hide = (from: number, to: number) => {
+    if (to > from) out.push(hidden.range(from, to))
+  }
   const ctx = state.facet(noteContext)
   const tree = syntaxTree(state)
   // Lines already given a block decoration, so nested nodes don't double up.
@@ -317,6 +353,17 @@ function buildDecorations(view: EditorView): DecorationSet {
     }
   }
 
+  /*
+   * A fence that is being shown as its drawing is not also a code block: the
+   * whole of it is replaced (see `fenceField`), and block styling and a copy
+   * button on lines nobody can see would be decorations inside a replaced
+   * range. With the caret in it, it is a code block like any other.
+   */
+  for (const f of findFences(state)) {
+    if (touched(state, f.from, f.to)) continue
+    for (let n = f.fromLine; n <= f.toLine; n++) seenLines.add(state.doc.line(n).from)
+  }
+
   for (const { from: vFrom, to: vTo } of view.visibleRanges) {
     tree.iterate({
       from: vFrom,
@@ -324,8 +371,42 @@ function buildDecorations(view: EditorView): DecorationSet {
       enter: (node: SyntaxNodeRef) => {
         const name = node.name
 
+        /*
+         * Nothing inside the frontmatter is markdown, whatever the parser
+         * makes of it. Its opening `---` reads as a horizontal rule and was
+         * drawn as one, across the top of the block; its closing `---` reads
+         * as the underline of a setext heading and was hidden as one, leaving
+         * an empty band where the end of the block should be. The lines are
+         * styled above, and the list that stands in for them is the
+         * frontmatter field's.
+         */
+        if (fmEnd >= 0 && node.to <= fmEnd && node.from < fmEnd && name !== 'Document') return false
+
+        /*
+         * ---- inline secrets ----------------------------------------------
+         * A code span holding a token is a chip in both modes, whatever the
+         * caret does: its base64 is nothing anybody edits by hand, and the
+         * chip's own menu is the way in (editor/secrets.ts).
+         */
+        if (name === 'InlineCode') {
+          const token = secretToken(state, node.from, node.to)
+          if (token) {
+            out.push(secretDecoration(state, token).range(node.from, node.to))
+            return false
+          }
+        }
+
         /* ---- headings ------------------------------------------------ */
         const atx = /^ATXHeading([1-6])$/.exec(name) ?? /^SetextHeading([1-2])$/.exec(name)
+        /*
+         * A setext heading is announced by its underline, and the underline is
+         * still being typed while the caret is on it. A single `-` under a line
+         * of text already parses as one — the first keystroke of a list item, or
+         * of a `---` rule, turned the line above into a heading and, in rich
+         * text, hid the dash just typed. While the caret is on the underline it
+         * is left as the text it is; moving off it makes it the heading.
+         */
+        if (atx && name.startsWith('Setext') && editingSetextUnderline(state, node.to)) return
         if (atx) {
           const line = state.doc.lineAt(node.from)
           if (!seenLines.has(line.from)) {
@@ -459,7 +540,7 @@ function buildDecorations(view: EditorView): DecorationSet {
           // A task's own checkbox is the marker; a literal dash beside it is
           // noise, so it goes entirely.
           if (/^\s*\[[ xX]\]/.test(rest)) {
-            out.push(hidden.range(node.from, Math.min(node.to + 1, line.to)))
+            hide(node.from, Math.min(node.to + 1, line.to))
             return
           }
           // Ordered lists keep their numbers; unordered ones get a real bullet.
@@ -516,8 +597,8 @@ function buildDecorations(view: EditorView): DecorationSet {
 
           if (!active) {
             // Hide the brackets and, when there is an alias, the target too.
-            out.push(hidden.range(node.from, open))
-            out.push(hidden.range(close, node.to))
+            hide(node.from, open)
+            hide(close, node.to)
             /*
              * And the backslashes that escape whatever is shown — the name when
              * there is no display text, the display text when there is — so the
@@ -528,10 +609,10 @@ function buildDecorations(view: EditorView): DecorationSet {
             const shownFrom = alias !== undefined ? open + targetPart.length + 1 : open
             const shown = state.doc.sliceString(shownFrom, close)
             if (alias !== undefined) {
-              out.push(hidden.range(open, shownFrom))
+              hide(open, shownFrom)
             }
             for (const i of escapePositions(shown)) {
-              out.push(hidden.range(shownFrom + i, shownFrom + i + 1))
+              hide(shownFrom + i, shownFrom + i + 1)
             }
           }
           const textFrom = !active && alias !== undefined ? open + targetPart.length + 1 : open
@@ -672,8 +753,10 @@ function buildDecorations(view: EditorView): DecorationSet {
              * `[jane@example.com](mailto:jane@example.com)` went blank the
              * moment the dot went in.
              */
-            if (linkDestination(state, parent)?.from !== node.from) return
-            if (!touched(state, parent.from, parent.to)) out.push(hidden.range(node.from, node.to))
+            // A title (`"My Title"`) is always machinery; only a URL can be
+            // the label's own address instead.
+            if (name === 'URL' && linkDestination(state, parent)?.from !== node.from) return
+            if (!touched(state, parent.from, parent.to)) hide(node.from, node.to)
             return
           }
           // A bare URL the markdown parser autolinked for us. It is the one
@@ -717,16 +800,19 @@ function buildDecorations(view: EditorView): DecorationSet {
               ? 'structure'
               : 'format'
           const reveal =
-            name === 'HeaderMark' || name === 'QuoteMark'
+            (name === 'HeaderMark' &&
+              parent?.name.startsWith('Setext') &&
+              editingSetextUnderline(state, parent.to)) ||
+            (name === 'HeaderMark' || name === 'QuoteMark'
               ? lineTouched(state, scopeFrom, scopeTo, kind)
-              : touched(state, scopeFrom, scopeTo, kind)
+              : touched(state, scopeFrom, scopeTo, kind))
           if (reveal) return
           // A HeaderMark swallows the space that follows it, so the heading
           // text doesn't start with a stray indent once the "#" is hidden.
           let to = node.to
           if (name === 'HeaderMark' && state.doc.sliceString(to, to + 1) === ' ') to += 1
           if (name === 'QuoteMark' && state.doc.sliceString(to, to + 1) === ' ') to += 1
-          if (to > node.from) out.push(hidden.range(node.from, to))
+          if (to > node.from) hide(node.from, to)
         }
       },
     })
@@ -752,10 +838,10 @@ function buildDecorations(view: EditorView): DecorationSet {
           const to = from + m[0].length
           if (isInsideCodeOrLink(tree.resolveInner(from + 1, 1))) continue
           if (touched(state, from, to, 'format')) continue
-          const innerFrom = from + m[0].indexOf(m[1])
-          out.push(hidden.range(from, innerFrom))
+          const innerFrom = line.from + (m.indices?.[1]?.[0] ?? m.index + m[0].indexOf(m[1]))
+          hide(from, innerFrom)
           out.push(deco.range(innerFrom, innerFrom + m[1].length))
-          out.push(hidden.range(innerFrom + m[1].length, to))
+          hide(innerFrom + m[1].length, to)
         }
       }
       if (line.to >= vTo) break
@@ -967,6 +1053,9 @@ function splitWidth(url: string): [string, number | undefined] {
  * additionally when the vault index changes — a link that was broken becomes
  * live the moment its target note is created in another pane.
  */
+/** The vault changed under an open editor: what its widgets show may have too. */
+const vaultChanged = StateEffect.define<null>()
+
 export const livePreview = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet
@@ -978,9 +1067,15 @@ export const livePreview = ViewPlugin.fromClass(
       this.dispose = revision.subscribe(() => {
         if (revision.value === this.lastRevision) return
         this.lastRevision = revision.value
-        // Defer: we may be inside another component's render pass.
+        /*
+         * Defer: we may be inside another component's render pass. And go
+         * through a transaction rather than assigning the decorations here:
+         * a set assigned outside an update is only drawn at the next one, so
+         * a chip whose secret the vault just unlocked went on saying
+         * "Encrypted" until somebody happened to click.
+         */
         queueMicrotask(() => {
-          if (view.dom.isConnected) this.decorations = buildDecorations(view)
+          if (view.dom.isConnected) view.dispatch({ effects: vaultChanged.of(null) })
         })
       })
     }
@@ -988,7 +1083,8 @@ export const livePreview = ViewPlugin.fromClass(
     update(u: ViewUpdate) {
       if (
         u.docChanged || u.selectionSet || u.viewportChanged || u.focusChanged ||
-        syntaxTree(u.startState) !== syntaxTree(u.state)
+        syntaxTree(u.startState) !== syntaxTree(u.state) || revealChanged(u.transactions) ||
+        u.transactions.some((tr) => tr.effects.some((e) => e.is(vaultChanged)))
       ) {
         this.decorations = buildDecorations(u.view)
       }
@@ -1000,11 +1096,36 @@ export const livePreview = ViewPlugin.fromClass(
   },
   {
     decorations: (v) => v.decorations,
-    // Widgets behave as single units for cursor movement and selection.
     provide: (plugin) =>
-      EditorView.atomicRanges.of((view) => view.plugin(plugin)?.decorations ?? Decoration.none),
+      EditorView.atomicRanges.of((view) => {
+        const p = view.plugin(plugin)
+        return p ? atomsOf(p.decorations) : Decoration.none
+      }),
   },
 )
+
+/**
+ * The decorations the caret has to treat as one unit: hidden markup and the
+ * widgets drawn in place of text — what is not on screen as letters.
+ *
+ * Not the marks. A mark only colours text that is still there to be read, and
+ * an atomic one is a single character as far as the caret is concerned: the
+ * arrows jumped over a whole link name or tag, and Backspace at the end of one
+ * took all of it, so a typo in `[[2026 December Expensse]]` or `#expensse`
+ * could only be fixed by typing the thing again from nothing.
+ *
+ * Kept per set, so the filter runs once for each rebuild and not once for
+ * every caret movement that asks.
+ */
+const atomCache = new WeakMap<DecorationSet, DecorationSet>()
+function atomsOf(decorations: DecorationSet): DecorationSet {
+  let atoms = atomCache.get(decorations)
+  if (!atoms) {
+    atoms = decorations.update({ filter: (_from, _to, value) => value.point })
+    atomCache.set(decorations, atoms)
+  }
+  return atoms
+}
 
 /* -------------------------------------------------------------- callouts */
 
@@ -1213,23 +1334,167 @@ export const tableField = StateField.define<DecorationSet>({
 })
 
 /**
+ * Drawn fences: a ```mermaid block shown as its diagram.
+ *
+ * Which languages are drawn, and by what, is the registry's to say (fences.ts);
+ * this only finds the blocks and decides which of two forms each takes.
+ *
+ * With the caret elsewhere the drawing replaces the block. With the caret in
+ * it the source comes back — in rich text as well as live preview, because a
+ * diagram's source has nowhere else to be edited — and the drawing moves to
+ * just beneath it, following the text as it is typed. A diagram edited blind
+ * is a diagram edited by trial and error.
+ *
+ * A state field for the reason the tables are one: both forms are block
+ * decorations.
+ */
+interface FenceBlock {
+  from: number
+  to: number
+  fromLine: number
+  toLine: number
+  renderer: FenceRenderer
+  source: string
+}
+
+/**
+ * The fences a renderer exists for.
+ *
+ * From the syntax tree, unlike tables: the parser is right about fences, and
+ * it is what the code-block styling above goes by, so the two can never
+ * disagree about where a block ends.
+ *
+ * Top-level blocks only. A fence in a list item or a quote shares its lines
+ * with the container's own markers, and replacing those lines would take the
+ * markers with it; it stays a code block. And only a *closed* fence: an
+ * unclosed one runs to the end of the note, which would turn everything under
+ * a half-typed block into a diagram that does not parse.
+ */
+function findFences(state: EditorState): FenceBlock[] {
+  const out: FenceBlock[] = []
+  for (let node = syntaxTree(state).topNode.firstChild; node; node = node.nextSibling) {
+    if (node.name !== 'FencedCode') continue
+    const info = node.getChild('CodeInfo')
+    if (!info) continue
+    const renderer = fenceRendererFor(state.doc.sliceString(info.from, info.to))
+    if (!renderer) continue
+    const marks = node.getChildren('CodeMark')
+    if (marks.length < 2) continue
+    const first = state.doc.lineAt(node.from)
+    const last = state.doc.lineAt(marks[marks.length - 1].from)
+    if (last.number <= first.number + 1) continue
+    const source = state.doc.sliceString(first.to + 1, last.from - 1)
+    // Nothing to draw yet; an empty block is a code block someone is about to
+    // type into, not a diagram that failed.
+    if (!source.trim()) continue
+    out.push({
+      from: first.from,
+      to: last.to,
+      fromLine: first.number,
+      toLine: last.number,
+      renderer,
+      source,
+    })
+  }
+  return out
+}
+
+interface FenceDecorations {
+  all: DecorationSet
+  /** The replaced blocks alone — the ones a caret must not stop inside. */
+  atomic: DecorationSet
+}
+
+function buildFenceDecorations(state: EditorState): FenceDecorations {
+  const all: Array<Range<Decoration>> = []
+  const atomic: Array<Range<Decoration>> = []
+  for (const f of findFences(state)) {
+    if (touched(state, f.from, f.to)) {
+      all.push(
+        Decoration.widget({
+          widget: new FenceWidget(f.renderer, f.source, true),
+          block: true,
+          side: 1,
+        }).range(f.to),
+      )
+      continue
+    }
+    const deco = Decoration.replace({
+      widget: new FenceWidget(f.renderer, f.source, false),
+      block: true,
+    }).range(f.from, f.to)
+    all.push(deco)
+    atomic.push(deco)
+  }
+  return { all: RangeSet.of(all, true), atomic: RangeSet.of(atomic, true) }
+}
+
+export const fenceField = StateField.define<FenceDecorations>({
+  create: buildFenceDecorations,
+  update(value, tr) {
+    const focusChanged = tr.effects.some((e) => e.is(setFocused))
+    /*
+     * The tree as well as the text: a long note is parsed in the background,
+     * and a fence near the end of one is only found when the parser gets
+     * there — in a transaction that changes nothing else.
+     */
+    const parsed = syntaxTree(tr.startState) !== syntaxTree(tr.state)
+    if (!tr.docChanged && !tr.selection && !tr.reconfigured && !focusChanged && !parsed)
+      return { all: value.all.map(tr.changes), atomic: value.atomic.map(tr.changes) }
+    return buildFenceDecorations(tr.state)
+  },
+  provide: (f) => [
+    EditorView.decorations.from(f, (v) => v.all),
+    EditorView.atomicRanges.of((view) => view.state.field(f, false)?.atomic ?? Decoration.none),
+  ],
+})
+
+/**
  * Frontmatter, in rich text: not shown at all.
  *
- * The other two modes show the block because they are modes for looking at the
- * file — live preview keeps the syntax of whatever you are editing, and source
- * *is* the file. Rich text is the mode where a note is a page, and a page does
- * not open on eight lines of YAML. The properties are still there and still
- * editable: the date under the title opens a form over them (see
- * ui/Properties.tsx), which is a better editor for a key and a value than a
- * text buffer that will accept anything.
+ * Rich text is the mode where a note is a page, and a page does not open on
+ * eight lines of YAML. The properties are still there and still editable: the
+ * date under the title opens a form over them (see ui/Properties.tsx), which
+ * is a better editor for a key and a value than a text buffer that will
+ * accept anything.
+ *
+ * Frontmatter, in live preview: a list of the properties while the caret is
+ * elsewhere, and the YAML itself once it is in the block — the way live
+ * preview treats every other piece of markup. See PropertiesWidget.
+ *
+ * Source mode shows the file, and has none of this.
  *
  * A block decoration again, and again a StateField for it: a plugin may not
  * supply one, and hiding whole lines is exactly what a block replacement is.
  */
 const hiddenBlock = Decoration.replace({ block: true })
 
+/**
+ * The properties in the order they are written, one row a key, each with the
+ * line it is on — where a press on that row puts the caret.
+ *
+ * The values come from the same parse everything else reads properties with,
+ * so a list is shown as its items rather than as the lines under its key. A
+ * line the parse made nothing of is left out: what the list shows is what the
+ * note's properties are, and the YAML is a press away.
+ */
+function propertyRows(state: EditorState, lines: number[]): PropertyRow[] {
+  const data = frontmatterOf(state, lines)
+  const rows: PropertyRow[] = []
+  const seen = new Set<string>()
+  for (const n of lines.slice(1, -1)) {
+    const m = /^([^\s#:-][^:]*):/.exec(state.doc.line(n).text)
+    if (!m) continue
+    const key = m[1].trim()
+    if (seen.has(key) || !(key in data)) continue
+    seen.add(key)
+    const v = data[key]
+    rows.push({ key, value: Array.isArray(v) ? v.join(', ') : String(v), line: n })
+  }
+  return rows
+}
+
 function buildFrontmatterDecorations(state: EditorState): DecorationSet {
-  if (state.facet(previewMode) !== 'rich') return Decoration.none
   const lines = frontmatterLines(state)
   if (lines.length === 0) return Decoration.none
   const first = state.doc.line(lines[0])
@@ -1241,13 +1506,27 @@ function buildFrontmatterDecorations(state: EditorState): DecorationSet {
    * blank line under the block is enough: that line is somewhere to type.
    */
   if (lines[lines.length - 1] >= state.doc.lines) return Decoration.none
-  return RangeSet.of([hiddenBlock.range(first.from, last.to)])
+  if (state.facet(previewMode) === 'rich')
+    return RangeSet.of([hiddenBlock.range(first.from, last.to)])
+  if (touched(state, first.from, last.to)) return Decoration.none
+  const rows = propertyRows(state, lines)
+  // Nothing in it a list could show — empty, or not YAML at all: as it is.
+  if (!rows.length) return Decoration.none
+  return RangeSet.of([
+    Decoration.replace({ block: true, widget: new PropertiesWidget(rows) }).range(first.from, last.to),
+  ])
 }
 
 export const frontmatterField = StateField.define<DecorationSet>({
   create: buildFrontmatterDecorations,
   update(value, tr) {
-    if (!tr.docChanged && !tr.reconfigured) return value
+    /*
+     * The caret going into the block or out of it changes what is drawn, and
+     * so does the editor gaining or losing focus, which arrives as an effect.
+     * Rebuilding is cheap — the parse is cached — and an unchanged list is the
+     * same widget, so the page does not flicker.
+     */
+    if (!tr.docChanged && !tr.reconfigured && !tr.selection && !tr.effects.length) return value
     return buildFrontmatterDecorations(tr.state)
   },
   provide: (f) => [

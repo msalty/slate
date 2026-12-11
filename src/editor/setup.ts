@@ -50,11 +50,13 @@ import {
   livePreview,
   previewMode,
   tableField,
+  fenceField,
   focusedField,
   focusWatcher,
   focusSeeder,
   interactedField,
 } from './livePreview'
+import { secretsExtension } from './secrets'
 import { linkClicks } from './linkClicks'
 import {
   applyBlockStyle,
@@ -259,8 +261,8 @@ const formatWatcher = ViewPlugin.fromClass(
  * it would be drawn at the edge of the table block where it means nothing, and
  * the marked cell is shown. Driving it from the signal rather than from the
  * cell's focus events is what keeps it right while the cell is *blurred* but
- * still the target — which is the whole of formatting a table on a phone, where
- * the Format sheet only opens once the keyboard has gone.
+ * still the target — which is what changing a table from its handles on a
+ * phone, with the keyboard down, consists of.
  */
 const cellTargetWatcher = ViewPlugin.fromClass(
   class {
@@ -289,8 +291,10 @@ export function previewExtensions(mode: EditorMode): Extension {
     focusWatcher,
     focusSeeder,
     interactedField,
+    secretsExtension,
     livePreview,
     tableField,
+    fenceField,
     /*
      * A folded callout hides whole lines, which is a state field's job rather
      * than the plugin's. In both rendered modes: a fold is a way of reading,
@@ -299,6 +303,13 @@ export function previewExtensions(mode: EditorMode): Extension {
      */
     calloutFoldField,
     linkClicks,
+    /*
+     * Frontmatter is not eight lines of YAML at the top of a page in either
+     * rendered mode. Rich text hides the block and edits it from the
+     * properties panel the note's date opens (ui/Properties.tsx); live
+     * preview shows a list of the properties until the caret goes into it.
+     */
+    frontmatterField,
   ]
   return mode === 'rich'
     ? [
@@ -311,12 +322,6 @@ export function previewExtensions(mode: EditorMode): Extension {
          */
         hiddenHeadAtoms,
         caretOutOfPrefixes,
-        /*
-         * Frontmatter is a form in rich text, not eight lines of YAML at the
-         * top of the page: the block is hidden here and edited from the
-         * properties panel the note's date opens. See ui/Properties.tsx.
-         */
-        frontmatterField,
         /*
          * What is copied out of rich text is what rich text shows: a
          * `$(property)` in the selection lands on the clipboard as its value.

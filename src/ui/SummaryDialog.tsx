@@ -16,9 +16,9 @@
 
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { signal } from '@preact/signals'
-import { planFor, runSummary, writeSummaryNote } from '../app/summarise'
+import { planFor, runSummary, writeSummaryNote, type SummaryPlan } from '../app/summarise'
 import { isConfigured, modelFor, presetFor } from '../core/llm'
-import { MAX_BATCHES, type Plan } from '../core/summary'
+import { MAX_BATCHES } from '../core/summary'
 import { settings } from '../core/settings'
 import type { NoteIndexEntry } from '../core/types'
 import { notify, openNote, scopeLabel, scope, visibleNotes } from './state'
@@ -58,7 +58,7 @@ export function openSummary() {
 export function SummaryDialog() {
   const t = target.value
   const { isTop, root } = useModalLayer(!!t)
-  const [plan, setPlan] = useState<Plan | undefined>()
+  const [plan, setPlan] = useState<SummaryPlan | undefined>()
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState<{ done: number; total: number }>()
   const [out, setOut] = useState('')
@@ -116,7 +116,7 @@ export function SummaryDialog() {
           setOut(acc)
         },
       })
-      const path = await writeSummaryNote(t.what, body, sending)
+      const path = await writeSummaryNote(t.what, body, sending, plan.decrypted)
       close()
       openNote(path)
       notify(`Summary of ${t.what} written from ${sending} ${sending === 1 ? 'note' : 'notes'}`)
@@ -170,6 +170,24 @@ export function SummaryDialog() {
                   This is more than one request's worth, so it goes in {plan.batches.length} passes
                   and a final one that merges them. Every note is covered — nothing is dropped to
                   make it fit. If that is more than you want to send, narrow the list first.
+                </div>
+              )}
+
+              {plan.decrypted && (
+                <div class="callout">
+                  Some of these notes are encrypted, and their decrypted text will be sent. The
+                  summary is saved encrypted too.
+                </div>
+              )}
+
+              {plan.withheld.locked + plan.withheld.notAllowed > 0 && (
+                <div class="callout">
+                  {plan.withheld.locked + plan.withheld.notAllowed} encrypted{' '}
+                  {plan.withheld.locked + plan.withheld.notAllowed === 1 ? 'note' : 'notes'} will be
+                  summarised from properties alone —{' '}
+                  {plan.withheld.locked
+                    ? 'unlock the vault to include the rest.'
+                    : 'Settings → AI can allow sending decrypted text.'}
                 </div>
               )}
 

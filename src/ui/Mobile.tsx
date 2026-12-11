@@ -16,6 +16,7 @@ import {
   type FolderNode,
 } from '../core/folders'
 import { settings } from '../core/settings'
+import { VaultLock } from './VaultLock'
 import { status, sync } from '../core/sync'
 import { activeVault, hasMultipleVaults } from '../core/vaults'
 import { openVaultMenu } from './VaultSwitcher'
@@ -275,6 +276,7 @@ export function MobileMore() {
       <div class="mobile-head">
         <h1>More</h1>
         <span class="spacer" />
+        <VaultLock size={19} />
         <button class="icon-btn" onClick={() => (settingsOpen.value = true)} aria-label="Settings">
           <IconSettings size={19} />
         </button>

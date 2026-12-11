@@ -13,9 +13,14 @@ import {
 import { FormatBar } from './FormatBar'
 import { Properties } from './Properties'
 import {
+  encryptionFailure,
   getEntry,
   getRaw,
+  getText,
+  isEncrypted,
+  openNote as openEncryptedNote,
   isTrashed,
+  notes,
   renameNote,
   restoreFromTrash,
   revision,
@@ -26,13 +31,13 @@ import {
   trashTitle,
 } from '../core/vault'
 import { activeEditor } from '../editor/context'
-import { revealLine } from '../editor/navTarget'
+import { restoreScroll, revealLine } from '../editor/navTarget'
+import { registerScrollReader, takeScrollRestore } from './backForward'
 import { canTransform, openTransform } from './TransformDialog'
 import { askAboutNote } from './AskDialog'
 import { Composer } from './Composer'
 import { canAsk } from '../app/ask'
 import { isConversation } from '../core/ask'
-import { focusedCell } from '../editor/table'
 import { rebaseBuffer } from '../core/rebase'
 import { settings, update } from '../core/settings'
 import { syncSoon } from '../core/sync'
@@ -42,8 +47,8 @@ import {
   activePath,
   closeMobileEditor,
   editorMaximized,
-  formatSheetOpen,
   historyOpen,
+  mobileEditorOpen,
   notify,
   openNote,
   opensForWriting,
@@ -65,12 +70,14 @@ import { beginEditing, endEditing, installTapToEdit } from '../editor/reading'
 import { templateBodyFor } from '../core/templates'
 import { offerTitleFromHeading } from './titleDrift'
 import { UNTITLED } from '../core/vault'
+import { holdProvisional, settleProvisional } from '../core/provisional'
 import { externalSource, isLocked, parseFrontmatter } from '../core/markdown'
 import { layoutMode, railState, toggleRail } from './layout'
 import { debounce, longDateTime } from '../core/util'
 import {
   IconCamera,
   IconCheck,
+  IconChevronDown,
   IconChevronLeft,
   IconCode,
   IconDots,
@@ -89,13 +96,27 @@ import {
   IconTrash,
   IconUpload,
 } from './Icons'
-import { openMenu, type MenuItem } from './Menu'
+import { printNote, registerLiveBuffer } from './printNote'
+import { openMenu, openMenuClass, type MenuItem } from './Menu'
+import { openWhereMenu, WHERE_MENU } from './whereMenu'
 import { NoteNav } from './NoteNav'
 import { hasCamera, hasPhotoLibrary, pickAndInsert } from '../editor/pickImage'
 import { openFilePicker } from './pickFile'
 import { insertVaultFiles } from '../editor/paste'
 import { LinkedMentions } from './LinkedMentions'
 import { detachAndOpen, openNotesAbout } from './meetingNotes'
+import { importKind } from '../core/imports'
+import { lockVault, onBeforeLock, vaultKeys } from '../core/encryption'
+import {
+  beforeRename,
+  decryptNoteFlow,
+  encryptNoteFlow,
+  encryptSelectionFlow,
+  explain,
+  onFlushRequest,
+  openEncryptionDialog,
+} from './encryptionUi'
+import { IconLockOpen } from './Icons'
 
 /**
  * A save that did not land.
@@ -142,9 +163,36 @@ export function EditorPane() {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const pathRef = useRef<string | undefined>(undefined)
+
+  // What printing reads, so ⌘P right after typing prints what is on screen
+  // and not the last autosave, which can be a few keystrokes behind.
+  useEffect(
+    () =>
+      registerLiveBuffer(() => {
+        const view = viewRef.current
+        const p = pathRef.current
+        return view && p ? { path: p, text: view.state.doc.toString() } : undefined
+      }),
+    [],
+  )
+  // Where the note is scrolled to, asked for as the back arrow's trail leaves
+  // it — so that coming back to it with the arrows comes back to the same place.
+  useEffect(
+    () =>
+      registerScrollReader((p) => {
+        const view = viewRef.current
+        if (!view || pathRef.current !== p) return undefined
+        return { effect: view.scrollSnapshot(), parsedTo: view.viewport.to }
+      }),
+    [],
+  )
   const [scrolled, setScrolled] = useState(false)
+  /** The title as typed, while it is being typed — what the title's width follows. */
+  const [titleDraft, setTitleDraft] = useState<string | undefined>(undefined)
   const navTarget = noteNavigation.value
   const path = activePath.value
+  // A different note, or this one renamed from elsewhere: nothing typed is pending.
+  useEffect(() => setTitleDraft(undefined), [path, path && getEntry(path)?.title])
   const compact = layoutMode.value === 'compact'
   /*
    * This note has been handed to a window of its own. The pane keeps the note
@@ -182,6 +230,25 @@ export function EditorPane() {
   // first. Reading one is how you decide whether you want it back.
   const trashed = !!path && isTrashed(path)
 
+  /*
+   * An encrypted note (docs/encryption.md §5, §9). The editor only ever holds
+   * its decrypted text, and only while the vault is unlocked; locked, or when
+   * the body will not decrypt, the note is its properties and a panel saying
+   * so, and there is no editor to type into at all.
+   */
+  const encrypted = !!path && !!file && !file.deleted && isEncrypted(path)
+  const keys = vaultKeys.value
+  const failure = encrypted && keys ? encryptionFailure(path!) : undefined
+  const sealedView = encrypted && (!keys || !!failure)
+  /**
+   * Whether the note in the editor is saved encrypted. Kept through a deletion
+   * from elsewhere, so the buffer saved as the note goes is encrypted too.
+   */
+  const sealedRef = useRef(false)
+  if (path && pathRef.current === path && file && !file.deleted) sealedRef.current = encrypted
+  /** Bumped when a note waiting to be decrypted has been, to build its editor. */
+  const [opened, setOpened] = useState(0)
+
   /**
    * The text the buffer and the vault last agreed on — the base for folding in
    * a version that arrives from somewhere else while the note is open.
@@ -194,10 +261,10 @@ export function EditorPane() {
    * The flush on note change and on unmount is what makes it safe.
    */
   const saveRef = useRef(
-    debounce((p: string, text: string) => {
+    debounce((p: string, text: string, sealed: boolean) => {
       if (importerOwns(p, text)) return
       baseRef.current = text
-      void saveNote(p, text).then(() => {
+      void saveNote(p, text, { sealed }).then(() => {
         syncSoon()
         offerTitleFromHeading(p, text)
       }, reportSaveFailure)
@@ -217,7 +284,25 @@ export function EditorPane() {
     const text = view.state.doc.toString()
     if (importerOwns(p, text)) return Promise.resolve()
     baseRef.current = text
-    return saveNote(p, text).catch(reportSaveFailure)
+    return saveNote(p, text, { sealed: sealedRef.current }).catch(reportSaveFailure)
+  }
+
+  /**
+   * The editor has let go of `p`: save what was typed, then — if it was a new
+   * note nobody wrote in — let it go (core/provisional.ts).
+   *
+   * Asked again once the save has landed, because letting go of a note is not
+   * always leaving it. Turning a phone into a tablet swaps one editor for
+   * another on the same note; this one going is not the note going, and it is
+   * still the note on screen when the question comes.
+   */
+  const leave = (p: string) => {
+    void flush().then(() => {
+      const showing =
+        activePath.peek() === p &&
+        (detached || layoutMode.peek() !== 'compact' || mobileEditorOpen.peek())
+      if (!showing) void settleProvisional(p)
+    })
   }
 
   // Rebuild the editor when the open note changes. A fresh state per note means
@@ -237,24 +322,41 @@ export function EditorPane() {
        * having got there first — then the newer text is next door, and saving
        * this one over it would undo somebody's typing to keep our own.
        */
-      if (pathRef.current && baseRef.current === getRaw(pathRef.current)?.text) flush()
+      if (pathRef.current && baseRef.current === getText(pathRef.current)) flush()
       viewRef.current?.destroy()
       viewRef.current = null
       pathRef.current = undefined
       activeEditor.value = null
       return
     }
+    /*
+     * An encrypted note with no editor: locked (whatever was typed was saved,
+     * encrypted, before the keys went — see onBeforeLock below), not yet
+     * decrypted, or not decryptable. The pane shows its panel instead.
+     */
+    const waiting = !!path && !sealedView && isEncrypted(path) && getEntry(path)?.encrypted !== 'open'
+    if (sealedView || waiting) {
+      if (pathRef.current && pathRef.current !== path) leave(pathRef.current)
+      viewRef.current?.destroy()
+      viewRef.current = null
+      pathRef.current = undefined
+      activeEditor.value = null
+      readingMode.value = true
+      if (waiting) void openEncryptedNote(path!).catch(() => undefined).finally(() => setOpened((n) => n + 1))
+      return
+    }
     if (!hostRef.current) return
-    if (pathRef.current && pathRef.current !== path) flush()
+    if (pathRef.current && pathRef.current !== path) leave(pathRef.current)
 
     viewRef.current?.destroy()
     viewRef.current = null
     pathRef.current = path
     if (!path) return
 
-    const f = getRaw(path)
-    const text = f?.text ?? ''
+    // The note as it reads: an encrypted note's decrypted text.
+    const text = getText(path) ?? ''
     baseRef.current = text
+    sealedRef.current = isEncrypted(path)
 
     /*
      * A note opens as a page to read: no caret in it, so a phone has no reason
@@ -269,10 +371,7 @@ export function EditorPane() {
     // Consumed with the request, whether or not it carried one.
     const caret = takeOpenCaret()
     readingMode.value = !writing
-    // The Format sheet belongs to the note that was being formatted, and the
-    // note that has just opened is being read. Properties belong to the note
-    // as well, and start hidden on every one of them.
-    formatSheetOpen.value = false
+    // Properties belong to the note, and start hidden on every one of them.
     propertiesOpen.value = false
     setLocked(isLocked(data))
     setOwner(imported)
@@ -305,7 +404,7 @@ export function EditorPane() {
        */
       caret: writing ? (caret ?? text.length) : undefined,
       onChange: (text) => {
-        saveRef.current(path, text)
+        saveRef.current(path, text, sealedRef.current)
         // The lock lives in the note's own properties, so it can be put on and
         // taken off from the form while the note is open. Read from the buffer
         // rather than from the vault, which is a debounce behind it.
@@ -316,6 +415,10 @@ export function EditorPane() {
     })
     const view = new EditorView({ state, parent: hostRef.current })
     viewRef.current = view
+    // Back or Forward to a note puts it where it was left, as a browser does
+    // with a page; anything else opens it at the top.
+    const spot = takeScrollRestore(path)
+    if (spot) restoreScroll(view, spot.effect, spot.parsedTo)
     // Published so the format bar, the link dialog and the table controls can
     // act on the editor without each being handed a getter.
     activeEditor.value = view
@@ -360,7 +463,7 @@ export function EditorPane() {
       stopTaps()
       render(null, footer)
     }
-  }, [path, popped])
+  }, [path, popped, sealedView, opened])
 
   /**
    * Fold a version that arrived from elsewhere into the open buffer.
@@ -372,7 +475,13 @@ export function EditorPane() {
   useEffect(() => {
     const view = viewRef.current
     if (!path || !view || pathRef.current !== path) return
-    const incoming = getRaw(path)?.text
+    /*
+     * As it reads: for an encrypted note, its decrypted text. One whose new
+     * text has not been decrypted yet is waited for: the decryption bumps the
+     * revision, and this runs again.
+     */
+    if (getEntry(path)?.encrypted === 'sealed') return
+    const incoming = getText(path)
     if (incoming === undefined || incoming === baseRef.current) return
 
     const buffer = view.state.doc.toString()
@@ -383,7 +492,9 @@ export function EditorPane() {
     setDoc(view, r.text, path)
     // A merge produced text neither side had; the vault needs it too, and the
     // debounced save the dispatch just scheduled would be 400ms late.
-    if (r.text !== incoming) void saveNote(path, r.text).then(() => syncSoon(), reportSaveFailure)
+    if (r.text !== incoming) {
+      void saveNote(path, r.text, { sealed: sealedRef.current }).then(() => syncSoon(), reportSaveFailure)
+    }
     if (r.conflicted)
       notify('This note changed elsewhere while you were typing — both edits are marked in place')
   }, [path, rev])
@@ -401,7 +512,6 @@ export function EditorPane() {
     const view = viewRef.current
     if (!owner || !view || readingMode.peek()) return
     readingMode.value = true
-    formatSheetOpen.value = false
     endEditing(view)
   }, [owner])
 
@@ -421,51 +531,43 @@ export function EditorPane() {
   }, [path, popped, navTarget])
 
   /*
-   * On a phone, the keyboard and the Format sheet never share the screen.
+   * Whether the note has the keyboard, which is when a phone shows its
+   * floating formatting row — on top of the keys, as Notes does, and gone with
+   * them. A table cell counts: it is its own editing host inside the editor,
+   * and `focusin`/`focusout` bubble from it where `focus` would not.
    *
-   * Between them they leave a sliver of note visible, and you are either
-   * formatting or typing — never both in the same second. So opening the sheet
-   * dismisses the keyboard, and touching the note to type closes the sheet.
-   * The editor runs blurred while the sheet is open, which is also why the
-   * caret is kept visible by CSS: it is what the buttons act on.
+   * The loss is confirmed a moment later rather than believed at once. Every
+   * table edit rebuilds the table's DOM and moves focus from the old cell to
+   * the new one, and in between nothing is focused for a frame; the row
+   * blinking out and back on each of those would be noise.
    */
+  const [typing, setTyping] = useState(false)
   useEffect(() => {
     const view = viewRef.current
-    if (!view || !compact || !formatSheetOpen.value) return
-    /*
-     * Whatever is being typed into has to give the keyboard up, and in a table
-     * that is a cell rather than the editor: a cell is its own editing host, so
-     * `contentDOM.blur()` does nothing to it and the keyboard would stay up
-     * under the sheet. The cell remains what the buttons act on after it
-     * blurs — it is marked, not forgotten.
-     */
-    const active = document.activeElement
-    if (active instanceof HTMLElement && view.dom.contains(active)) active.blur()
-    else view.contentDOM.blur()
-    // The pane is shorter now the sheet is in it; put the caret back in sight.
-    const settle = setTimeout(() => {
-      const v = viewRef.current
-      if (!v) return
-      /*
-       * A table cell is nowhere near the editor's own caret, which in a note
-       * opened straight into a table is still sitting at position 0 — scrolling
-       * to that is what used to throw the table off the top of the screen.
-       */
-      const cell = focusedCell.value
-      const pos = cell
-        ? Math.min(cell.from, v.state.doc.length)
-        : v.state.selection.main.head
-      v.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'center' }) })
-    }, 60)
-    const close = () => (formatSheetOpen.value = false)
-    // `focusin`, not `focus` on the content: focus does not bubble, and a table
-    // cell taking it is just as much "I want to type again" as the note is.
-    view.dom.addEventListener('focusin', close)
-    return () => {
-      clearTimeout(settle)
-      view.dom.removeEventListener('focusin', close)
+    if (!view || !compact) {
+      setTyping(false)
+      return
     }
-  }, [formatSheetOpen.value, compact, path])
+    const doc = view.dom.ownerDocument
+    const inside = () => view.dom.contains(doc.activeElement)
+    let lost: ReturnType<typeof setTimeout> | undefined
+    const onIn = () => {
+      clearTimeout(lost)
+      setTyping(true)
+    }
+    const onOut = () => {
+      clearTimeout(lost)
+      lost = setTimeout(() => setTyping(inside()), 120)
+    }
+    view.dom.addEventListener('focusin', onIn)
+    view.dom.addEventListener('focusout', onOut)
+    setTyping(inside())
+    return () => {
+      clearTimeout(lost)
+      view.dom.removeEventListener('focusin', onIn)
+      view.dom.removeEventListener('focusout', onOut)
+    }
+  }, [compact, path, popped])
 
   // Live/source toggle and font size reconfigure in place.
   useEffect(() => {
@@ -493,14 +595,19 @@ export function EditorPane() {
      * worth waiting on properly, so it asks and waits instead.
      */
     const unhook = onBeforeVaultSwitch(() => flush())
+    // An encrypted note's buffer is saved while it can still be encrypted.
+    const unhookLock = onBeforeLock(() => (sealedRef.current ? flush() : undefined))
+    const unhookFlush = onFlushRequest(() => flush())
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') flush()
     })
     return () => {
       unhook()
+      unhookLock()
+      unhookFlush()
       removeEventListener('pagehide', onHide)
       removeEventListener('beforeunload', onHide)
-      void flush()
+      if (pathRef.current) leave(pathRef.current)
       viewRef.current?.destroy()
       viewRef.current = null
       activeEditor.value = null
@@ -577,12 +684,15 @@ export function EditorPane() {
    * coincidence, and goes stale the moment the view is rebuilt underneath it.
    */
   void rev
-  const noteText = getRaw(path)?.text ?? ''
+  // As it reads: an encrypted note's front matter alone, while it is locked.
+  const noteText = getText(path) ?? ''
   const mode = settings.value.editorMode
   const rich = mode === 'rich'
   // Reading: the note is a page. Nothing that needs a caret to mean anything —
-  // the formatting bar, the phone's Aa sheet, Insert — is on screen for it.
+  // the formatting bar, the phone's floating row, Insert — is on screen for it.
   const reading = readingMode.value
+  /** The phone's floating formatting row: rich text, being typed into. */
+  const floatBar = rich && compact && !trashed && !reading && typing
 
   /** Start editing from the header, for a pointer that would rather not tap. */
   const startEditing = () => {
@@ -687,7 +797,6 @@ export function EditorPane() {
       data-width={settings.value.editorWidth}
       data-scrolled={scrolled ? '1' : '0'}
       data-reading={reading ? '1' : '0'}
-      data-format-open={rich && compact && formatSheetOpen.value ? '1' : '0'}
     >
       <div class="pane-head editor-head">
         {compact ? (
@@ -702,33 +811,137 @@ export function EditorPane() {
             {trashTitle(path)}
           </span>
         ) : (
+        /*
+         * The title sized to its own text rather than to the room in the bar,
+         * so the chevron after it sits after the words and not at the far end
+         * of an empty field. The mirror is what gives the width: it holds the
+         * same text in the same cell of a grid, invisibly, so the field grows
+         * and shrinks as it is typed into and gives way with an ellipsis when
+         * the bar is too narrow — always before the chevron does.
+         */
+        <span
+          class="editor-title"
+          data-open={openMenuClass.value === WHERE_MENU ? '1' : undefined}
+        >
+        <span class="editor-title-fit">
+        <span class="editor-title-mirror" aria-hidden="true">
+          {titleDraft ?? entry.title}
+        </span>
         <input
           class="editor-title-input"
-          value={entry.title}
+          // The draft while there is one: anything that re-renders the header
+          // mid-word would otherwise put the saved name back under the caret.
+          value={titleDraft ?? entry.title}
+          size={1}
           aria-label="Note title"
-          onBlur={async (e) => {
-            const next = (e.target as HTMLInputElement).value.trim()
-            if (!next || next === entry.title) return
+          onInput={(e) => setTitleDraft((e.target as HTMLInputElement).value)}
+          onBlur={(e) => {
+            const el = e.target as HTMLInputElement
+            const next = el.value.trim()
+            if (!next || next === entry.title) {
+              // Emptied and left: the name it had, not a blank field.
+              el.value = entry.title
+              setTitleDraft(undefined)
+              return
+            }
             flush()
-            const p = await renameNote(path, next)
-            // The note reopens under its new path, which would otherwise put
-            // it back to being read: naming a note you are writing in should
-            // not take the pen out of your hand, and naming one you are
-            // reading should not put one in it.
-            openNote(p, { editing: !readingMode.peek() })
-            notify('Renamed — links updated')
+            const rename = async () => {
+              const p = await renameNote(path, next)
+              // The note reopens under its new path, which would otherwise put
+              // it back to being read: naming a note you are writing in should
+              // not take the pen out of your hand, and naming one you are
+              // reading should not put one in it.
+              openNote(p, { editing: !readingMode.peek() })
+              // Renamed anyway while locked: links inside encrypted notes
+              // couldn't even be found (docs/encryption.md §8.3).
+              notify(
+                !vaultKeys.peek() && notes.peek().some((n) => n.encrypted === 'sealed')
+                  ? 'Renamed — links updated, except inside encrypted notes'
+                  : 'Renamed — links updated',
+              )
+            }
+            // Locked, ask first; the field shows the name it has until then.
+            beforeRename(
+              `“${entry.title}”`,
+              () => void rename(),
+              () => {
+                el.value = entry.title
+                setTitleDraft(undefined)
+              },
+            )
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
             if (e.key === 'Escape') {
               ;(e.target as HTMLInputElement).value = entry.title
+              setTitleDraft(undefined)
               ;(e.target as HTMLInputElement).blur()
             }
           }}
         />
+        </span>
+        {/*
+          * Where the note is: hidden until the title is pointed at or has the
+          * keyboard, so the bar looks as it always has until it is asked. Not
+          * on a phone, which has nothing to point with and keeps its header to
+          * the way back, nor in a popped-out window, which has no list or
+          * sidebar for the folders in it to open in.
+          */}
+        {!compact && !detached && (
+          <button
+            class="editor-where"
+            aria-label="Where this note is"
+            aria-haspopup="menu"
+            title="Where this note is"
+            // Leaves the keyboard where it was — in the title, if it was being
+            // renamed — rather than taking it for a button about to be covered.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              const r = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect()
+              openWhereMenu({ clientX: r.left, clientY: r.bottom + 4 }, entry.folder)
+            }}
+          >
+            <IconChevronDown size={12} />
+          </button>
+        )}
+        </span>
         )}
         <span class="spacer" />
-        {reading && !trashed && !locked && !owner && (
+        {/*
+          * The padlock of an encrypted note: open while it can be read, shut
+          * while it cannot, and the way to change either.
+          */}
+        {encrypted && !trashed && (
+          <button
+            class="icon-btn note-enc"
+            data-open={sealedView ? '0' : '1'}
+            aria-label={sealedView ? 'Encrypted note, locked' : 'Encrypted note'}
+            title={
+              sealedView
+                ? failure
+                  ? 'Encrypted, and it can’t be decrypted'
+                  : 'Encrypted — unlock the vault to read it'
+                : 'Saved encrypted'
+            }
+            onClick={(e) =>
+              openMenu(
+                e,
+                sealedView
+                  ? failure
+                    ? [{ label: 'Version history', onSelect: () => (historyOpen.value = true) }]
+                    : [{ label: 'Unlock vault…', onSelect: () => openEncryptionDialog({ kind: 'unlock' }) }]
+                  : [
+                      { label: 'Lock vault', onSelect: () => void lockVault() },
+                      { label: 'Remove encryption…', separated: true, onSelect: () => decryptNoteFlow(path) },
+                    ],
+                'Encrypted note',
+              )
+            }
+          >
+            {sealedView ? <IconLock size={16} /> : <IconLockOpen size={16} />}
+          </button>
+        )}
+        {reading && !trashed && !locked && !owner && !sealedView && (
           <button
             class="icon-btn"
             aria-label="Edit note"
@@ -754,7 +967,7 @@ export function EditorPane() {
             <IconLock />
           </button>
         )}
-        {!reading && !trashed && (
+        {!reading && !trashed && !sealedView && (
           <button
             class="icon-btn"
             aria-label="Done editing"
@@ -764,23 +977,7 @@ export function EditorPane() {
             <IconCheck />
           </button>
         )}
-        {!reading && !trashed && compact && rich && (
-          <button
-            class="icon-btn fmt-open"
-            aria-label="Format"
-            title="Format"
-            aria-pressed={formatSheetOpen.value}
-            onClick={() => {
-              const open = !formatSheetOpen.value
-              formatSheetOpen.value = open
-              // Closing it means they want to type again.
-              if (!open) viewRef.current?.focus()
-            }}
-          >
-            Aa
-          </button>
-        )}
-        {!reading && !trashed && (
+        {!reading && !trashed && !sealedView && (
           <button
             class="icon-btn"
             onClick={insertMenu}
@@ -814,7 +1011,7 @@ export function EditorPane() {
           * there. What the ✦ says now is "the model, about this note", which is
           * a more honest label for a button than a single hidden verb.
           */}
-        {!trashed && canTransform() && (
+        {!trashed && !sealedView && canTransform() && (
           <button
             class="icon-btn"
             data-id="note-ai"
@@ -880,9 +1077,32 @@ export function EditorPane() {
                         },
                       ]
                     : []),
+                  ...(owner
+                    ? []
+                    : [
+                        encrypted
+                          ? { label: 'Remove encryption…', separated: true, onSelect: () => decryptNoteFlow(path) }
+                          : { label: 'Encrypt note…', separated: true, onSelect: () => encryptNoteFlow(path) },
+                        // A phone in live preview has no formatting row to
+                        // offer it from, and the editor keeps its selection
+                        // while this menu is open.
+                        ...(!encrypted && viewRef.current?.state.selection.main.empty === false
+                          ? [{ label: 'Encrypt selection', onSelect: () => encryptSelectionFlow(viewRef.current) }]
+                          : []),
+                      ]),
+                  ...(sealedView
+                    ? []
+                    : [
+                        {
+                          // On a phone the print sheet is also where a PDF comes
+                          // from: Save to Files, or share it on.
+                          label: 'Print or save as PDF',
+                          separated: true,
+                          onSelect: () => void printNote(path),
+                        },
+                      ]),
                   {
                     label: 'Version history',
-                    separated: true,
                     onSelect: () => {
                       historyOpen.value = true
                     },
@@ -1020,9 +1240,9 @@ export function EditorPane() {
           <button
             class="row-action"
             title={
-              entry.event
-                ? 'Open your notes on this meeting, or start them'
-                : 'Open your notes on this person, or start them'
+              importKind(path) === 'contact'
+                ? 'Open your notes on this person, or start them'
+                : 'Open your notes on this meeting, or start them'
             }
             onClick={() => void openNotesAbout(path)}
           >
@@ -1070,12 +1290,26 @@ export function EditorPane() {
         </div>
       )}
 
-      {rich && !trashed && propertiesOpen.value && (
+      {/*
+        * A locked note's properties are all of it that can be read or changed,
+        * so they are shown open, in every editor mode.
+        */}
+      {!trashed && ((rich && propertiesOpen.value) || sealedView) && (
         <Properties
-          key="properties"
+          /*
+           * One panel per note, and the editor only while it holds this note.
+           * The render that switches notes comes before the effect that tears
+           * the old editor down, so an encrypted note opening without one
+           * (locked) read the note just left, and kept showing its properties.
+           */
+          key={`properties:${path}`}
           path={path}
-          getText={() => viewRef.current?.state.doc.toString() ?? getRaw(path)?.text ?? ''}
-          getView={() => viewRef.current}
+          getText={() =>
+            (pathRef.current === path ? viewRef.current?.state.doc.toString() : undefined) ??
+            getRaw(path)?.text ??
+            ''
+          }
+          getView={() => (pathRef.current === path ? viewRef.current : null)}
           readOnly={!!owner}
         />
       )}
@@ -1091,12 +1325,14 @@ export function EditorPane() {
         * would rebuild it. A key at each end of the mix-up is what prevents it.
         */}
       <div key="body" class="editor-body">
-        <div class="editor-host" ref={hostRef} />
+        {sealedView ? (
+          <SealedPanel failure={failure} />
+        ) : (
+          <div class="editor-host" ref={hostRef} />
+        )}
       </div>
 
-      {rich && compact && !trashed && !reading && formatSheetOpen.value && (
-        <FormatBar variant="sheet" getView={() => viewRef.current} />
-      )}
+      {floatBar && <FormatBar variant="float" getView={() => viewRef.current} />}
 
       {/*
         * The composer, on conversation notes only.
@@ -1114,13 +1350,42 @@ export function EditorPane() {
         * every question, on a note whose entire purpose is the questions.
         *
         * Not in the trash, where nothing may write to the note at all. Hidden
-        * under the phone's Format sheet, which is already competing with the
-        * keyboard.
+        * while the phone's floating formatting row is up: that is while the
+        * note itself has the keyboard, and two strips on top of the keys would
+        * leave next to nothing of the conversation.
         */}
-      {!trashed && !owner && canAsk() && isConversation(noteText) &&
-        !(compact && formatSheetOpen.value) && (
+      {!trashed && !owner && !sealedView && canAsk() && isConversation(noteText) && !floatBar && (
           <Composer getView={() => viewRef.current} text={noteText} path={path} />
         )}
+    </div>
+  )
+}
+
+/**
+ * Where an encrypted note's body would be, while it cannot be read: the vault
+ * is locked, or the body will not decrypt (docs/encryption.md §9).
+ */
+function SealedPanel({ failure }: { failure?: unknown }) {
+  return (
+    <div class="popped-card sealed-card">
+      <IconLock size={24} />
+      <h3>{failure ? 'This note can’t be decrypted' : 'Encrypted'}</h3>
+      <p>
+        {failure
+          ? explain(failure, false)
+          : 'Unlock the vault to read and edit this note. Its properties can be changed while it’s locked.'}
+      </p>
+      <div class="popped-actions">
+        {failure ? (
+          <button class="row-action" onClick={() => (historyOpen.value = true)}>
+            Version history
+          </button>
+        ) : (
+          <button class="row-action" onClick={() => openEncryptionDialog({ kind: 'unlock' })}>
+            Unlock
+          </button>
+        )}
+      </div>
     </div>
   )
 }
@@ -1217,6 +1482,8 @@ export async function newNoteInFolder(
   const t = templateBodyFor(folder, title)
   const body = `${t ? t.text : (opts.fallback ?? '')}${opts.seed ?? ''}`
   const p = await createNote(folder, title, body)
+  // Until something is written in it: left as it was made, it goes again.
+  holdProvisional(p)
   openNote(p, { editing: true, caret: t?.caret })
   return p
 }

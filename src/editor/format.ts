@@ -15,10 +15,12 @@
 import { signal } from '@preact/signals'
 import { EditorSelection, type EditorState, type TransactionSpec } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
+import { startCompletion } from '@codemirror/autocomplete'
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import type { SyntaxNode } from '@lezer/common'
 import { bareUriAt, linkAt } from './links'
 import { tableAt, type Align } from './table'
+import { parseCallout } from './callout'
 
 /** Paragraph styles, named as Apple Notes names them. */
 export type BlockStyle = 'title' | 'heading' | 'subheading' | 'body'
@@ -363,6 +365,105 @@ export function toggleQuote(state: EditorState): TransactionSpec | null {
   return changes.length ? prefixEdit(state, changes) : null
 }
 
+/* ---------------------------------------------------------------- callouts */
+
+const isQuoted = (state: EditorState, n: number) =>
+  n >= 1 && n <= state.doc.lines && /^[ \t]*>/.test(state.doc.line(n).text)
+
+/** The run of quoted lines around line `n`, as line numbers. */
+function quoteBlock(state: EditorState, first: number, last = first): { top: number; bottom: number } {
+  let top = first
+  while (isQuoted(state, top - 1)) top--
+  let bottom = last
+  while (isQuoted(state, bottom + 1)) bottom++
+  return { top, bottom }
+}
+
+/** True when line `n` is inside a callout: a quote whose first line is a callout marker. */
+function inCallout(state: EditorState, n: number): boolean {
+  if (!isQuoted(state, n)) return false
+  return !!parseCallout(state.doc.line(quoteBlock(state, n).top).text)
+}
+
+/**
+ * Turn the selected lines into a callout, or a callout back into text.
+ *
+ * The selected lines become the callout's body under a new `> [!note]` header,
+ * the way the Block quote button quotes them; a blockquote already there gets
+ * the header put on top of it rather than a second quote inside. The caret is
+ * left just after `[!`, where the type list (see `calloutCompletion`) offers
+ * the other names in place of `note`.
+ *
+ * With the caret in a callout, the callout is undone: the header goes — its
+ * title, if it had one, staying behind as a line of its own — and the body
+ * loses the one level of quote the callout gave it.
+ */
+export function toggleCallout(state: EditorState): TransactionSpec | null {
+  const doc = state.doc
+  const lines = selectedLines(state)
+  const firstN = lines[0]
+  const lastN = lines[lines.length - 1]
+  const changes: Array<{ from: number; to: number; insert: string }> = []
+
+  if (lines.every((n) => isQuoted(state, n))) {
+    const { top, bottom } = quoteBlock(state, firstN, lastN)
+    const head = doc.line(top)
+    const callout = parseCallout(head.text)
+
+    if (callout) {
+      const indent = /^[ \t]*/.exec(head.text)![0]
+      if (callout.title) changes.push({ from: head.from, to: head.to, insert: indent + callout.title })
+      else if (top < doc.lines) changes.push({ from: head.from, to: doc.line(top + 1).from, insert: '' })
+      else changes.push({ from: head.from, to: head.to, insert: '' })
+      for (let n = top + 1; n <= bottom; n++) {
+        const line = doc.line(n)
+        const m = /^([ \t]*)>[ \t]?/.exec(line.text)!
+        changes.push({ from: line.from + m[1].length, to: line.from + m[0].length, insert: '' })
+      }
+      return prefixEdit(state, changes)
+    }
+
+    // A plain blockquote: it becomes the body, under a header of its own.
+    const indent = /^[ \t]*/.exec(head.text)![0]
+    changes.push({ from: head.from, to: head.from, insert: `${indent}> [!note]\n` })
+    return calloutSpecFor(state, changes, head.from, indent.length)
+  }
+
+  const first = doc.line(firstN)
+  const indent = /^[ \t]*/.exec(first.text)![0]
+  // A quote straight above would swallow the header as one of its own lines.
+  const above = isQuoted(state, firstN - 1) ? '\n' : ''
+  changes.push({ from: first.from, to: first.from, insert: `${above}${indent}> [!note]\n` })
+  for (const n of lines) {
+    const line = doc.line(n)
+    // A blank line inside the selection keeps the callout in one piece.
+    if (!line.text.trim() && lines.length > 1) {
+      changes.push({ from: line.from, to: line.to, insert: '>' })
+      continue
+    }
+    const at = line.from + /^[ \t]*/.exec(line.text)![0].length
+    changes.push({ from: at, to: at, insert: '> ' })
+  }
+  // Text straight below would run on into the callout as part of its body.
+  if (lastN < doc.lines && doc.line(lastN + 1).text.trim()) {
+    const end = doc.line(lastN).to
+    changes.push({ from: end, to: end, insert: '\n' })
+  }
+  return calloutSpecFor(state, changes, first.from, above.length + indent.length)
+}
+
+/** The edit, with the caret just after the new header's `[!`. */
+function calloutSpecFor(
+  state: EditorState,
+  changes: Array<{ from: number; to: number; insert: string }>,
+  headerAt: number,
+  offset: number,
+): TransactionSpec {
+  const set = state.changes(changes)
+  const anchor = set.mapPos(headerAt, -1) + offset + '> [!'.length
+  return { changes: set, selection: { anchor }, userEvent: 'input.format' }
+}
+
 /**
  * Nest or un-nest list items.
  *
@@ -575,6 +676,8 @@ export interface FormatSnapshot {
   block: BlockStyle
   list: ListKind | null
   quote: boolean
+  /** True when the caret's line is in a callout. */
+  callout: boolean
   marks: Record<InlineMark, boolean>
   canIndent: boolean
   canOutdent: boolean
@@ -607,6 +710,7 @@ export const EMPTY_SNAPSHOT: FormatSnapshot = {
   block: 'body',
   list: null,
   quote: false,
+  callout: false,
   marks: NO_MARKS,
   canIndent: false,
   canOutdent: false,
@@ -634,6 +738,7 @@ export function inspect(state: EditorState): FormatSnapshot {
     block: styleForLevel(p.level),
     list: p.markerKind,
     quote: p.quote.length > 0,
+    callout: inCallout(state, line.number),
     marks,
     canIndent: canIndent(state, 1),
     canOutdent: canIndent(state, -1),
@@ -676,6 +781,17 @@ export const applyList = (kind: ListKind) => (view: EditorView) =>
   run(view, toggleList(view.state, kind))
 
 export const applyQuote = (view: EditorView) => run(view, toggleQuote(view.state))
+
+/**
+ * Make or undo a callout. A new one opens the type list on its marker, so the
+ * type is picked where it is written instead of from a second menu.
+ */
+export const applyCallout = (view: EditorView) => {
+  const wasIn = inCallout(view.state, view.state.doc.lineAt(view.state.selection.main.head).number)
+  if (!run(view, toggleCallout(view.state))) return false
+  if (!wasIn) startCompletion(view)
+  return true
+}
 
 export const applyIndent = (dir: 1 | -1) => (view: EditorView) =>
   run(view, indentList(view.state, dir))

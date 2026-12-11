@@ -43,12 +43,22 @@ const ALIGN_NAMES: Record<Align, string> = {
 /**
  * Whether to put focus back in the cell afterwards.
  *
- * A phone says no: every one of these edits rebuilds the table, and focusing a
- * cell in the new one raises the keyboard over the sheet or the menu the user
- * is still working in. The cell stays marked instead, which is what the next
+ * Yes with a pointer. On a phone it follows the keyboard: every one of these
+ * edits rebuilds the table, and focusing a cell in the new one raises the
+ * keyboard — which is right when it was up when the menu opened (the
+ * formatting row rides on it, and the next edit is one tap away) and wrong
+ * when it was not, when it would come up over a table being rearranged from
+ * its handles. Without it the cell stays marked instead, which is what the next
  * operation acts on.
+ *
+ * Decided when the menu opens rather than when an item is chosen: tapping the
+ * item is itself what takes focus off the cell, in a browser that focuses the
+ * buttons it is tapping.
  */
-const opts = () => ({ refocus: layoutMode.value !== 'compact' })
+let typing = false
+const holdsFocus = (view: EditorView | null) =>
+  !!view && view.dom.contains(view.dom.ownerDocument.activeElement)
+const opts = () => ({ refocus: layoutMode.value !== 'compact' || typing })
 
 const run = (getView: () => EditorView | null, op: TableOp) => () => {
   const view = getView()
@@ -87,6 +97,7 @@ function alignMenu(getView: () => EditorView | null, current: Align): MenuItem[]
 
 /** The whole table: what the toolbar's ⊞ opens when the caret is in one. */
 export function openTableMenu(at: At, getView: () => EditorView | null, table: TableCtx) {
+  typing = holdsFocus(getView())
   const op = (label: string, id: TableOp, danger = false) => item(getView, label, id, { danger })
   openMenu(
     at,
@@ -138,6 +149,7 @@ export function openTableBandMenu(
   index: number,
   getView: () => EditorView | null = () => activeEditor.value,
 ) {
+  typing = holdsFocus(getView())
   const table = tableContext.value
   // The operations act on the cell being worked in, which is the cell the
   // handle belongs to. If the two have come apart — an edit landing between the

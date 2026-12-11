@@ -259,6 +259,27 @@ export async function versionsFor(path: string): Promise<Version[]> {
   return list.sort((a, b) => b.at - a.at)
 }
 
+/**
+ * Delete a note's versions that `which` picks: encrypting a note offers to
+ * drop the plain-text copies of it kept here (docs/encryption.md §8.4).
+ * Returns how many went.
+ */
+export async function deleteVersions(path: string, which: (v: Version) => boolean): Promise<number> {
+  const d = await db()
+  const tx = d.transaction('versions', 'readwrite')
+  let cursor = await tx.store.index('by-path').openCursor(IDBKeyRange.only(path))
+  let n = 0
+  while (cursor) {
+    if (which(cursor.value)) {
+      await cursor.delete()
+      n++
+    }
+    cursor = await cursor.continue()
+  }
+  await tx.done
+  return n
+}
+
 export async function renameVersions(from: string, to: string): Promise<void> {
   const d = await db()
   const tx = d.transaction('versions', 'readwrite')

@@ -19,8 +19,9 @@ npm install
 npm run dev            # http://localhost:5173
 npm run build          # typecheck + production build into dist/
 npm run preview        # serve the production build
-npm test               # 1412 unit, two-device sync and folder round-trip tests
-node scripts/smoke.mjs # 869-check browser smoke test against dist/
+npm test               # 1757 unit, two-device sync and folder round-trip tests
+node scripts/smoke.mjs # 896-check browser smoke test against dist/
+node scripts/encryption-smoke.mjs # encryption, end to end, in the browser
 ```
 
 The app works immediately with no configuration — it just stays on one device
@@ -35,10 +36,14 @@ until you set up a backend in Settings (⌘,).
 so nothing is ever silently rewritten:
 
 - **Rich text** — a word processor. No `#`, no `**`, ever: a formatting bar
-  (Title / Heading / Subheading / Body, **B** *I* <u>U</u> ~~S~~, highlight,
-  monospace, lists, checklists, indent, quote) applies the markdown for you and
-  lights up to show what the caret is sitting in. On a phone the same controls
-  open as a Format sheet from the **Aa** button. Markdown still works while you
+  (a paragraph-style dropdown for Title / Heading / Subheading / Body, then
+  **B** *I* <u>U</u> ~~S~~, highlight, monospace, lists, checklists, indent,
+  quote, link, table) applies the markdown for you and lights up to show what
+  the caret is sitting in. When the pane is too narrow for all of it, the
+  controls that don't fit go into a **…** menu one at a time, from the end, so
+  the bar always shows as many as it has room for. On a phone the same controls
+  ride on top of the keyboard as one floating row that scrolls sideways, the
+  way Notes does it, so formatting never costs more than a line of the note. Markdown still works while you
   type — `# ` at the start of a line is still a Title, and the marker vanishes
   the moment it becomes one. Applying a marker leaves the caret after it, so a
   new checklist item is ready to be typed into rather than in front of its own
@@ -107,8 +112,8 @@ so nothing is ever silently rewritten:
   greyed out when it does not apply, the same as the button would be. Groups go
   whole rather than button by button, so the bar never strands one orphaned
   control from a group whose siblings are all in the menu, and they come back as
-  soon as there is room. It is a bar-only affordance: the phone's Format sheet
-  is as wide as the screen and lays the same controls out over three rows.
+  soon as there is room. It is a bar-only affordance: the phone's floating row
+  scrolls sideways instead, since a swipe is cheaper there than a menu.
 - **Live preview** — formatting renders as you type, and the raw syntax
   reappears the moment your caret enters it.
 - **Markdown source** — the file, exactly as it is written.
@@ -245,6 +250,16 @@ worth having: a page whose every changeable part is a labelled field cannot be
 knocked out of shape by the person filling it in, and one built to be copied out
 of stays exactly as it was written.
 
+**`hide-tasks: true` keeps a note's checkboxes to itself.** A grocery list, a
+packing list, a one-off checklist: boxes worth ticking where they are, and not
+jobs you want to be reminded of. Add it as a checkbox in the properties panel —
+or by hand, where `hidetasks`, `hide_tasks` and `yes` are understood too — and
+that note's tasks drop out of the Tasks view, the rail's due list and the
+calendar's pips, the open-task counts, and every Tag Folder that gathers tasks.
+In the note itself nothing changes: they still tick, still take a date, still
+read as tasks. No note gets it unless you give it one; untick it, or delete it,
+and the tasks are back in the lists.
+
 **A note opens as a page to read.** No caret anywhere in it, which on a phone is
 the difference between opening a note and opening a note with a keyboard across
 the bottom half of it before you have read a word. Tap the text and that is
@@ -259,7 +274,7 @@ editor, and a checkbox ticked or a date set in passing still saves: reading is
 not read-only. A brand new note is the
 one exception — there is nothing in it to read, so it opens with the caret
 already in it, and so do the notes the app seeds for you, like a new daily note.
-While a note is being read the formatting bar, the phone's **Aa** button and
+While a note is being read the formatting bar, the phone's formatting row and
 Insert are not on screen; all three act on a caret, and there is not one yet.
 
 Above every note, in all three modes, sits the date it was last edited — faint,
@@ -578,8 +593,12 @@ a broken callout — it stays the blockquote it is, exactly as GitHub treats an
 unknown alert.
 
 Type `> [!` and the list of types appears, with the colour family each alias
-lands in beside it; there is no toolbar button, because the formatting bar
-exists only in rich text while the syntax works in all three modes. Omit the
+lands in beside it. In rich text the formatting bar's **Callout** button, beside
+Block quote, does the typing for you: the selected lines become the callout's
+body under a `> [!note]` header, a blockquote already there gets the header put
+on top of it, and the same list opens on the marker so the type can be changed
+there. Pressed inside a callout, it turns the callout back into plain text,
+keeping its title as a line of its own. Omit the
 title and the callout announces its own type instead. Put the caret on that
 line and the raw `[!warning]` comes back to be edited, the same way a link's URL
 does.
@@ -606,6 +625,25 @@ anywhere else, so a permanently hidden fence would be a block you could not
 label and could not find the ends of. Everything else about a code block stays
 hidden in rich text; this is a fence, a link's URL and a callout's `[!type]`
 being the same kind of thing.
+
+**A ` ```mermaid ` block is drawn as its diagram.** Flowcharts, sequence
+diagrams, class and state diagrams, Gantt charts, pies, mind maps and the rest
+of Mermaid's diagram types, in live preview, rich text and reading mode. Click
+the diagram and its source comes back, with the drawing moved to just beneath
+it and following the text as you type — a diagram is written by watching it
+change. While a line is half-typed and does not parse, the last drawing that
+did stays up with the reason under it. A diagram takes its colours from the
+theme, so it changes with light and dark like the rest of the note, and the
+file holds nothing but the fenced text every other Mermaid-aware tool reads.
+
+Three kinds of block stay code: one nested in a list or a quote, one with
+nothing in it, and one whose closing fence has not been typed yet. A diagram's
+own `click` links are not followed. The renderer is
+[Pele](https://github.com/obsidianmd/pele) and it is loaded the first time a
+note with a diagram is opened — a note without one never pays for it — and
+installed with the app, so diagrams draw offline. Which fences are drawn is a
+short registry (`src/editor/fences.ts`): another kind of drawn block is one
+entry there and one module beside it.
 
 A fence longer than three characters closes only on one at least as long, and a
 closing fence carries no language — which is how a ` ````markdown ` block holds
@@ -696,10 +734,26 @@ disk, frontmatter and wikilinks included — because the file was already the
 portable thing. Where the platform has a share sheet you get it, which is the
 one route from here into Mail; where it hasn't, the file downloads.
 
+**A note can be printed, or saved as a PDF.** Press ⌘P with a note open, or
+use **Print…** in its context menu, **Print or save as PDF** in ⌘K, or the
+note's **⋯** menu on a phone. The browser's print dialog opens, and its **Save as
+PDF** is where a PDF comes from. On an iPhone, the print sheet's share button
+does the same. What prints is the note as it reads in Slate: callouts, tables,
+diagrams, images and ticked tasks, the whole note however long, on a white page
+in any theme, with its properties left off and nothing of the app around it.
+A note that doesn't open with a heading gets its title as one, on paper only.
+The PDF is named after the note.
+
 **Pinned notes** sit in their own section at the top of the list — sorted the
-same way everything else is, by date edited, date created or title — and stay
-there while the rest of the list re-sorts around them. Pin from the note's
+same way everything else is, by date edited, date created, title or size — and
+stay there while the rest of the list re-sorts around them. Pin from the note's
 context menu, or by putting `pinned: true` in its frontmatter.
+
+**Sorting by size** puts the largest first and shows each note's size where the
+date usually is, so you can see what is taking the room. A size is what the
+file takes on disk, in UTF-8 bytes, and for an encrypted note that is its
+ciphertext. The same menu orders Files too: by size, by date, or by name for
+Title.
 
 **Folders and Tag Folders.** Ordinary folders nest as deep as you like and are
 real directories in the vault. Tag Folders are saved boolean rules that gather
@@ -1359,6 +1413,11 @@ snapshot, and the history dialog restores any of them — each one labelled with
 the device it came from, so a version pulled from the server says *which*
 machine wrote it. Conflicting edits are merged when possible and kept as two
 files when not.
+
+**Encryption.** A whole note, or just a selection in one, can be encrypted
+under one password for the vault. The front matter stays readable, so tags,
+properties and keywords keep working while the vault is locked. See
+[Encryption](#encryption).
 
 ---
 
@@ -2046,6 +2105,162 @@ compared on its own for exactly that reason.
 
 ---
 
+## Encryption
+
+Some notes hold things that should not sit in plain text on a sync provider's
+disk: an account number, a medical history, a password typed into a meeting
+note. Slate can encrypt them. You can encrypt a whole note or one selection
+inside a note, and one password per vault unlocks all of them.
+
+It is built around one trade. Encrypting whole files would hide everything,
+and it would also break tags, properties, events and search, which all live in
+the front matter. So the line is drawn inside the file: **the front matter
+stays readable, and the body, or the part of it you select, does not.** A note
+tagged `#finance` with `keywords: [1099]` still shows under its tag and turns
+up in a search for `1099` while the vault is locked, and its body is ciphertext
+everywhere it is stored.
+
+**Setting it up.** Settings → Encryption → *Set up encryption*. Choose a
+password, then save the **recovery key** that Slate shows you. Setup doesn't
+finish until you've typed back its last group. The recovery key opens the
+vault if the password is forgotten, and Slate never stores it. Lose both and
+the encrypted notes are gone for good; no one can reset them, Slate included.
+
+**Using it.**
+
+- *Encrypt this note…* is in the command palette and the note menu. The body
+  becomes one encrypted block under the front matter:
+
+  ~~~markdown
+  ---
+  tags: [finance, taxes]
+  keywords: [1099, brokerage]
+  ---
+  ```slate-encrypted
+  slate-enc:1:note:7f3a9c2e:q3V0Ia…
+  ```
+  ~~~
+
+- *Encrypt selection* is in the command palette, on the rich-text formatting
+  bar and in the note menu. The selection becomes a token in a code span,
+  shown as a 🔒 chip with *Reveal*, *Copy* and *Edit*:
+
+  ```markdown
+  Bank login: `slate-enc:1:inline:7f3a9c2e:Zx9…` — ask first.
+  ```
+
+- *Remove encryption…* turns a note or a secret back into plain text, after
+  asking. Nothing else ever does: a merge with an encrypted side, an AI
+  summary of encrypted notes and a conflict copy of an encrypted note are all
+  saved encrypted.
+
+**Locked and unlocked.** The padlock at the head of the sidebar (on a phone,
+at the top of More) shows the vault's state, and is how you lock and
+unlock it. The whole vault is locked or unlocked together; there is no
+per-note password.
+
+| | Locked | Unlocked |
+| --- | --- | --- |
+| An encrypted note | a panel reading "Encrypted", with Unlock; properties can still be edited | opens and edits like any note, with a small padlock by the title |
+| An inline secret | a "🔒 Encrypted" chip | a "🔒 ••••••" chip you can reveal, copy or edit |
+| Search | finds titles and front matter | finds what the notes say too; a match inside a secret shows as "🔒 Match in encrypted text", never the secret |
+| Tags, links, tasks, headings in the body | not seen | work as usual |
+
+Decrypted text lives only in memory. It is never written to the vault,
+IndexedDB, version history or the search index, and locking drops it. Unlocking
+decrypts in the background, in idle-time slices. A vault of a thousand
+encrypted notes is readable and searchable about a third of a second after
+the password check, which itself takes about a second on purpose.
+
+The vault locks itself after 15 minutes without input. That is a per-device
+setting from 5 minutes to never, and input in any window of the vault counts.
+*Stay unlocked on this device*, off by default, keeps the keys across a reload
+on a device you trust. Pop-out windows and other tabs share one unlock: unlock
+in any window and every window of that vault unlocks, and the same goes for
+locking.
+
+**What it uses.** AES-256-GCM to encrypt, Argon2id (64 MiB, 3 passes) to turn
+the password into a key, HKDF-SHA-256 for the recovery key, all from WebCrypto
+except Argon2id, which is bundled as WASM. Notes are encrypted with a random
+256-bit **vault key**, never directly with the password. The vault key is
+stored wrapped twice, once under the password and once under the recovery key,
+in `backstage/encryption/keyring.json`, which syncs like any other file and
+reveals nothing without one of the two. So changing the password re-wraps the
+key and touches no note. Plaintext is padded before encryption, so a token's
+length gives away only roughly how long its secret is.
+
+All of it is symmetric, which is why it is already **post-quantum**: the best
+known quantum attack halves a 256-bit key's strength to 128 bits, still out of
+reach, and the post-quantum standards replace public-key algorithms this design
+doesn't use.
+
+**Built to outlive Slate.** Setup writes a recovery kit into
+`backstage/encryption/`, beside the keyring:
+
+```
+backstage/encryption/
+├─ keyring.json        the wrapped keys
+├─ README.md           the format in full, and how to decrypt by hand
+├─ decrypt.html        one offline page: open it in any browser, pick the vault
+│                      folder or paste a note, type the password or recovery key
+├─ decrypt.py          the same in Python, needing only `cryptography`
+└─ test-vectors.json   for checking either of them, or a rewrite
+```
+
+A copy of the vault folder and the password or recovery key is all that will
+ever be needed. The test vectors come from an independent Python
+implementation, and Slate's tests and `decrypt.py --self-test` both check
+them.
+
+**Sync, history and renames.**
+
+- **Sync** sees only ciphertext, plus the readable front matter. A note edited
+  on two devices is merged on its decrypted text while unlocked and saved
+  encrypted again. While locked, a change to the properties on one device
+  still merges cleanly with a change to the body on the other. Overlapping
+  edits leave a conflict copy, encrypted like the note.
+- **Version history** keeps versions as they were stored, so encrypted. They
+  are shown and compared decrypted while unlocked. While locked, the history
+  offers to unlock, and Restore is off until you do.
+- **Renaming** a note updates `[[links]]` inside encrypted notes while
+  unlocked. While locked, those links can't be found, so the rename asks
+  *Unlock first?* and offers *Unlock and rename*.
+
+**Changing the password versus changing the key.** *Change password…* is
+instant, but someone holding an old copy of the keyring (from a backup or the
+sync provider's file history) can still open the vault with the old password.
+If a password may have leaked, use *Change vault key…* instead. It makes a new
+key, a new password and a new recovery key, then re-encrypts every encrypted
+note and secret. Old keys stay in the keyring, so older versions and backups
+still open. Other windows on the same device take the new key over and stay
+unlocked. Other devices lock when the new keyring syncs to them and open with
+the new password. If the re-encryption is interrupted, Settings → Encryption
+says how many notes are left and offers to finish.
+
+**AI.** Encrypted text is not sent to a model unless you turn on *Send
+decrypted content to AI* in Settings → AI. The switch is per device and off by
+default. Off, encrypted notes contribute only their title and front matter, and
+inline secrets go as `[encrypted]`. On, they go as plain text while the vault
+is unlocked, and anything made from them, a summary or an Ask conversation, is
+saved encrypted.
+
+**What it does not protect against.**
+
+- Anyone using the device while the vault is unlocked.
+- Malware, a malicious browser extension or a tampered build of Slate.
+- A weak password. Argon2id makes each guess slow, not the password strong.
+- Metadata: file names, front matter and timestamps are plain text. Front
+  matter is not authenticated either, so a change to it goes unnoticed.
+- Copies made before a note was encrypted. Encrypting a note offers to delete
+  its earlier local versions, but Google Drive's revisions and a WebDAV
+  server's version history are out of Slate's reach.
+- Attachments, which are not encrypted.
+
+The full specification, including the token format, the keyring merge and test
+vectors, is [docs/encryption.md](docs/encryption.md).
+
+---
+
 ## Setting up sync
 
 All of this is per **vault**, and a device can have several — see
@@ -2091,7 +2306,15 @@ your notes at the top level, attachments where the attachment setting says, and
 `node_modules`, `~$…` lock files and `Thumbs.db`. Slate never reads, writes or
 deletes `.git`, `.obsidian`, `.trash` or `.stfolder` — they are invisible to it,
 which is what stops it from replicating another tool's state *or* from deciding
-those files were notes somebody deleted elsewhere.
+those files were notes somebody deleted elsewhere. The same rule holds on a
+WebDAV server or Drive folder: a `~$…` file Excel left there is never pulled,
+and one that is already in the vault is never pushed and never counted as
+pending.
+
+**If the folder cannot be reopened** — it was moved or deleted, or the browser
+no longer honours what it remembered — the status bar says **Reconnect**, with
+the reason on hover. When the folder is simply gone, the button takes you to
+Settings to choose it again. Your cloud backend carries on either way.
 
 **Noticing outside edits.** Nothing tells a web page that a file changed on
 disk, so Slate sweeps the folder on a timer while the window is visible — 5
@@ -2135,6 +2358,17 @@ vault folder. Nextcloud's URL looks like
 
 **Use an app password, not your account password.** Nextcloud: Settings →
 Security → Devices & sessions → Create new app password.
+
+**Moving to a new server.** Copy the vault folder across if you like, or start
+the new one empty, then change the URL (or the vault folder) on each device —
+the address is a per-device setting. On the first sync after the change, a file
+the new server holds exactly as this device last saw it (same revision, or same
+modified time) settles without being downloaded, so a faithful copy costs
+nothing. Every other file is compared once. A file on only one side is copied to
+the other, and none is deleted because the new server lacks it. Where the two
+versions differ, nothing can tell which is newer, so the device keeps its own
+under the note's name and the server's beside it as a conflict copy. Look
+through those once every device has synced and keep the right one.
 
 #### The one thing that will go wrong: CORS
 
@@ -2203,6 +2437,42 @@ rclone serve webdav /path/to/vault \
 
 `rclone serve` sends no CORS headers, so put it behind the Caddy block above, or
 serve the app from the same origin.
+</details>
+
+<details>
+<summary><b>copyparty</b> — must be allowed to overwrite</summary>
+
+By default copyparty never replaces a file on upload: a PUT to a name that
+already exists is saved beside it as `Note.md-1796019915.623431-XUPAdR9v.md`
+and reported as a success. Slate notices this and reports it as a failed sync
+naming the file, rather than believing it, but nothing will sync until
+copyparty is allowed to overwrite. That takes both of these:
+
+- the **delete** permission (`d`) for the account Slate uses, and
+- the **`daw`** volume flag (WebDAV write), which makes PUT replace the
+  existing file for an account that may delete.
+
+```
+-v /srv/notes:notes:rwmd,mike:c,daw
+```
+
+or, in a config file:
+
+```yaml
+[/notes]
+  /srv/notes
+  accs:
+    rwmd: mike
+  flags:
+    daw
+```
+
+Check the spelling against `copyparty --help-flags` for your version. If an
+earlier version of Slate synced through copyparty without these, the renamed
+`….md-<number>-<letters>.md` files are on the server and in every device's
+vault. Each holds the text of one edit, and the newest holds the latest. Fix the
+server first, let every device sync, and then delete the renamed copies in Slate.
+The deletions reach the server and your other devices from there.
 </details>
 
 **The bulletproof shortcut:** serve the app itself from the same origin as the
@@ -2359,6 +2629,7 @@ Vault/
 └─ backstage/                 ← app's own files, hidden in the UI
    ├─ config.json             ← shared preferences
    ├─ devices/                ← one file per device: its name and recent writes
+   ├─ encryption/             ← the keyring and recovery kit, once set up
    └─ trash/                  ← soft-deleted notes
 ```
 
@@ -2855,8 +3126,10 @@ Being honest about what isn't done, roughly in the order I'd tackle it:
   no "and anything related". The token figure is an estimate from character
   count rather than a real tokeniser: near enough to decide how many passes to
   make, not a billing forecast.
-- **No encryption at rest.** Notes are plain files on your server. Per-file
-  encryption before upload would fit cleanly behind the adapter interface.
+- **Encryption covers note bodies, not everything.** File names, front matter
+  and attachments stay plain, and a note is only encrypted if you encrypt it.
+  That is the trade that keeps tags and search working while locked; see
+  [Encryption](#encryption).
 - **iOS PWA storage can be evicted** after ~7 days of not opening the app, which
   is a Safari policy, not something the app can override. With sync configured
   this costs a re-download, not data. It is the strongest argument for setting up
@@ -2885,7 +3158,9 @@ Being honest about what isn't done, roughly in the order I'd tackle it:
   say. The number to look at is **how many notes get nothing**: it should be
   most of them.
 - **Publish a note** as a read-only shared link, straight from the adapter.
-- **Encrypted vaults**, as above — a clean fit behind `RemoteAdapter`.
+- **Encrypted attachments**, and encrypting a note on a device that has never
+  been unlocked. The second needs a public-key wrap (a hybrid ML-KEM one, to
+  stay post-quantum), which the keyring format already leaves room for.
 - **Tag Folder rules over dates** — `created:<2026-01-01`, `due:overdue` — which
   the parser is already shaped to accept.
 - **Calendar and contacts from the systems that already own them.** Events are
@@ -2917,10 +3192,22 @@ and that is a better argument for the rail than the outline ever was.
 ## Testing
 
 ```bash
-npm test                # 1412 unit + two-device sync + folder round-trip tests
-node scripts/smoke.mjs  # 869 checks in headless Chromium against dist/
+npm test                # 1757 unit + two-device sync + folder round-trip tests
+node scripts/smoke.mjs  # 896 checks in headless Chromium against dist/
+node scripts/encryption-smoke.mjs  # encryption, end to end, from an empty vault
 node scripts/shots.mjs  # regenerate screenshots/
 ```
+
+`encryption-smoke.mjs` is separate from the smoke test because it needs a vault
+of its own, starting empty, and takes about a minute. It sets encryption up
+through the real dialogs, then encrypts a whole note and a selection, locks and
+unlocks, and checks search, properties, version history, renaming, a
+popped-out window, a key change and removing encryption. Where it matters it
+reads IndexedDB directly, because "the body is never stored readable" is a
+claim about storage, not about the screen. Several checks are there for bugs
+it has already caught: a properties panel showing the last note's values, a
+renamed encrypted note coming back under its old name, and *Encrypt
+selection* missing from the palette.
 
 One thing here is deliberately not a test. The related-notes scoring can be
 checked for everything that would make a good ranking *impossible* — and is,
@@ -2951,10 +3238,11 @@ native file picker and checks the result was re-encoded, named and made
 resizable exactly like a paste, then inserts that same file a second time from
 the in-vault picker — filtered by typing, chosen with Enter — and checks the
 note gained an embed while the vault gained no second copy. The phone section
-formats a table from the Format sheet with real taps — the cell stays marked,
-the note stays put, and the keyboard stays down — and taps a link in both
-rendered modes, because a tap that only summons the keyboard is exactly what a
-synthesised click looks like. It also holds the reading mode to its promise on
+swipes the floating formatting row with a real finger — it scrolls, presses
+nothing and keeps the keyboard up — and edits a table from it with real taps,
+the new row taking the caret and the row staying on the keys. It taps a link
+in both rendered modes, because a tap that only summons the keyboard is
+exactly what a synthesised click looks like, and it holds the reading mode to its promise on
 both layouts: a note opened from the list has no `contenteditable` anywhere in
 it and nothing focused, a table in it has no typeable cells, and the tap that
 ends that is the one that puts the caret in the word it landed on.
@@ -2964,7 +3252,7 @@ is *dragged* onto a folder with real drag events, which is the whole of that
 feature. A callout is folded from its chevron and the note on disk is read back
 to prove the `-` landed in the marker — and that the press left no caret on the
 line, which would have revealed the marker and taken the chevron with it. A
-column is aligned from the phone's Format sheet, because the delimiter row it
+column is aligned from the phone's formatting row, because the delimiter row it
 writes to is the one thing neither rendered mode shows. And the same searches
 run twice, before and after the search index has finished building in the
 background, asserting the two answer identically — including a term that starts
@@ -3027,13 +3315,24 @@ from it.
 
 The formatting bar's overflow is asserted as a property rather than a button
 count, because the count is a function of the window: at every width the bar
-must have no content it cannot show, and everything it cannot show must be in
-the **…** menu. It is checked in both directions — widening the pane has to
-bring the groups back, which is the failure mode of measuring a bar whose parts
-are already hidden and therefore measure zero.
+must have no content it cannot show, everything it cannot show must be in the
+**…** menu, and the room left beside the **…** must be too little for the
+control that went into it. It is checked in both directions — widening the pane
+has to bring the controls back, which is the failure mode of measuring a bar
+whose parts are already hidden and therefore measure zero.
 
 If Chromium isn't on the default path:
 
 ```bash
 CHROMIUM_PATH=/path/to/chrome node scripts/smoke.mjs
 ```
+
+To run several at once — a flaky check shows itself far sooner across four
+parallel runs than across four in a row — give each its own port and its own
+folder for screenshots, so none of them writes over `screenshots/`:
+
+```bash
+for i in 1 2 3 4; do SMOKE_PORT=418$i SMOKE_SHOTS=/tmp/smoke$i node scripts/smoke.mjs > /tmp/smoke$i.log & done; wait
+```
+
+`SMOKE_DIST` points it at a build other than `dist/`.

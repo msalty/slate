@@ -10,6 +10,7 @@ import { setDeviceLabel, status } from '../core/sync'
 import { folderStatus } from '../core/foldersync'
 import { setLocalDevice } from '../core/devices'
 import { openVaults } from '../core/vaults'
+import { startEncryption } from '../core/encryption'
 
 export async function initVault(): Promise<void> {
   // First, and before anything can touch storage: which vault is this window
@@ -29,6 +30,9 @@ export async function initVault(): Promise<void> {
   await loadSmartFolders()
   await loadTemplates()
   setDeviceLabel(settings.value.deviceName)
+  // After the vault, because the keyring is a file in it. Nothing waits: the
+  // vault starts locked, and keys kept on this device arrive a moment later.
+  void startEncryption().catch((e) => console.warn('[slate] encryption did not start', e))
   ready.value = true
   // Nothing waits for this: it fills the search index a few milliseconds at a
   // time while the app is idle, and searching works — reading every note, as it

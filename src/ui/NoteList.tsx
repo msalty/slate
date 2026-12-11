@@ -60,6 +60,7 @@ import { TasksPanel } from './RightRail'
 import { canSummarise, openSummary } from './SummaryDialog'
 import { openAsk } from './AskDialog'
 import { canAsk } from '../app/ask'
+import { beforeRename, decryptNoteFlow, encryptNoteFlow } from './encryptionUi'
 import { openMenu, useLongPress, type MenuItem } from './Menu'
 import { SwipeRow, type SwipeAction } from './SwipeRow'
 import { Highlight } from './Highlight'
@@ -67,10 +68,11 @@ import { openPrompt } from './PromptDialog'
 import { movedNotice, noteDragProps } from './dragNote'
 import { layoutMode, toggleSidebar } from './layout'
 import { MobileScopeBar } from './Mobile'
-import { IconImage, IconNewNote, IconPin, IconPlus, IconSearch, IconSidebar, IconClose, IconDots } from './Icons'
+import { IconImage, IconLock, IconNewNote, IconPin, IconPlus, IconSearch, IconSidebar, IconClose, IconDots } from './Icons'
 import { settings, update } from '../core/settings'
 import { newNoteInFolder } from './EditorPane'
 import { canShareFiles, shareNote } from './shareNote'
+import { printNote } from './printNote'
 
 /** First image embed in a note, used as the row thumbnail. */
 function thumbFor(entry: NoteIndexEntry): string | undefined {
@@ -87,7 +89,8 @@ function thumbFor(entry: NoteIndexEntry): string | undefined {
 function NoteRow({ entry }: { entry: NoteIndexEntry }) {
   const active = activePath.value === entry.path
   const thumb = thumbFor(entry)
-  const stamp = settings.value.sortBy === 'ctime' ? entry.ctime : entry.mtime
+  const sortBy = settings.value.sortBy
+  const stamp = sortBy === 'ctime' ? entry.ctime : entry.mtime
   const hl = queryTerms.value
   /*
    * A result row shows the line the match is on, not the note's opening line.
@@ -122,10 +125,13 @@ function NoteRow({ entry }: { entry: NoteIndexEntry }) {
           <Highlight text={entry.title} terms={hl} />
         </span>
         <span class="note-row-sub">
-          <span class="note-row-date">{relativeTime(stamp)}</span>
+          {/* Sorted by size, the row says the size: the number the list is in order of. */}
+          <span class="note-row-date">{sortBy === 'size' ? formatBytes(entry.size) : relativeTime(stamp)}</span>
           <span class="note-row-excerpt">
             {snippet ? (
               <Highlight text={snippet} terms={hl} />
+            ) : entry.encrypted === 'sealed' ? (
+              'Encrypted note'
             ) : (
               entry.excerpt || 'No additional text'
             )}
@@ -134,6 +140,7 @@ function NoteRow({ entry }: { entry: NoteIndexEntry }) {
       </span>
       <span class="note-row-badges">
         {entry.pinned && <IconPin />}
+        {entry.encrypted && <IconLock aria-label="Encrypted" />}
         {!thumb && entry.embeds.length > 0 && <IconImage />}
       </span>
       {thumb && <img class="note-row-thumb" src={thumb} alt="" loading="lazy" />}
@@ -229,6 +236,7 @@ function listMenu(compact: boolean): MenuItem[] {
       ['mtime', 'Sort by date edited'],
       ['ctime', 'Sort by date created'],
       ['title', 'Sort by title'],
+      ['size', 'Sort by size'],
     ]
     items.push(
       ...sorts.map(([id, label], i) => ({
@@ -304,6 +312,13 @@ export function noteMenu(entry: NoteIndexEntry): MenuItem[] {
             },
           },
         ]),
+    ...(imported
+      ? []
+      : [
+          entry.encrypted
+            ? { label: 'Remove encryption…', separated: true, onSelect: () => decryptNoteFlow(entry.path) }
+            : { label: 'Encrypt…', separated: true, onSelect: () => encryptNoteFlow(entry.path) },
+        ]),
     {
       /*
        * One item, two behaviours, and the label says which you are getting:
@@ -313,6 +328,11 @@ export function noteMenu(entry: NoteIndexEntry): MenuItem[] {
       label: canShareFiles() ? 'Share…' : 'Export as Markdown',
       separated: true,
       onSelect: () => shareNote(entry.path),
+    },
+    {
+      // Paper, or a PDF: the print dialog is where "Save as PDF" lives.
+      label: 'Print…',
+      onSelect: () => printNote(entry.path),
     },
     {
       label: folders.length ? 'Move to…' : 'Move to… (no other folders)',
@@ -484,6 +504,7 @@ export function NoteList({ children }: { children?: preact.ComponentChildren }) 
           <option value="mtime">Edited</option>
           <option value="ctime">Created</option>
           <option value="title">Title</option>
+          <option value="size">Size</option>
         </select>
         )}
         <button class="icon-btn" onClick={newNote} title="New note (⌘N)">
@@ -736,10 +757,11 @@ function renameFilePrompt(path: string) {
     value: basename(path),
     confirm: 'Rename',
     hint: 'Every note that uses this file is updated to point at the new name.',
-    onSubmit: async (next) => {
-      const dest = await renameAttachment(path, next)
-      if (dest !== path) notify(`Renamed to ${basename(dest)}`)
-    },
+    onSubmit: (next) =>
+      beforeRename(basename(path), async () => {
+        const dest = await renameAttachment(path, next)
+        if (dest !== path) notify(`Renamed to ${basename(dest)}`)
+      }),
   })
 }
 

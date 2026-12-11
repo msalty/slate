@@ -70,6 +70,7 @@ function defaults(): AppSettings {
       textModel: '',
       contextTokens: 16000,
       notesPerQuestion: 6,
+      sendDecrypted: false,
     },
     autoSync: true,
     syncIntervalSec: 60,
@@ -98,6 +99,8 @@ function defaults(): AppSettings {
     collapseTags: false,
     deviceId: uid(8),
     deviceName: guessDeviceName(),
+    autoLockMinutes: 15,
+    stayUnlocked: false,
   }
 }
 
