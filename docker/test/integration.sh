@@ -52,7 +52,6 @@ mkdir -p "$WORK/main/vault" "$WORK/main/config"
 printf 'admin-password-for-tests\n' >"$WORK/admin"
 chmod 644 "$WORK/admin"
 run slate-it-main 18390 \
-  -e SLATE_URL=https://notes.example.com \
   -e ADMIN_PASSWORD_FILE=/run/secrets/admin -v "$WORK/admin:/run/secrets/admin:ro" \
   -v "$WORK/main/vault:/vault" -v "$WORK/main/config:/config" || exit 1
 ADMIN=(-u admin:admin-password-for-tests)
@@ -78,6 +77,10 @@ expect "a bad name is refused with a message" 400 "$(code "${ADMIN[@]}" -H "Orig
 expect "a taken name is refused with a message" 400 "$(code "${ADMIN[@]}" -H "Origin: $U" --data-urlencode "token=$TOKEN" --data-urlencode name=alice "$U/admin/add")"
 expect "a new user's folder is owned by PUID:PGID" "1000:1000" "$(stat -c %u:%g "$WORK/main/vault/alice")"
 expect "the password file is readable only by its owner" "600 1000" "$(stat -c '%a %u' "$WORK/main/config/users.htpasswd")"
+PROXIED=$(curl -s --noproxy '*' "${ADMIN[@]}" -H 'Host: notes.example.com' -H 'X-Forwarded-Proto: https' -H 'Origin: https://notes.example.com' \
+  --data-urlencode "token=$TOKEN" --data-urlencode name=erin "$U/admin/add")
+expect "behind a proxy the page shows the https address" 1 "$(echo "$PROXIED" | grep -c 'https://notes.example.com/dav/erin/')"
+expect "over plain HTTP it says so" 1 "$(curl -s --noproxy '*' "${ADMIN[@]}" -H "Origin: $U" --data-urlencode "token=$TOKEN" --data-urlencode name=frank "$U/admin/add" | grep -c 'opened over plain HTTP')"
 expect "a user's password does not open /admin/" 401 "$(code -u "alice:$PW_ALICE" "$U/admin/")"
 A=(-u "alice:$PW_ALICE")
 B=(-u "bob:$PW_BOB")
@@ -103,6 +106,7 @@ for d in "/dav/bob/stolen.md" "/dav/alice/../bob/stolen.md" "/dav/%62ob/stolen.m
   expect "MOVE to $d is refused" 403 "$(code "${A[@]}" -X MOVE -H 'Host: notes.example.com' -H "Destination: https://notes.example.com$d" "$U/dav/alice/m.md")"
   expect "COPY to $d is refused" 403 "$(code "${A[@]}" -X COPY -H 'Host: notes.example.com' -H "Destination: https://notes.example.com$d" "$U/dav/alice/m.md")"
 done
+expect "and over plain HTTP" 403 "$(code "${A[@]}" -X MOVE -H "Destination: $U/dav/bob/stolen.md" "$U/dav/alice/m.md")"
 expect "bob's vault is untouched" "b.md" "$(ls "$WORK/main/vault/bob" | tr '\n' ' ' | xargs)"
 
 echo "Sync"
@@ -120,7 +124,9 @@ expect "MKCOL on an existing folder gets 405" 405 "$(code "${A[@]}" -X MKCOL "$U
 expect "a PROPFIND of a subfolder without its slash" 207 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 1' "$U/dav/alice/Notes")"
 expect "a nested PUT" 201 "$(code "${A[@]}" -X PUT --data-binary 'n' "$U/dav/alice/Notes/Nested%20note.md")"
 expect "files written over WebDAV are owned by PUID:PGID" "1000:1000" "$(stat -c %u:%g "$WORK/main/vault/alice/Notes/Nested note.md")"
-expect "a MOVE behind an HTTPS proxy (SLATE_URL set)" 201 "$(code "${A[@]}" -X MOVE -H 'Host: notes.example.com' -H 'Destination: https://notes.example.com/dav/alice/Moved.md' "$U/dav/alice/Notes/Nested%20note.md")"
+expect "a MOVE behind an HTTPS proxy, with nothing set" 201 "$(code "${A[@]}" -X MOVE -H 'Host: notes.example.com' -H 'Destination: https://notes.example.com/dav/alice/Moved.md' "$U/dav/alice/Notes/Nested%20note.md")"
+expect "a MOVE over plain HTTP" 201 "$(code "${A[@]}" -X MOVE -H "Destination: $U/dav/alice/Moved2.md" "$U/dav/alice/Moved.md")"
+expect "a MOVE to another host's https address" 201 "$(code "${A[@]}" -X MOVE -H 'Destination: https://umbrel.local/dav/alice/Moved.md' "$U/dav/alice/Moved2.md")"
 echo two | curl -s --noproxy '*' "${A[@]}" -T - "$U/dav/alice/Two.md" >/dev/null
 expect "a COPY over an existing file" 204 "$(code "${A[@]}" -X COPY -H 'Host: notes.example.com' -H 'Destination: https://notes.example.com/dav/alice/Two.md' "$U/dav/alice/Moved.md")"
 expect "copies the content" n "$(cat "$WORK/main/vault/alice/Two.md")"

@@ -12,8 +12,7 @@ works. The design and the reasons for it are in
 ## Running it
 
 [`compose.yaml`](compose.yaml) is a complete example. Put the admin password
-(at least 12 characters) in `admin-password.txt` beside it, set `SLATE_URL` to
-the address your proxy serves, and:
+(at least 12 characters) in `admin-password.txt` beside it, and:
 
 ```bash
 docker compose -f docker/compose.yaml up -d
@@ -25,7 +24,7 @@ Settings → Sync → WebDAV: `https://<your address>/dav/<name>/`.
 
 | Variable | Meaning |
 | --- | --- |
-| `SLATE_URL` | The public HTTPS address, e.g. `https://notes.example.com`. Apache needs it to allow moves and copies (Finder, Explorer) behind the proxy |
+| `SLATE_URL` | Optional. The public HTTPS address, e.g. `https://notes.example.com`, shown to new users on the admin page. Without it the page shows the address it was opened at |
 | `ADMIN_PASSWORD_FILE` | A file, usually a Docker secret, holding the admin password |
 | `ADMIN_PASSWORD` | The admin password itself, for hosts without secrets. With neither, the admin page is off |
 | `PUID`, `PGID` | Who the files belong to, default `1000`. Must match Slate Bridge's when it runs too |
