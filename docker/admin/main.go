@@ -1,0 +1,206 @@
+// slate-admin is the small program inside Slate's container image. It is the
+// container's entrypoint (start), the admin page (Apache runs it over CGI at
+// /admin), a CLI for the same changes (user …), and the healthcheck (health).
+// See docs/hosting.md.
+package main
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/http/cgi"
+	"os"
+	"strings"
+	"text/tabwriter"
+	"time"
+)
+
+func main() {
+	log.SetFlags(0)
+	env := loadEnv()
+	if os.Getenv("GATEWAY_INTERFACE") != "" {
+		log.SetPrefix("")
+		if err := cgi.Serve(newWeb(env, newAdmin(env, true))); err != nil {
+			log.Printf("slate-admin: %v", err)
+		}
+		return
+	}
+	log.SetPrefix("slate-admin: ")
+	if err := run(env, os.Args[1:], os.Stdin, os.Stdout); err != nil {
+		var ue userError
+		if errors.As(err, &ue) {
+			fmt.Fprintln(os.Stderr, ue.msg)
+		} else {
+			log.Print(err)
+		}
+		os.Exit(1)
+	}
+}
+
+func newAdmin(env Env, running bool) *Admin {
+	return &Admin{
+		env:    env,
+		hash:   htpasswdHasher(env.Htpasswd, userCost),
+		reload: func(names []string) error { return applyUsers(env, names, running) },
+		now:    time.Now,
+	}
+}
+
+const usage = `usage:
+  slate-admin user list
+  slate-admin user add <name> [--password-stdin]
+  slate-admin user reset <name> [--password-stdin]
+  slate-admin user remove <name>
+  slate-admin start     the container's entrypoint
+  slate-admin health    the container's healthcheck
+
+Without --password-stdin, a password is generated and printed once.`
+
+func run(env Env, args []string, stdin io.Reader, stdout io.Writer) error {
+	if len(args) == 0 {
+		return userError{usage}
+	}
+	switch args[0] {
+	case "start":
+		return start(env)
+	case "health":
+		return health()
+	case "user":
+		if err := setApacheEnv(); err != nil {
+			return err
+		}
+		// Run as root by `docker exec`, the change is made as PUID/PGID, so the
+		// files it creates belong to the same user as everything Apache writes.
+		if os.Geteuid() == 0 {
+			uid, err := envID("PUID", 1000)
+			if err != nil {
+				return err
+			}
+			gid, err := envID("PGID", 1000)
+			if err != nil {
+				return err
+			}
+			if err := dropTo(uid, gid); err != nil {
+				return err
+			}
+		}
+		return userCommand(newAdmin(env, true), args[1:], stdin, stdout)
+	}
+	return userError{usage}
+}
+
+func userCommand(a *Admin, args []string, stdin io.Reader, stdout io.Writer) error {
+	if len(args) == 0 {
+		return userError{usage}
+	}
+	cmd, rest := args[0], args[1:]
+	if cmd == "list" {
+		if len(rest) != 0 {
+			return userError{usage}
+		}
+		o, err := a.Overview()
+		if err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "NAME\tSIGN-IN\tFILES\tSIZE\tLAST CHANGE")
+		for _, u := range o.Users {
+			signIn := "yes"
+			if !u.SignIn {
+				signIn = "no"
+			}
+			last := "-"
+			if !u.Stats.LastChange.IsZero() {
+				last = u.Stats.LastChange.UTC().Format("2006-01-02 15:04 UTC")
+			}
+			if !u.Stats.Exists {
+				last = "folder missing"
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\n", u.Name, signIn, u.Stats.Files, humanBytes(u.Stats.Bytes), last)
+		}
+		return tw.Flush()
+	}
+
+	if len(rest) == 0 {
+		return userError{usage}
+	}
+	name, flags := rest[0], rest[1:]
+	fromStdin := false
+	for _, f := range flags {
+		if f != "--password-stdin" || cmd == "remove" {
+			return userError{usage}
+		}
+		fromStdin = true
+	}
+	password := ""
+	if fromStdin {
+		line, err := bufio.NewReader(stdin).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		if password = strings.TrimRight(line, "\r\n"); password == "" {
+			return refuse("No password was given on stdin.")
+		}
+	}
+
+	switch cmd {
+	case "add":
+		pw, kept, err := a.AddUser(name, password)
+		if err != nil {
+			return err
+		}
+		if kept {
+			fmt.Fprintf(stdout, "Kept the folder that was already there for %s.\n", name)
+		}
+		if !fromStdin {
+			fmt.Fprintf(stdout, "Added %s. Password (shown once): %s\n", name, pw)
+		} else {
+			fmt.Fprintf(stdout, "Added %s.\n", name)
+		}
+	case "reset":
+		pw, err := a.ResetPassword(name, password)
+		if err != nil {
+			return err
+		}
+		if !fromStdin {
+			fmt.Fprintf(stdout, "New password for %s (shown once): %s\n", name, pw)
+		} else {
+			fmt.Fprintf(stdout, "Changed the password for %s.\n", name)
+		}
+	case "remove":
+		archived, err := a.RemoveUser(name)
+		if err != nil {
+			return err
+		}
+		if archived != "" {
+			fmt.Fprintf(stdout, "Removed %s. Their vault is now .deleted/%s.\n", name, archived)
+		} else {
+			fmt.Fprintf(stdout, "Removed %s.\n", name)
+		}
+	default:
+		return userError{usage}
+	}
+	return nil
+}
+
+// health asks Apache for the app's front page, from inside the container.
+func health() error {
+	c := http.Client{Timeout: 4 * time.Second}
+	req, err := http.NewRequest("GET", "http://127.0.0.1:8080/", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "slate-healthcheck") // kept out of the access log
+	res, err := c.Do(req)
+	if err != nil {
+		return err
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("/ answered %d", res.StatusCode)
+	}
+	return nil
+}

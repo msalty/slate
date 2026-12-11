@@ -1,0 +1,45 @@
+# An example: Slate alone, behind a reverse proxy that handles HTTPS.
+# See docker/README.md. Start it with:
+#
+#   docker compose -f docker/compose.yaml up -d
+#
+# then open http://<this host>:8390/admin/ (or the proxy's address) and add
+# the first user.
+
+services:
+  slate:
+    image: ghcr.io/msalty/slate:latest
+    restart: unless-stopped
+    ports:
+      # Host port 8390, chosen to stay clear of the usual 8080. Point the
+      # reverse proxy at it.
+      - "8390:8080"
+    environment:
+      # The address the proxy serves, with https.
+      SLATE_URL: https://notes.example.com
+      ADMIN_PASSWORD_FILE: /run/secrets/slate_admin
+      # Who the vault's files belong to on the host. Must match Slate
+      # Bridge's when it runs too.
+      PUID: "1000"
+      PGID: "1000"
+    secrets:
+      - slate_admin
+    volumes:
+      - ./data/vault:/vault
+      - ./data/config:/config
+
+  # Slate Bridge's Linux container, when it exists, runs beside it and writes
+  # one person's calendars and contacts into that person's folder:
+  #
+  # slate-bridge:
+  #   image: ghcr.io/msalty/slate-bridge-server:latest
+  #   environment:
+  #     PUID: "1000"
+  #     PGID: "1000"
+  #   volumes:
+  #     - ./data/vault/alice:/vault
+
+secrets:
+  slate_admin:
+    # One line: the admin password, at least 12 characters.
+    file: ./admin-password.txt

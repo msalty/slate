@@ -1,18 +1,19 @@
-# Hosting Slate in a container: plan
+# Hosting Slate in a container
 
-A plan for a `slate` Docker image: Slate's built app, a WebDAV endpoint for each
-user's vault, and an admin page for managing users, all served from one origin
-by Apache httpd. It speaks plain HTTP and sits behind the reverse proxy that
+A `slate` Docker image: Slate's built app, a WebDAV endpoint for each user's
+vault, and an admin page for managing users, all served from one origin by
+Apache httpd. It speaks plain HTTP and sits behind the reverse proxy that
 already handles HTTPS. It is the "bulletproof shortcut" from the README's WebDAV
 section, packaged so it can be run with one `docker compose up` or installed as
-an Umbrel app.
+an Umbrel app. How to run it is in [`docker/README.md`](../docker/README.md).
 
-**Status:** drafted, not started. Nothing here changes how Slate itself is
-built or developed.
+**Status:** built in `docker/`, tested by `docker/test/integration.sh`, not yet
+released. Nothing here changes how Slate itself is built or developed.
 
 **Decided:**
 
-- Apache httpd with `mod_dav`, not Caddy (see *Why Apache*).
+- Apache httpd with `mod_dav`, not Caddy (see *Why Apache*), on the official
+  Debian-based image, not Alpine (see *Why Debian*).
 - Plain HTTP only. HTTPS is the reverse proxy's job.
 - Per-user vaults in the first version, one URL per user.
 - An admin page in the first version: users are added, reset and removed there,
@@ -58,15 +59,20 @@ Writing our own conditional layer in front of the Go module was the other
 option. It was rejected because sync's correctness rests on these checks, and
 they are better taken from a server that has enforced them for decades.
 
-Size is not a cost. Compressed, `httpd:2.4-alpine` is about 21 MB and
-`caddy:2-alpine` about 24 MB. The official image already includes `mod_dav`,
-`mod_dav_fs`, `mod_auth_basic` and `htpasswd`.
-
 **One quirk, harmless.** When a file changed less than a second ago, Apache
 gives it a weak ETag (`W/"…"`), and a weak ETag never satisfies `If-Match`. Two
 writes to one note within the same second can therefore get a 412 that isn't a
 real conflict. Slate treats it as a conflict: it reads the file back and merges.
 Both sides are identical, so the merge is clean and nothing is lost.
+
+## Why Debian
+
+The plan started on `httpd:2.4-alpine` (about 21 MB compressed). In testing,
+Alpine's build of Apache 2.4.72 crashed on every WebDAV COPY onto an existing
+file, after it had already deleted that file: data loss on an ordinary Finder
+operation. A larger thread stack did not help. The Debian-based `httpd:2.4`,
+the same Apache version, passed the same test every time. The image is larger
+(about 230 MB uncompressed), and correct.
 
 ## Scope and rules
 
@@ -74,14 +80,15 @@ Everything lives in its own folder:
 
 ```
 docker/
-  Dockerfile       builds slate-admin, then httpd:2.4-alpine + the tracked
-                   dist/ + config + the slate-admin binary
-  slate.conf       modules, routes, auth (included from httpd.conf)
-  entrypoint.sh    checks the volumes, hashes the admin password, then runs
-                   httpd as PUID/PGID
-  admin/           Go source of slate-admin: the admin page and a CLI
-  compose.yaml     example: slate alone, and slate + slate-bridge
-.github/workflows/docker.yml   tests slate-admin, builds and publishes the image
+  Dockerfile         builds slate-admin, then httpd:2.4 + the tracked dist/
+                     + slate.conf + slate-admin
+  slate.conf         Apache's whole config
+  admin/             Go source of slate-admin: the container's entrypoint,
+                     the admin page, a CLI and the healthcheck
+  test/integration.sh  starts real containers and runs the checks below
+  compose.yaml       example
+  README.md          running it
+.github/workflows/docker.yml   tests on pull requests, publishes on release tags
 ```
 
 1. `docker/` never requires a change in `src/`. If Slate ever needs something
@@ -96,92 +103,111 @@ docker/
 
 ## Design
 
-**Apache httpd 2.4** from the official `httpd:2.4-alpine` image, with the event
-MPM. Inside the container it listens on port 8080 over plain HTTP. That port
-never conflicts with anything on the host: the host port is chosen where the
-container runs (`ports:` in compose, or the app's port on Umbrel).
+**Apache httpd 2.4** with the event MPM. Inside the container it listens on port
+8080 over plain HTTP. That port never conflicts with anything on the host: the
+host port is chosen where the container runs (`ports:` in compose, or the app's
+port on Umbrel).
 
 | Path | Serves | Auth |
 | --- | --- | --- |
 | `/` | `dist/`, static, as on any host | None: the app holds no data until it connects |
 | `/dav/` | Nothing. 403 for everyone, so no listing shows user names | None |
 | `/dav/<name>/` | `/vault/<name>` over WebDAV | Basic auth as `<name>` |
-| `/admin/` | The admin page (`slate-admin`, over CGI) | Basic auth as the admin |
+| `/admin/` | The admin page (`slate-admin`, over CGI) | Basic auth as `admin` |
+
+**Starting.** `slate-admin start` is the entrypoint. As root, it hands the top
+folders of `/vault` and `/config` to `PUID`/`PGID` (never the files inside
+them), hashes the admin password, writes Apache's per-user config, gives up
+root, and runs Apache as `PUID`/`PGID`. Started as a non-root user instead, it
+does the same without the ownership changes. Everything Apache writes at run
+time is in `/tmp/slate`, rebuilt at each start.
 
 **Serving the app.** Files only. Slate keeps its state in the query string, so
-no path has to be rewritten to `index.html`. `index.html`, `sw.js` and
-`manifest.webmanifest` are sent with `Cache-Control: no-cache` so an update
-reaches installed copies. `assets/` is long-lived (`immutable`), since those
-names are hashed. `.webmanifest` and `.wasm` get their MIME types set
-explicitly, not left to the image's `mime.types`.
+no path has to be rewritten to `index.html`. Everything is sent with
+`Cache-Control: no-cache` so an update reaches installed copies, except
+`assets/`, which is long-lived (`immutable`) since those names are hashed.
 
-**WebDAV.** One rule covers every user, so adding a user needs no change to
-Apache's config and no reload:
+**WebDAV.**
 
-- `<LocationMatch "^/dav/(?<user>[a-z0-9][a-z0-9_-]{0,31})/">` turns on `Dav`
-  and requires the signed-in user to be the name in the URL
-  (`Require expr "%{REMOTE_USER} == %{env:MATCH_USER}"`).
-- `AliasMatch` maps `/dav/<name>/…` to `/vault/<name>/…`. Apache normalizes the
-  URL before matching (`..` resolved, encoded slashes refused), so a path can
-  only name a folder that the same rule then requires you to sign in as.
-- When `/vault/<name>` does not exist, the whole URL answers 403, never 404.
-  Slate's listing reads a 404 on a folder as "this folder is empty", so a 404 at
-  the top of a vault would look to an already-connected device like every note
-  deleted elsewhere. A 403 reads as a refused sign-in, and sync stops with
-  nothing changed. This covers a removed user whose sign-in is still cached.
-- Passwords are in `/config/users.htpasswd`, bcrypt-hashed. Apache reads it
-  for every sign-in it has not cached, so a new user works at once.
-- `mod_authn_socache` caches a successful sign-in for 60 seconds. A sync makes
-  many requests (a listing per folder, a check after each write), and checking
-  bcrypt on every one would be slow on a small machine. The cost: after a
-  password reset or a removal, the old sign-in keeps working for up to that
-  minute.
-- `FileETag INode MTime Size` ensures a file replaced by rename, as the bridge
-  does, always gets a new ETag. `DavDepthInfinity` stays off: Slate lists one
-  level at a time. `DavLockDB` lives in the container (`/run`), and a restart
-  drops any locks.
-- The access log records `/dav/` requests without their paths. A WebDAV path
-  is a note's title, and titles do not belong in a server log.
+- **One `<Location>` block per user,** written by `slate-admin` into
+  `/tmp/slate/users.conf`, requiring that user and that their folder exists.
+  This is a security requirement, found in testing. The first version had one
+  regex block for every user, and a MOVE or COPY from Alice into Bob's vault
+  succeeded: Apache checks a MOVE's destination with a sub-request, and skips
+  the check when the destination falls under the same config section as the
+  request. With a block per user, every user's URL is a different section and
+  the check runs. Adding or removing a user therefore reloads Apache
+  gracefully (requests in flight finish); `slate-admin` tests the new config
+  first and keeps the old one if the test fails.
+- `AliasMatch` maps `/dav/<name>/…` to `/vault/<name>/…`. `/dav/` itself and
+  any name without a block answer 403. Apache normalizes the URL before
+  matching (`..` resolved, encoded slashes refused).
+- **A missing folder answers 403, never 404.** Slate's listing reads a 404 on
+  a folder as "this folder is empty", so a 404 at the top of a vault would look
+  to an already-connected device like every note deleted elsewhere. A 403 reads
+  as a refused sign-in, and sync stops with nothing changed. This is what makes
+  removing a user safe while their devices are still syncing.
+- **Passwords** are bcrypt hashes in `/config/users.htpasswd`, which Apache
+  reads on every request, so a new password or a removal takes effect at once.
+  Apache checks the hash on every request, and a sync makes many, so the cost
+  is 7 (about 7 ms a check on a laptop; cost 12 measured 200 ms). A generated
+  password's strength is in its length, about 99 bits, not in the cost.
+  `mod_authn_socache` does not help here: tested, it caches the hash, not the
+  result, and still runs bcrypt every time.
+- **Locks** are kept by path on disk (`DavLockDBType sdbm`: the image's default
+  DBM driver is missing, and sdbm is built into APR). Two users' files never
+  share a path, so one user's `LOCK` cannot block another's.
+- `FileETag INode MTime Size`, so a file replaced by rename, as the bridge
+  does, always gets a new ETag, even with the same size and modified time.
+- **Every `/dav/` response is sandboxed** (`Content-Security-Policy:
+  default-src 'none'; sandbox`). A vault's files are served from the app's own
+  origin, so without it an `.html` or `.svg` file someone put in a vault, opened
+  from a link, could run script with the app's access to the browser's stored
+  notes and passwords. Slate's own `fetch()` is unaffected.
 
-**Users.** Names match `[a-z0-9][a-z0-9_-]{0,31}`. A name is a folder name and
-part of a URL, so nothing like `..` or `/` can appear in one, and a folder whose
-name starts with `.` can never be reached over WebDAV.
+**Logs** go to stdout and stderr, for `docker logs`. The access log records
+`/dav/` requests without their paths (a path is a note's title) and app
+requests without query strings (Slate's share target puts the shared text in
+one). The modules whose error messages name a path are quietened by default;
+`SLATE_LOG_LEVEL=info` shows everything while diagnosing. The healthcheck is
+left out of the access log.
+
+**Users.** Names match `[a-z0-9][a-z0-9_-]{0,31}`. A name is a folder name, part
+of a URL and part of Apache's config, so nothing else can appear in one, and a
+folder whose name starts with `.` can never be reached over WebDAV.
 
 ### The admin page
 
 `/admin/` is `slate-admin`, a small static Go program that Apache runs over CGI
-(`mod_cgid`). There is no second long-running process and no supervisor:
-it runs only while the page is in use, as `PUID`/`PGID`, so it can write the
-password file and create correctly owned folders without root.
+(`mod_cgid`). There is no second long-running process and no supervisor: it
+runs only while the page is in use, as `PUID`/`PGID`, so it can write the
+password file, create correctly owned folders and reload Apache without root.
 
 - **Sign-in.** Basic auth as `admin`, with the password from
-  `ADMIN_PASSWORD_FILE` (a Docker secret) or `ADMIN_PASSWORD`. `entrypoint.sh`
-  hashes it at start into a file in the container, separate from the users'
-  file. The page cannot be used without it: with no admin password set,
-  `/admin/` answers 503 and says why.
+  `ADMIN_PASSWORD_FILE` (a Docker secret) or `ADMIN_PASSWORD`, at least 12
+  characters. `ADMIN_PASSWORD` is removed from the environment before Apache
+  starts. With no admin password set, `/admin/` answers 503 and says why.
 - **The user list:** each user's name, file count, total size and the time of
-  the last change in their vault. The last change is a rough "last synced". The
-  figures come from walking each folder when the page loads. The page never
-  shows file names or contents.
-- **Add a user:** a name and a generated password, shown once. It creates
-  `/vault/<name>/` and adds the hash to the password file. The admin may type a
-  password instead, of at least 12 characters.
+  the last change in their vault, worked out when the page loads. It never
+  shows file names or contents. Folders without a sign-in are listed too, with
+  a button to give them one.
+- **Add a user:** a name and a generated password, shown once, or one the admin
+  types. A folder already there is kept as it is: that is how an archived vault
+  is given back.
 - **Reset a password:** a new generated one, shown once.
-- **Remove a user:** moves their folder to `/vault/.deleted/<name>-<date>/` at
-  once, so their URL answers 403, and removes their sign-in, which lapses
-  within the sign-in cache's minute. Nothing is erased, and an archived folder
-  can be restored by moving it back and adding the user again. The page shows
-  archived folders and their sizes, so the space they hold stays visible.
-- **Every change is a POST** with a token from the page it came from, and the
-  `Origin` header must match. A browser sends Basic auth credentials
-  automatically, so this is what stops another site from making changes as a
-  signed-in admin.
-- **Writes are safe to interrupt.** The password file is rewritten to a
-  temporary file and renamed into place, under a lock, so two changes cannot
-  interleave and Apache never reads half a file.
-- **The same binary is a CLI** for scripts and recovery:
-  `docker exec slate slate-admin user add <name>`, `user reset`, `user remove`,
-  `user list`. Both the page and the CLI use the same code.
+- **Remove a user:** the folder moves to `/vault/.deleted/<name>-<date>/` first,
+  so the URL answers 403 at once, then the sign-in goes. Nothing is erased. The
+  page lists archived folders and their sizes, so the space they hold stays
+  visible. Removing asks for the name to be typed.
+- **Every change is a POST** with a token from the page, and the `Origin` header
+  must match. A browser sends Basic auth credentials on its own, so this is what
+  stops another site from making changes as a signed-in admin. The page sends a
+  strict Content-Security-Policy and cannot be framed.
+- **Changes cannot interleave.** Every change holds a lock, and the password
+  file is replaced in one rename, so Apache never reads half of it.
+- **The same binary is a CLI:** `docker exec slate /opt/slate/slate-admin user
+  add|reset|remove|list`. Run as root by `docker exec`, it changes to
+  `PUID`/`PGID` first.
 
 Not in version one: renaming a user (it changes their URL, so every device has
 to reconnect), users changing their own password, and quotas.
@@ -194,9 +220,9 @@ it must get right:
 
 - **`SLATE_URL`.** Set it to the public address, e.g. `https://notes.example.com`.
   It becomes Apache's `ServerName`. Apache refuses a MOVE or COPY whose
-  `Destination` scheme differs from its own (`dav_lookup_uri`), and behind the
-  proxy it would otherwise see `http`. Slate never moves or copies, but Finder
-  and Explorer do.
+  `Destination` scheme differs from its own (`dav_lookup_uri`; tested: 502
+  without it), and behind the proxy it would otherwise see `http`. Slate never
+  moves or copies, but Finder and Explorer do.
 - **Pass the original `Host` header.**
 - **Allow large request bodies.** nginx's default `client_max_body_size` is
   1 MB, which refuses most attachments. Slate reports a 413 as the server's
@@ -221,9 +247,10 @@ which browsers treat as secure. That is enough to try it out.
 | `SLATE_URL` | The public HTTPS address the proxy serves; becomes `ServerName` |
 | `ADMIN_PASSWORD_FILE` | Path of a Docker secret holding the admin password |
 | `ADMIN_PASSWORD` | The admin password itself, for hosts without secrets; `ADMIN_PASSWORD_FILE` wins if both are set |
-| `PUID`, `PGID` | Who files are written as; must match the bridge's when both run |
+| `PUID`, `PGID` | Who files are written as, default 1000; must match the bridge's when both run |
+| `SLATE_LOG_LEVEL` | Apache's `LogLevel`, for diagnosing |
 
-The image has a `HEALTHCHECK` that fetches `/` from inside the container.
+The image has a `HEALTHCHECK` (`slate-admin health` fetches `/`).
 
 In Slate's Settings → Sync: WebDAV, URL `https://<host>/dav/<name>/`, with that
 user's name and password.
@@ -253,9 +280,9 @@ gives it a domain and a certificate.
 - **NPM settings** for the proxy host:
   - `client_max_body_size 0;` (or a large limit) in the Advanced tab;
   - Cache Assets off, so `sw.js` is never served stale;
-  - `/admin/` limited to the LAN with an Access List, through a custom location.
-    The admin password still applies. This keeps the page that can add users
-    off the internet.
+  - a custom location for `/admin` whose advanced settings allow only the LAN
+    (`allow 192.168.0.0/16; deny all;`). The admin password still applies. This
+    keeps the page that can add users off the internet.
 - **Password guessing.** Apache has no rate limit on Basic auth. Generated
   passwords make guessing hopeless. If the domain is reachable from the
   internet, rate limiting in NPM or fail2ban on its logs adds a second line.
@@ -265,9 +292,6 @@ gives it a domain and a certificate.
 - Each user signs in with their own name and password at their own URL, and
   that URL serves only their folder. A user's credentials at someone else's URL
   get 403.
-- Locks are kept by path on disk. Two users' files never share a path, so one
-  user's `LOCK` on `Notes/a.md` cannot block another's. Slate never locks, but
-  Finder and Explorer do.
 - Users are separated by Apache, not by the filesystem: every vault is owned by
   the same `PUID`/`PGID`. That is enough for a household or a small team that
   trusts whoever runs the server, which is who this is for. The admin can read
@@ -284,8 +308,9 @@ gives it a domain and a certificate.
 Apache grants access by path, so a shared space is one more path:
 
 - A space gets its own URL and its own folder, both outside every user's vault,
-  and a list of members. A read-only member is allowed only GET, HEAD, OPTIONS
-  and PROPFIND. Spaces would be managed on the admin page, like users.
+  and a list of members: one more `<Location>` block, like a user's. A
+  read-only member is allowed only GET, HEAD, OPTIONS and PROPFIND. Spaces
+  would be managed on the admin page, like users.
 - In Slate a space is a separate vault pointed at that URL. Slate already keeps
   vaults apart, each with its own backend, so this needs nothing new in Slate.
 - Limits: there is no authorship, since every file is written by the same
@@ -297,82 +322,94 @@ Apache grants access by path, so a shared space is one more path:
 
 ## Checks
 
+Ticked checks are automated in `docker/test/integration.sh`, which CI runs on
+every pull request that touches the image and before every publish. The rest
+need a browser, a real proxy or a Mac.
+
 The app and sync:
 
 - [ ] Slate loads from `/` behind an HTTPS proxy, installs as a PWA, and works
       offline.
-- [ ] An app update reaches an installed copy: `sw.js` and `index.html` are
-      never served stale.
+- [x] An app update reaches an installed copy: `sw.js` and `index.html` are
+      revalidated, hashed assets are immutable.
 - [ ] "Connect and test" succeeds against `/dav/<name>/` with no CORS
       configuration.
-- [ ] A PUT with a stale `If-Match` gets 412 and leaves the file unchanged.
-- [ ] A PUT with `If-None-Match: *` on an existing file gets 412.
-- [ ] A DELETE with a stale `If-Match` gets 412 and the file survives.
-- [ ] A reader never sees a half-written file while a large PUT is in progress.
-- [ ] A file replaced on disk by rename, as the bridge does, gets a new ETag,
-      and Slate picks it up on its next sync.
-- [ ] Files and folders written over WebDAV are owned by `PUID`/`PGID`.
+- [x] A PUT with a stale `If-Match` gets 412 and leaves the file unchanged.
+- [x] A PUT with `If-None-Match: *` on an existing file gets 412.
+- [x] A DELETE with a stale `If-Match` gets 412 and the file survives.
+- [x] A reader never sees a half-written file while a large PUT is in progress.
+- [x] A file replaced on disk by rename, as the bridge does, gets a new ETag.
+- [ ] Slate picks up a file the bridge replaced on its next sync.
+- [x] Files and folders written over WebDAV are owned by `PUID`/`PGID`.
 - [ ] The service worker never answers Slate's own `/dav/` requests from its
       cache. A browser tab opened directly at `/dav/` may show the app instead,
       from the service worker's fallback; that only affects the display.
-- [ ] Finder can move and rename files behind the HTTPS proxy when `SLATE_URL`
-      is set.
+- [x] A MOVE with an `https` destination succeeds behind the proxy when
+      `SLATE_URL` is set. A COPY over an existing file succeeds.
+- [ ] Finder can move, rename and copy files through Nginx Proxy Manager.
 
 Access:
 
-- [ ] `/` needs no credentials. `/dav/<name>/` without credentials gets 401,
+- [x] `/` needs no credentials. `/dav/<name>/` without credentials gets 401,
       and with another user's credentials gets 403. `/dav/` gets 403 for
-      everyone and lists nothing.
-- [ ] No path (`..`, encoded `%2e%2e` or `%2f`, a name in another case, a
-      folder starting with `.`) reaches another user's files, `.deleted/` or
-      `/vault` itself.
-- [ ] A `LOCK` taken by one user does not block another user's file at the
+      everyone and lists nothing. A user named `al` cannot reach `alice`.
+- [x] No path (`..`, encoded `%2e%2e` or `%2f`, a name in another case,
+      `.deleted`) reaches another user's files.
+- [x] No MOVE or COPY destination (another user's URL, `..`, an encoded name,
+      `/dav/` itself) lets one user write into another's vault.
+- [x] A `LOCK` taken by one user does not block another user's file at the
       same path.
-- [ ] The access log holds no WebDAV paths.
+- [x] WebDAV responses are sandboxed.
+- [x] The access log holds no WebDAV paths.
 
 The admin page:
 
-- [ ] `/admin/` needs the admin password; a user's password gets 401. With no
+- [x] `/admin/` needs the admin password; a user's password gets 401. With no
       admin password configured, it answers 503.
-- [ ] Adding a user works at once, with no restart: their folder exists, owned
+- [x] Adding a user works at once, with no restart: their folder exists, owned
       by `PUID`/`PGID`, and they can connect. A bad or taken name is refused
       with a message.
-- [ ] Resetting a password works at once, and the old password is refused
-      within a minute.
-- [ ] Removing a user moves their folder to `.deleted/` at once, with nothing
-      erased. Their URL answers 403 from then on, even with a still-cached
-      sign-in, and a device that was syncing stops with its notes untouched.
-- [ ] The counts, sizes and last-change times match the folders on disk, and
-      the page shows no file names.
-- [ ] A change posted from another origin, or without the page's token, is
+- [x] Resetting a password works at once, and the old password is refused at
+      once.
+- [x] Removing a user moves their folder to `.deleted/` with nothing erased,
+      and their URL answers 403 at once.
+- [x] The counts match the folders on disk, and the page shows no file names.
+- [x] A change posted from another origin, or without the page's token, is
       refused.
-- [ ] Two changes at the same moment, from the page and the CLI, both land and
-      leave a valid password file.
+- [x] Concurrent changes all land and leave a valid password file (unit test).
+- [x] The CLI makes the same changes as `PUID`/`PGID`.
 
 The image:
 
-- [ ] No password appears in a process's arguments, the image or its layers.
-      The password files are readable only by the server.
-- [ ] The server process runs as non-root, and the image is multi-arch (amd64,
-      arm64).
-- [ ] The healthcheck reports a stopped server.
-- [ ] Behind Nginx Proxy Manager with the settings above, every check here
-      passes. Any NPM option that has to be off is named in the README.
-- [ ] No personal data or host paths in the image or its layers.
+- [x] No password appears in the logs or in Apache's environment. The password
+      files are readable only by their owner.
+- [x] Apache runs as `PUID` only. Starting the container as a non-root user
+      works.
+- [x] The healthcheck reports healthy.
+- [x] A bad line in the password file stops the container with a message
+      naming it.
+- [ ] The image builds and runs on arm64 (built in CI with QEMU; not yet run
+      on arm64 hardware).
+- [ ] Behind Nginx Proxy Manager with the settings above, the unticked checks
+      here pass. Any NPM option that has to be off is named in
+      `docker/README.md`.
+- [x] No personal data or host paths in the image or its layers: it holds the
+      tracked `dist/`, `slate.conf` and `slate-admin`.
 
 ## Releases
 
-A release tag (`v*`) builds and publishes `ghcr.io/<owner>/slate:<version>` and
-`:latest` from the same commit, so the image always matches the tagged app.
-The workflow runs `slate-admin`'s tests first.
+A release tag (`v*`) builds, tests and publishes
+`ghcr.io/<owner>/slate:<version>` and `:latest` from the same commit, for amd64
+and arm64, so the image always matches the tagged app.
 
 - The repository has no tags yet, so the first image comes with the first tag.
 - A fix to `docker/` alone ships as a new patch tag, even though the app has
   not changed.
-- A weekly scheduled run rebuilds the latest tag on a fresh base image and
-  republishes its tags, so Apache and Alpine security fixes reach the image
-  without waiting for a Slate release.
+- Every Monday the latest tag is rebuilt on a fresh base image, tested and
+  republished under the same tags, so Apache and Debian security fixes reach
+  the image without waiting for a Slate release. Running the workflow by hand
+  does the same.
+- A pull request that touches `docker/` or `dist/` is built and tested, never
+  published.
 - GitHub creates a new container package as private, so it has to be made
   public once, in the package's settings, after the first publish.
-- The workflow publishes only from tags and the schedule, never from a pull
-  request, so a pull request never gets the token that can publish.

@@ -27,6 +27,13 @@ origin. **Read `docs/hosting.md` before any work in `docker/`.**
 - The image ships the tracked `dist/`; it does not build its own.
 - Slate must keep working on every other host. The container is one way to
   host it, never a requirement.
+- After a change there, build the image and run its checks:
+  `docker build -f docker/Dockerfile -t slate:test .` then
+  `docker/test/integration.sh slate:test`. The build runs `slate-admin`'s
+  unit tests (`go test` in `docker/admin/`).
+- A user's vault must keep its own `<Location>` block in Apache's config. One
+  regex block for every user lets a MOVE or COPY write into another user's
+  vault; `docs/hosting.md` explains why.
 
 ## Helpers
 
