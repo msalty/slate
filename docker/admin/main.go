@@ -58,6 +58,7 @@ const usage = `usage:
   slate-admin folder list
   slate-admin folder add <user> <folder>
   slate-admin folder remove <user> <folder>
+  slate-admin version
   slate-admin start     the container's entrypoint
   slate-admin health    the container's healthcheck
 
@@ -72,6 +73,9 @@ func run(env Env, args []string, stdin io.Reader, stdout io.Writer) error {
 		return start(env)
 	case "health":
 		return health()
+	case "version":
+		fmt.Fprintln(stdout, version)
+		return nil
 	case "user", "folder":
 		if err := setApacheEnv(); err != nil {
 			return err

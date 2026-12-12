@@ -8,11 +8,13 @@
 # slate-admin, built on the build machine for the target, with no emulation.
 FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS admin
 ARG TARGETOS TARGETARCH
+# The release, shown on the admin page. The docker workflow passes the tag.
+ARG SLATE_VERSION=dev
 WORKDIR /src
 COPY docker/admin/ ./
 RUN CGO_ENABLED=0 go test ./... \
  && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags="-s -w" -o /out/slate-admin .
+    go build -trimpath -ldflags="-s -w -X main.version=${SLATE_VERSION}" -o /out/slate-admin .
 
 # Debian rather than Alpine: Alpine's build of Apache 2.4.72 crashed on every
 # WebDAV COPY over an existing file, after deleting that file.

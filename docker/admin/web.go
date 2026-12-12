@@ -104,6 +104,7 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			base := w.davBase(r)
 			w.page(rw, http.StatusOK, "overview", map[string]any{
 				"O": o, "Token": tok, "Base": base, "Plain": strings.HasPrefix(base, "http:"),
+				"Server": serverStatus(w.env),
 			})
 		case "/admin/remove":
 			name := r.URL.Query().Get("name")
