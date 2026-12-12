@@ -107,6 +107,8 @@ jobs:
           pull: true
           push: true
           tags: ${{ steps.names.outputs.tags }}
+          build-args: |
+            SLATE_VERSION=${{ steps.names.outputs.version }}
           labels: |
             org.opencontainers.image.title=Slate
             org.opencontainers.image.description=Slate, with a WebDAV vault for each user

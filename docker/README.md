@@ -58,6 +58,10 @@ Removing a vault folder archives it to `/vault/.deleted/<user>.<folder>-<date>/`
 and keeps its address refused until it is added again, so a device still
 syncing it stops with an error instead of reading it as empty.
 
+The page also shows the image's version and how much space is left on the vault
+volume, and warns at the top when it is nearly full. "Open Slate" in the header
+opens the app.
+
 The same changes from a shell:
 
 ```bash
@@ -86,6 +90,10 @@ docker exec slate /opt/slate/slate-admin folder list
 
 ```bash
 docker exec slate /opt/slate/slate-admin folder remove alice Work
+```
+
+```bash
+docker exec slate /opt/slate/slate-admin version
 ```
 
 Add `--password-stdin` to `add` or `reset` to give a password rather than

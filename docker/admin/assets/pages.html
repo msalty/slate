@@ -3,6 +3,7 @@
 {{define "icon-folder"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>{{end}}
 {{define "icon-check"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>{{end}}
 {{define "icon-alert"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 7v6M12 17h.01"/></svg>{{end}}
+{{define "icon-external"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>{{end}}
 {{define "icon-users"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/></svg>{{end}}
 
 {{define "password-input"}}<span class="pw"><input name="password" type="password" minlength="12" maxlength="256" autocomplete="new-password" spellcheck="false" autocapitalize="none"{{if .}} required{{end}}><button type="button" class="btn small quiet reveal" data-reveal hidden><span>Show</span></button></span>{{end}}
@@ -20,7 +21,8 @@
 <link rel="stylesheet" href="/admin/admin.css">
 <script src="/admin/admin.js" defer></script>
 </head><body>
-<header class="bar"><a class="brand" href="/admin/">{{template "icon-logo"}}<span>Slate</span><span class="pill">Admin</span></a></header>
+<header class="bar"><a class="brand" href="/admin/">{{template "icon-logo"}}<span>Slate</span><span class="pill">Admin</span></a>
+<a class="btn small open-app" href="/" target="_blank" rel="noopener">Open Slate{{template "icon-external"}}</a></header>
 {{end}}
 
 {{define "foot"}}</main></body></html>{{end}}
@@ -35,6 +37,7 @@
 {{define "overview"}}{{template "head"}}<main>
 <h1>Vaults</h1>
 <p class="lede">Everyone syncs Slate to their own vault on this server, at <code>/dav/&lt;name&gt;/</code>.</p>
+{{if .Server.Low}}<div class="callout top">The vault volume is nearly full: {{bytes .Server.Free}} left. When it runs out, syncs fail and Slate reports the server as out of space. Free some space, or empty the archive below.</div>{{end}}
 
 <div class="stats">
 <div class="card tile"><div class="k">Users</div><div class="v">{{len .O.Users}}</div></div>
@@ -92,6 +95,13 @@
 {{end}}
 
 {{if $.Plain}}<div class="callout">This page was opened over plain HTTP, so the addresses above are too. Slate needs HTTPS to work offline, install and encrypt: give people the address your HTTPS proxy serves, with the same <code>/dav/&lt;name&gt;/</code> at the end, or set <code>SLATE_URL</code>.</div>{{end}}
+
+<div class="section-title">Server</div>
+<div class="card server">
+<div class="kv"><span class="k">Version</span><span class="v plain">{{.Server.Version}}</span><span></span></div>
+<div class="kv"><span class="k">Free space</span>{{if .Server.Err}}<span class="v plain">Could not be measured.</span>{{else}}<span class="v plain space"><span><b>{{bytes .Server.Free}}</b> free of {{bytes .Server.Total}}</span><progress class="{{if .Server.Low}}low{{end}}" max="100" value="{{.Server.UsedPct}}" aria-label="{{.Server.UsedPct}}% used">{{.Server.UsedPct}}% used</progress></span>{{end}}<span></span></div>
+<p class="hint">On the volume that holds the vaults{{with .O.Archived}}, including the archive{{end}}.</p>
+</div>
 
 {{with .O.Archived}}
 <div class="section-title">Archive</div>

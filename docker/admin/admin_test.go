@@ -675,3 +675,65 @@ func TestWebResetWithChosenPassword(t *testing.T) {
 		t.Fatalf("generated reset: %d", rec.Code)
 	}
 }
+
+// --- the Server panel ---
+
+func TestLowSpace(t *testing.T) {
+	for _, c := range []struct {
+		free, total int64
+		low         bool
+	}{
+		{100 << 30, 1000 << 30, false},
+		{40 << 30, 1000 << 30, true}, // 4%
+		{1 << 30, 10 << 30, true},    // under 2 GiB
+		{3 << 30, 10 << 30, false},
+	} {
+		if got := lowSpace(c.free, c.total); got != c.low {
+			t.Errorf("lowSpace(%d, %d) = %v", c.free, c.total, got)
+		}
+	}
+}
+
+func TestServerStatus(t *testing.T) {
+	f := newFixture(t)
+	s := serverStatus(f.env)
+	if s.Err || s.Total <= 0 || s.Free < 0 || s.Free > s.Total || s.UsedPct < 0 || s.UsedPct > 100 || s.Version != version {
+		t.Fatalf("status = %+v", s)
+	}
+	if s := serverStatus(Env{VaultDir: filepath.Join(f.env.VaultDir, "nothing here")}); !s.Err {
+		t.Fatalf("a missing volume was measured: %+v", s)
+	}
+}
+
+func TestWebServerPanelAndAppLink(t *testing.T) {
+	_, w, _ := newTestWeb(t)
+	body := get(w, "/admin/").Body.String()
+	for _, want := range []string{`href="/" target="_blank" rel="noopener">Open Slate`, "Free space", `<progress`, ">" + version + "<"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the overview lacks %s", want)
+		}
+	}
+	// The link to the app is on every page, not only the overview.
+	if !strings.Contains(get(w, "/admin/reset?name=alice").Body.String(), "Open Slate") {
+		t.Error("the reset page has no link to the app")
+	}
+}
+
+func TestCLIVersion(t *testing.T) {
+	var out bytes.Buffer
+	if err := run(Env{}, []string{"version"}, nil, &out); err != nil || strings.TrimSpace(out.String()) != version {
+		t.Fatalf("%v %q", err, out.String())
+	}
+}
+
+func TestLowSpaceWarning(t *testing.T) {
+	var b bytes.Buffer
+	data := map[string]any{"O": Overview{}, "Now": time.Now(), "Base": "https://x",
+		"Server": Server{Version: "1.2.3", Free: 1 << 30, Total: 100 << 30, UsedPct: 99, Low: true}}
+	if err := pages.ExecuteTemplate(&b, "overview", data); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "nearly full: 1.0 GiB left") || !strings.Contains(b.String(), `<progress class="low"`) {
+		t.Fatalf("no warning:\n%s", b.String())
+	}
+}

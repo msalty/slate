@@ -217,6 +217,11 @@ password file, create correctly owned folders and reload Apache without root.
   so the URL answers 403 at once, then the sign-in goes. Nothing is erased. The
   page lists archived folders and their sizes, so the space they hold stays
   visible. Removing asks for the name to be typed.
+- **Server:** the image's version and the free space on the volume that holds
+  the vaults, with a bar. Below 2 GiB or 5% free, a warning shows at the top of
+  the page. Raw logs are not shown: they stay with `docker logs`, and the access
+  log holds no WebDAV paths anyway.
+- **Open Slate:** a link in the header opens the app, at `/`, in a new tab.
 - **Every change is a POST** with a token from the page, and the `Origin` header
   must match. A browser sends Basic auth credentials on its own, so this is what
   stops another site from making changes as a signed-in admin. The page sends a
@@ -228,8 +233,10 @@ password file, create correctly owned folders and reload Apache without root.
 - **Changes cannot interleave.** Every change holds a lock, and the password
   file is replaced in one rename, so Apache never reads half of it.
 - **The same binary is a CLI:** `docker exec slate /opt/slate/slate-admin user
-  add|reset|remove|list` and `folder add|remove|list`. Run as root by
-  `docker exec`, it changes to `PUID`/`PGID` first.
+  add|reset|remove|list`, `folder add|remove|list` and `version`. Run as root
+  by `docker exec`, it changes to `PUID`/`PGID` first.
+- **The version** is set at build time: CI passes the release's version as the
+  `SLATE_VERSION` build argument, and a local build says `dev`.
 
 Not in version one: renaming a user (it changes their URL, so every device has
 to reconnect), users changing their own password, and quotas.
@@ -413,6 +420,9 @@ The admin page:
 - [x] A removed vault folder is archived, and its URL answers 403, never 404,
       also after a restart, until it is added again. So does one deleted on
       the server. A folder whose name starts the same is not affected.
+- [x] The page links to the app, shows the image's version (the same as
+      `slate-admin version`) and the free space on the vault volume. A nearly
+      full volume shows a warning (unit test).
 - [x] The page lists only the admin's vault folders, never a user's own.
 - [x] The page's own stylesheet and script are served and allowed; nothing
       inline is.

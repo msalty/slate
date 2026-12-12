@@ -81,6 +81,10 @@ PROXIED=$(curl -s --noproxy '*' "${ADMIN[@]}" -H 'Host: notes.example.com' -H 'X
   --data-urlencode "token=$TOKEN" --data-urlencode name=erin "$U/admin/add")
 expect "behind a proxy the page shows the https address" 1 "$(echo "$PROXIED" | grep -c 'https://notes.example.com/dav/erin/')"
 expect "over plain HTTP it says so" 1 "$(curl -s --noproxy '*' "${ADMIN[@]}" -H "Origin: $U" --data-urlencode "token=$TOKEN" --data-urlencode name=frank "$U/admin/add" | grep -c 'opened over plain HTTP')"
+PAGE=$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/")
+expect "the admin page links to the app" 1 "$(echo "$PAGE" | grep -c 'href="/" target="_blank" rel="noopener">Open Slate')"
+expect "and shows the free space on the vault volume" 1 "$(echo "$PAGE" | grep -c '<b>[0-9.]* [KMGT]\?i\?B</b> free of')"
+expect "and the image's version" "$(docker exec slate-it-main /opt/slate/slate-admin version)" "$(echo "$PAGE" | tr -d '\n' | grep -o 'Version</span><span class="v plain">[^<]*' | sed 's/.*>//')"
 expect "a user's password does not open /admin/" 401 "$(code -u "alice:$PW_ALICE" "$U/admin/")"
 A=(-u "alice:$PW_ALICE")
 B=(-u "bob:$PW_BOB")
