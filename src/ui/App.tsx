@@ -70,6 +70,7 @@ import {
   visibleNotes,
 } from './state'
 import { Toaster } from './Toast'
+import { InstallBanner } from './InstallBanner'
 import { installMirror, resumePopouts } from './popout'
 import {
   closeDrawer,
@@ -654,6 +655,12 @@ export function App() {
           </button>
         </div>
       )}
+
+      {/*
+       * Asking to install waits its turn behind the two banners above, which
+       * are about notes, and stays off a note being written on a phone.
+       */}
+      {conflicts.length === 0 && failures.length === 0 && !editorOverlay && <InstallBanner />}
 
       {mode !== 'compact' && !zen && <StatusBar />}
       <CommandPalette />

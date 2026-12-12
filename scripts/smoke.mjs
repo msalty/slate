@@ -337,6 +337,32 @@ try {
   check('the viewport opts into the whole screen', /viewport-fit=cover/.test(head.viewport), head.viewport)
   check('the iOS status bar style is default', head.statusBar === 'default', head.statusBar)
 
+  /* ---- asking to install ---------------------------------------------------
+   * Headless Chromium never fires `beforeinstallprompt` itself, so a stand-in
+   * is dispatched: the banner must wait for it, take over the browser's own
+   * prompt, and go away for good on "Not now". The reload at the end leaves
+   * the rest of the suite with no banner and no install button in Settings.
+   */
+  check('no install banner before the browser offers one', (await page.locator('.install-banner').count()) === 0)
+  const offered = await page.evaluate(() => {
+    const e = new Event('beforeinstallprompt', { cancelable: true })
+    e.prompt = async () => {}
+    e.userChoice = Promise.resolve({ outcome: 'dismissed' })
+    window.dispatchEvent(e)
+    return e.defaultPrevented
+  })
+  await page.waitForSelector('.install-banner', { timeout: 3000 }).catch(() => {})
+  check('the install banner appears once the browser offers it', (await page.locator('.install-banner button', { hasText: 'Install' }).count()) === 1)
+  check('and holds back the browser’s own install bar', offered)
+  await page.click('.install-banner >> text=Not now')
+  check('Not now puts it away', (await page.locator('.install-banner').count()) === 0)
+  check(
+    'for a month, on this device',
+    await page.evaluate(() => Number(localStorage.getItem('slate.install.dismissed')) > Date.now() - 60_000),
+  )
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.waitForSelector('.shell', { timeout: 10_000 })
+
   /* ---- create a note ------------------------------------------------ */
   await page.click('[title^="New note"]')
   await page.waitForSelector('.cm-editor')

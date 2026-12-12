@@ -20,7 +20,7 @@ npm run dev            # http://localhost:5173
 npm run build          # typecheck + production build into dist/
 npm run preview        # serve the production build
 npm test               # 1757 unit, two-device sync and folder round-trip tests
-node scripts/smoke.mjs # 896-check browser smoke test against dist/
+node scripts/smoke.mjs # 901-check browser smoke test against dist/
 node scripts/encryption-smoke.mjs # encryption, end to end, in the browser
 ```
 
@@ -2570,6 +2570,21 @@ Android Chrome: menu → Install app. iOS Safari: Share → Add to Home Screen �
 this is the only way to install on iOS, and it is what gets you offline support
 and a real app icon there.
 
+**Slate asks, once.** A banner offers to install when the browser can. In
+Chrome, Edge and the other Chromium browsers it appears only once the browser
+fires its install event, and its button opens the browser's own install dialog.
+Safari has no such event, so on an iPhone or iPad, and in Safari 17 or later on
+a Mac, the banner says where the menu item is instead. That one matters most:
+Safari deletes what a site stores, notes included, after seven days of use
+without a visit to it, and the Home Screen app keeps its own storage, outside
+that rule. The installed app starts empty, though, because it does not share
+Safari's storage. So the Safari banner also says to connect the app to the same
+sync server, or, when this tab's notes are not synced anywhere, to set up sync
+first. "Not now" puts the banner away for 30 days on that device.
+Settings › About keeps the same offer, and an installed app shows neither. The
+banner never covers a conflict or sync-failure banner, or a note open for
+editing on a phone.
+
 **Two lines in `index.html` are load-bearing on iOS**, and both fail the same
 way: the installed app stops reaching the bottom of the screen, leaving a band
 of dead space below it that no CSS can fill, because the page is never handed
@@ -3195,7 +3210,7 @@ and that is a better argument for the rail than the outline ever was.
 
 ```bash
 npm test                # 1757 unit + two-device sync + folder round-trip tests
-node scripts/smoke.mjs  # 896 checks in headless Chromium against dist/
+node scripts/smoke.mjs  # 901 checks in headless Chromium against dist/
 node scripts/encryption-smoke.mjs  # encryption, end to end, from an empty vault
 node scripts/shots.mjs  # regenerate screenshots/
 ```

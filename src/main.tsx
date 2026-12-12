@@ -17,6 +17,7 @@ import { popoutRequest } from './ui/popout'
 import { initVault, applySharedSettingsSafe } from './app/boot'
 import { sweepProvisional } from './core/provisional'
 import { apply as applyUpdate, setPluginUpdater, updateReady } from './app/update'
+import { watchInstall } from './app/install'
 import './styles/app.css'
 
 const root = document.getElementById('app')!
@@ -28,6 +29,12 @@ const root = document.getElementById('app')!
  * same IndexedDB, so the window opens as fast as the app does.
  */
 const popout = popoutRequest()
+
+/*
+ * Before anything awaits: Chromium's install event can fire as soon as the
+ * service worker is in place, and one that fires unheard is gone.
+ */
+watchInstall()
 
 async function main() {
   try {

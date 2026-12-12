@@ -16,6 +16,7 @@ import { buildAdapter, connectBackend } from '../app/backend'
 import { currentAdapter, status, sync } from '../core/sync'
 import { requestPersistence, storageEstimate } from '../core/db'
 import { listAll } from '../core/vault'
+import { InstallRow } from './InstallBanner'
 import { formatBytes } from '../core/util'
 import { notify, settingsOpen, settingsTab } from './state'
 import { apply, BUILD_ID, check, reinstall, updateReady } from '../app/update'
@@ -1077,6 +1078,8 @@ export function Settings() {
               >
                 Request persistent storage
               </button>
+
+              <InstallRow />
 
               <UpdatePanel />
 
