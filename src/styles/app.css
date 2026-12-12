@@ -3596,6 +3596,39 @@ button.property-kind:hover {
   flex: 0 0 auto;
 }
 
+/* Asking to install: the conflict banner's bar, with room for a button. */
+.install-icon {
+  flex: none;
+  color: var(--accent);
+}
+.install-text {
+  flex: 1;
+  line-height: 1.5;
+}
+.install-glyph {
+  vertical-align: -2px;
+  color: var(--accent);
+}
+.install-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.install-go {
+  padding: 4px 12px;
+  font-size: 12.5px;
+}
+/* In Settings › About, beside "Request persistent storage". */
+.install-row {
+  margin: 14px 0 0 8px;
+}
+p.install-row {
+  margin: 12px 0 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation-duration: 0.01ms !important;
@@ -3878,6 +3911,26 @@ button.property-kind:hover {
     bottom: calc(var(--nav-clear) + 10px);
     z-index: 25;
     border-top: 1px solid var(--border);
+  }
+  .install-banner {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    padding: 12px 14px;
+    font-size: 13.5px;
+  }
+  .install-icon {
+    margin-top: 2px;
+  }
+  .install-text {
+    flex: 1 1 calc(100% - 30px);
+  }
+  .install-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .install-actions .status-btn {
+    font-size: 13px;
+    padding: 8px 12px;
   }
   /*
    * Linked mentions, thumb-sized. The presentation is the phone's too — the

@@ -243,6 +243,22 @@ export const IconWarn = (p: P) => (
   </Svg>
 )
 
+/** iOS's Share button, drawn as iOS draws it, so the banner can point at it. */
+export const IconShare = (p: P) => (
+  <Svg {...p}>
+    <path d="M8.5 9H7a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1.5" />
+    <path d="M12 14V3M8.5 6.5 12 3l3.5 3.5" />
+  </Svg>
+)
+
+/** An arrow into a tray: installing. */
+export const IconInstall = (p: P) => (
+  <Svg {...p}>
+    <rect x="3" y="4" width="18" height="14" rx="2.5" />
+    <path d="M12 7.5v6M9.2 11 12 13.8 14.8 11M8 21h8" />
+  </Svg>
+)
+
 export const IconPlus = (p: P) => (
   <Svg {...p}>
     <path d="M12 5v14M5 12h14" />
