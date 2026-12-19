@@ -15,7 +15,7 @@
  */
 
 import { EditorView } from '@codemirror/view'
-import { requestOpenLink, requestProperties, requestUri } from './context'
+import { noteContext, requestOpenLink, requestProperties, requestUri } from './context'
 
 /**
  * Everything in a note that is worth a tap. Plain anchors are in the list
@@ -51,7 +51,12 @@ export function followLink(
 ): boolean {
   const wiki = el.dataset.wikilink
   if (wiki !== undefined) {
-    requestOpenLink(wiki, el.dataset.exists === '1', el.dataset.anchor || undefined)
+    requestOpenLink(
+      wiki,
+      el.dataset.exists === '1',
+      el.dataset.anchor || undefined,
+      view.state.facet(noteContext).path || undefined,
+    )
     return true
   }
   const tag = el.dataset.tag

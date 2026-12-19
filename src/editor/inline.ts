@@ -13,7 +13,7 @@
  * with note content anywhere in here.
  */
 
-import { attachmentUrl, resolveEmbed, resolveLink } from '../core/vault'
+import { attachmentUrl, resolveEmbed, resolveLinkFrom } from '../core/vault'
 import { resolveVars, varText, type FrontmatterValue } from '../core/markdown'
 import { decodeLinkPath, mediaClass } from '../core/util'
 import { WIKI_INNER, splitWikiInner, unescapeWiki } from '../core/wikilink'
@@ -89,7 +89,7 @@ const RULES: Array<{
         el.textContent = m[0]
         return el
       }
-      const resolved = target ? resolveLink(target) : ctx.notePath
+      const resolved = target ? resolveLinkFrom(target, ctx.notePath) : ctx.notePath
       el.className = resolved ? 'cm-wikilink' : 'cm-wikilink cm-wikilink-broken'
       el.dataset.wikilink = target
       if (anchor) el.dataset.anchor = anchor

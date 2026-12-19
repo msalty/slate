@@ -24,14 +24,16 @@ export const noteContext = Facet.define<NoteContext, NoteContext>({
 export const activeEditor = signal<EditorView | null>(null)
 
 /**
- * Ask the shell to open a note by wikilink target.
+ * Ask the shell to follow a wikilink: open the note it names, or show the file.
  *
  * `anchor` is the `#Heading` half of `[[Note#Heading]]`, which the shell
  * resolves against that note's own headings — the editor cannot, because the
- * note being asked for is usually not the one it is holding.
+ * note being asked for is usually not the one it is holding. `from` is the note
+ * the link is written in, which a link to a file is resolved relative to, the
+ * same as an embed.
  */
-export function requestOpenLink(target: string, exists: boolean, anchor?: string) {
-  dispatchEvent(new CustomEvent('slate:open-link', { detail: { target, exists, anchor } }))
+export function requestOpenLink(target: string, exists: boolean, anchor?: string, from?: string) {
+  dispatchEvent(new CustomEvent('slate:open-link', { detail: { target, exists, anchor, from } }))
 }
 
 /** Ask the shell to open the lightbox for a vault file. */
