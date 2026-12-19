@@ -109,6 +109,19 @@ const RULES: Array<{
     // Balanced parentheses are part of the address — see `MD_URL`.
     re: new RegExp(String.raw`^\[([^\]\n]*)\]\(\s*(${MD_URL})\s*\)`),
     build: (m, ctx) => {
+      // `(#the-section)` is a heading in this note, followed the way
+      // `[[#The section]]` is rather than handed to the browser.
+      if (m[2].startsWith('#') && m[2].length > 1) {
+        const anchor = decodeLinkPath(m[2].slice(1))
+        const el = document.createElement('span')
+        el.className = 'cm-uri'
+        el.dataset.wikilink = ''
+        el.dataset.anchor = anchor
+        el.dataset.exists = '1'
+        el.title = `${anchor} — in this note`
+        appendInline(el, m[1], { notePath: '' })
+        return el
+      }
       const el = document.createElement('a')
       // A `$(case)` in the address resolves like one in a sentence: a link is
       // followed rather than read, so a token left in it goes nowhere.
@@ -172,7 +185,8 @@ const RULES: Array<{
     },
   },
   {
-    re: /^#([A-Za-z0-9_][A-Za-z0-9/_-]*)/,
+    // Not a bare number — `#1`, `#21234234` — see `isTagName`.
+    re: /^#(?=[A-Za-z0-9/_-]*[A-Za-z])([A-Za-z0-9_][A-Za-z0-9/_-]*)/,
     build: (m) => {
       const el = document.createElement('span')
       el.className = 'cm-tag'

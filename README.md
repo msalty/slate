@@ -762,6 +762,14 @@ nothing, so deleting one never touches a note. Rules also understand
 `folder:Work` and `has:tasks`, tags match hierarchically (`#work` catches
 `#work/active`), and two terms side by side mean AND.
 
+**A tag has a letter in it.** `#1 First topic`, `Invoice #21234234` and
+`PO #2024-0012` are numbers, and scanned documents and pasted text are full of
+them, so none of those is a tag. `#q3`, `#2026-taxes` and `#y2026` are. The
+address of a markdown link to a heading, `[the steps](#install-and-run)`, is a
+link and not a tag either. That rule is the one social hashtags have always
+used. It does mean a tag that was only digits, `#2026`, stops being one: rename
+it to `#y2026` and any Tag Folder that used it.
+
 **A Tag Folder can gather tasks instead of notes.** Same folder, same rule
 language, one switch — *Gathers: Notes / Tasks* — because a second tree beside
 the first would have meant learning "a saved rule" twice.
@@ -1875,6 +1883,13 @@ it is written in, and moves within it rather than opening anything. Brackets
 round nothing at all (`[[]]`, `[[|alias]]`) name neither a note nor a place in
 one, and stay the inert text they always were.
 
+A markdown link to a heading goes there too: `[the steps](#install-and-run)`
+moves within the note the way `[[#Install and run]]` does. The anchor can be
+the heading's words (`#Install%20and%20run`, the way Obsidian writes it) or the
+slug GitHub gives it (`#install-and-run`, lower case, punctuation dropped,
+spaces as hyphens), which is how every README and most markdown from elsewhere
+links its headings.
+
 Folders inside those sections keep their own shape. A folder is unfolded
 because you unfolded it, so unfolding a section — or a folder — never unfolds
 everything beneath it, and folding one and opening it again brings back exactly
@@ -2815,7 +2830,8 @@ src/
 │  ├─ merge.ts        three-way merge (diff3), and the two-way diff a rewrite
 │  │                  is shown as
 │  ├─ rebase.ts       folding a synced change into the buffer being typed in
-│  ├─ markdown.ts     frontmatter, links, tags, tasks, due dates, headings —
+│  ├─ markdown.ts     frontmatter, links, tags (with a letter, and never a
+│  │                  link's `(#anchor)`), tasks, due dates, headings —
 │  │                  and the three things that look like a heading and are
 │  │                  not: a `#tag`, a `#` in a code fence, a YAML comment
 │  ├─ properties.ts   the same frontmatter as an ordered, editable list
