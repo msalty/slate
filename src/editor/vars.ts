@@ -32,6 +32,7 @@ import {
   varText,
   type FrontmatterValue,
 } from '../core/markdown'
+import { previewMode } from './previewMode'
 
 /**
  * Line numbers of a leading `---` block, fences included.
@@ -55,6 +56,23 @@ export function frontmatterLines(state: EditorState): number[] {
 /** Where the frontmatter block ends, or -1 when the note has none. */
 export function frontmatterEnd(state: EditorState, lines = frontmatterLines(state)): number {
   return lines.length ? state.doc.line(lines[lines.length - 1]).to : -1
+}
+
+/**
+ * Where the body begins under the frontmatter rich text is hiding, or -1.
+ *
+ * The same condition the block is hidden on (see `frontmatterField`): a note
+ * that is nothing *but* frontmatter shows it, because hiding every line would
+ * leave nowhere to put a caret. Everything above this position is somewhere
+ * the caret may not stand and no key may reach (see `frontmatterGuard`).
+ */
+export function bodyStart(state: EditorState): number {
+  if (state.facet(previewMode) !== 'rich') return -1
+  const lines = frontmatterLines(state)
+  if (!lines.length) return -1
+  const last = lines[lines.length - 1]
+  if (last >= state.doc.lines) return -1
+  return state.doc.line(last + 1).from
 }
 
 /*

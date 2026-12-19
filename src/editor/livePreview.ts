@@ -29,7 +29,6 @@
 import { syntaxTree } from '@codemirror/language'
 import {
   type EditorState,
-  Facet,
   type Range,
   RangeSet,
   StateEffect,
@@ -66,12 +65,8 @@ import { escapePositions, splitWikiInner, unescapeWiki } from '../core/wikilink'
 import { revision } from '../core/vault'
 import { revealChanged, secretDecoration, secretToken } from './secrets'
 
-/** Which of the two rendering modes the preview extensions are running in. */
-export type PreviewMode = 'live' | 'rich'
-
-export const previewMode = Facet.define<PreviewMode, PreviewMode>({
-  combine: (values) => values[0] ?? 'live',
-})
+import { previewMode } from './previewMode'
+export { previewMode, type PreviewMode } from './previewMode'
 
 const hidden = Decoration.replace({})
 const underlined = Decoration.mark({ class: 'cm-underline' })

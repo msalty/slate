@@ -19,7 +19,7 @@ import { startCompletion } from '@codemirror/autocomplete'
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import type { SyntaxNode } from '@lezer/common'
 import { bareUriAt, linkAt } from './links'
-import { tableAt, type Align } from './table'
+import { highlightsAt, tableAt, type Align, type TableHighlights } from './table'
 import { parseCallout } from './callout'
 
 /** Paragraph styles, named as Apple Notes names them. */
@@ -693,7 +693,14 @@ export interface FormatSnapshot {
    */
   hasSelection: boolean
   /** Where in a table the caret is, so the table controls know what to act on. */
-  table: { row: number; col: number; rows: number; cols: number; align: Align } | null
+  table: {
+    row: number
+    col: number
+    rows: number
+    cols: number
+    align: Align
+    highlighted: TableHighlights
+  } | null
 }
 
 const NO_MARKS: Record<InlineMark, boolean> = {
@@ -751,6 +758,7 @@ export function inspect(state: EditorState): FormatSnapshot {
           rows: t.model.rows.length,
           cols: t.model.align.length,
           align: t.model.align[t.col] ?? '',
+          highlighted: highlightsAt(t.model, t.row, t.col),
         }
       : null,
   }

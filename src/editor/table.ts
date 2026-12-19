@@ -245,6 +245,155 @@ export function cellSource(text: string): string {
   return text.replace(/\s*\n+\s*/g, ' ').replace(/\|/g, '\\|').trim()
 }
 
+/* ------------------------------------------------------------- highlight */
+
+/**
+ * A highlighted cell is a cell whose whole text is one `==…==` span.
+ *
+ * The same highlight the formatting bar writes everywhere else, so nothing new
+ * goes into the file: any renderer that knows `==` shows the words
+ * highlighted, every other one shows the cell's text with its markers, and in
+ * Slate the whole cell is filled. GFM has no cell colour of its own, and a
+ * colour that lived only in the app would be a promise the file could not keep.
+ *
+ * The opening rule is the inline renderer's (editor/inline.ts), applied from
+ * the start of the cell, so "is this cell highlighted" and "does this cell draw
+ * highlighted" can never disagree: `==a== and ==b==` is two highlighted words
+ * in an ordinary cell, not a highlighted cell.
+ */
+const CELL_HIGHLIGHT = /^==([^\s][\s\S]*?)==/
+
+/**
+ * The text with every highlight span inside it unwrapped. Inline code is
+ * stepped over whole, since `==` inside backticks is the sample, not markup.
+ */
+function stripHighlights(s: string): string {
+  let out = ''
+  for (let i = 0; i < s.length; ) {
+    const rest = s.slice(i)
+    const code = rest[0] === '`'
+    const m = code
+      ? /^(`+)[\s\S]*?\1(?!`)/.exec(rest)
+      : rest.startsWith('==')
+        ? CELL_HIGHLIGHT.exec(rest)
+        : null
+    if (m) {
+      out += code ? m[0] : m[1]
+      i += m[0].length
+    } else {
+      out += s[i]
+      i++
+    }
+  }
+  return out
+}
+
+/** The cell's text without its highlight, when the whole cell is highlighted. */
+export function highlightedInner(stored: string): string | undefined {
+  const t = stored.trim()
+  const m = CELL_HIGHLIGHT.exec(t)
+  return m && m[0].length === t.length ? m[1] : undefined
+}
+
+export function isHighlighted(stored: string): boolean {
+  return highlightedInner(stored) !== undefined
+}
+
+/**
+ * Put a cell's highlight on or take it off.
+ *
+ * On: any highlight already inside the text comes off first, since a span
+ * inside a span is not markdown anyone renders — `==a ==b== c==` would close
+ * on the first `==` it met. An empty cell is left empty: `====` is not a
+ * highlight in any renderer, so there is nothing honest to write there.
+ */
+export function setHighlight(stored: string, on: boolean): string {
+  const t = stored.trim()
+  const inner = highlightedInner(t)
+  if (!on) return inner ?? t
+  if (inner !== undefined) return t
+  const plain = stripHighlights(t).trim()
+  return plain ? `==${plain}==` : ''
+}
+
+/**
+ * The stored form of a cell that was just typed into.
+ *
+ * A highlighted cell is edited without its `==`, so the markers do not appear
+ * under the caret in a mode that never shows markup; the highlight belongs to
+ * the cell, and goes back round whatever it now says.
+ */
+export function editedCell(stored: string, typed: string): string {
+  const next = cellSource(typed)
+  return isHighlighted(stored) ? setHighlight(next, true) : next
+}
+
+/** What a highlight command acts on: one cell, its row, or its column. */
+export type HighlightScope = 'cell' | 'row' | 'col'
+
+/** The coordinates of every cell in a scope. */
+function scopeCells(
+  t: TableModel,
+  scope: HighlightScope,
+  row: number,
+  col: number,
+): Array<[number, number]> {
+  if (scope === 'cell') return [[row, col]]
+  if (scope === 'row') return t.align.map((_, c) => [row, c])
+  return t.rows.map((_, r) => [r, col])
+}
+
+/**
+ * Whether a scope counts as highlighted: every cell in it that has anything in
+ * it is. Empty cells are not asked, because they cannot be — a row with one
+ * blank cell in it is still a highlighted row.
+ */
+export function scopeHighlighted(
+  t: TableModel,
+  scope: HighlightScope,
+  row: number,
+  col: number,
+): boolean {
+  const filled = scopeCells(t, scope, row, col).filter(([r, c]) => (t.rows[r]?.[c] ?? '').trim())
+  return filled.length > 0 && filled.every(([r, c]) => isHighlighted(t.rows[r][c]))
+}
+
+/** Which of a cell, its row and its column are highlighted, for the menus. */
+export interface TableHighlights {
+  cell: boolean
+  row: boolean
+  col: boolean
+}
+
+export function highlightsAt(t: TableModel, row: number, col: number): TableHighlights {
+  return {
+    cell: scopeHighlighted(t, 'cell', row, col),
+    row: scopeHighlighted(t, 'row', row, col),
+    col: scopeHighlighted(t, 'col', row, col),
+  }
+}
+
+/**
+ * Highlight a cell, row or column — or, when it already is, take it off.
+ *
+ * A toggle rather than two commands, the way the formatting bar's Highlight
+ * button is one: a partly highlighted row is highlighted the rest of the way,
+ * and a second press clears it.
+ */
+export function toggleHighlight(
+  t: TableModel,
+  scope: HighlightScope,
+  row: number,
+  col: number,
+): TableModel {
+  const on = !scopeHighlighted(t, scope, row, col)
+  const rows = t.rows.map((r) => [...r])
+  for (const [r, c] of scopeCells(t, scope, row, col)) {
+    if (rows[r] && c < rows[r].length) rows[r][c] = setHighlight(rows[r][c], on)
+  }
+  return { ...t, rows }
+}
+
 /** A fresh table, sized in *body* rows — the header is always there. */
 export function blankTable(columns = 3, bodyRows = 2): TableModel {
   return {
@@ -475,12 +624,14 @@ export const tableContext = computed(() => {
   const m = parseTable(c.source)
   if (!m) return null
   const col = Math.min(c.col, m.align.length - 1)
+  const row = Math.min(c.row, m.rows.length - 1)
   return {
-    row: Math.min(c.row, m.rows.length - 1),
+    row,
     col,
     rows: m.rows.length,
     cols: m.align.length,
     align: m.align[col] ?? '',
+    highlighted: highlightsAt(m, row, col),
   }
 })
 
@@ -510,6 +661,9 @@ export type TableOp =
   | 'align-left'
   | 'align-center'
   | 'align-right'
+  | 'highlight-cell'
+  | 'highlight-row'
+  | 'highlight-col'
   | 'delete'
 
 /** The alignment an `align-*` op asks for. Undefined for every other op. */
@@ -543,6 +697,12 @@ function applied(t: TableModel, op: TableOp, row: number, col: number): TableMod
       return moveColumn(t, col, col - 1)
     case 'col-move-right':
       return moveColumn(t, col, col + 1)
+    case 'highlight-cell':
+      return toggleHighlight(t, 'cell', row, col)
+    case 'highlight-row':
+      return toggleHighlight(t, 'row', row, col)
+    case 'highlight-col':
+      return toggleHighlight(t, 'col', row, col)
     default:
       return t
   }
@@ -588,7 +748,9 @@ export function currentTable(view: EditorView): TableCursor | undefined {
     const r = Number(active.dataset.row)
     const c = Number(active.dataset.col)
     if (r === cur.row && c === cur.col && cur.model.rows[r]) {
-      cur.model.rows[r][c] = cellSource(active.textContent ?? '')
+      // A highlighted cell is typed into without its `==`; the highlight is
+      // the cell's, and goes back round what it now says.
+      cur.model.rows[r][c] = editedCell(cur.model.rows[r][c], active.textContent ?? '')
     }
   }
   return cur
@@ -646,6 +808,10 @@ export function applyTableOp(
       'align-left': [cur.row, cur.col],
       'align-center': [cur.row, cur.col],
       'align-right': [cur.row, cur.col],
+      // Nor does highlighting: the fill is put on what you are looking at.
+      'highlight-cell': [cur.row, cur.col],
+      'highlight-row': [cur.row, cur.col],
+      'highlight-col': [cur.row, cur.col],
     }
     const row = Math.min(at[op][0], rows - 1)
     const col = Math.min(at[op][1], cols - 1)

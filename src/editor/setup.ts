@@ -72,6 +72,7 @@ import {
   backspaceInRichText,
   caretOutOfPrefixes,
   deleteInRichText,
+  frontmatterGuard,
   fixEnterPosition,
   hiddenHeadAtoms,
   typeIntoText,
@@ -322,6 +323,11 @@ export function previewExtensions(mode: EditorMode): Extension {
          */
         hiddenHeadAtoms,
         caretOutOfPrefixes,
+        /*
+         * The frontmatter is hidden here, so the page starts under it: no
+         * caret above the body and no key that reaches into the block.
+         */
+        frontmatterGuard,
         /*
          * What is copied out of rich text is what rich text shows: a
          * `$(property)` in the selection lands on the clipboard as its value.

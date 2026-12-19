@@ -155,25 +155,25 @@ describe('a shared file that has not arrived yet', () => {
     const { s, v } = await fresh()
     expect(await s.applySharedSettings()).toBe(false)
 
-    await v.writeBackstage('config.json', { editorMode: 'rich' })
+    await v.writeBackstage('config.json', { editorMode: 'live' })
     expect(await s.applySharedSettings()).toBe(true)
-    expect(s.settings.value.editorMode).toBe('rich')
+    expect(s.settings.value.editorMode).toBe('live')
   })
 
   it('is read again after the first sync finishes, without a reload', async () => {
     const { s, v, boot, sync } = await freshBoot()
     s.update({ backend: 'webdav' })
-    expect(s.settings.value.editorMode).toBe('live')
+    expect(s.settings.value.editorMode).toBe('rich')
 
     // Boot with nothing to read: the device keeps its own defaults and arms.
     await boot.applySharedSettingsSafe()
-    expect(s.settings.value.editorMode).toBe('live')
+    expect(s.settings.value.editorMode).toBe('rich')
 
     // The first run brings the file down and reports a time.
-    await v.writeBackstage('config.json', { editorMode: 'rich' })
+    await v.writeBackstage('config.json', { editorMode: 'live' })
     sync.status.value = { ...sync.status.value, lastSyncAt: Date.now() }
 
-    await vi.waitFor(() => expect(s.settings.value.editorMode).toBe('rich'))
+    await vi.waitFor(() => expect(s.settings.value.editorMode).toBe('live'))
   })
 
   it('does not undo a preference changed while it was waiting', async () => {
@@ -183,7 +183,7 @@ describe('a shared file that has not arrived yet', () => {
 
     // Set on this device before the file landed; the file disagrees.
     s.update({ editorMode: 'source' })
-    await v.writeBackstage('config.json', { editorMode: 'rich', sortBy: 'title' })
+    await v.writeBackstage('config.json', { editorMode: 'live', sortBy: 'title' })
     sync.status.value = { ...sync.status.value, lastSyncAt: Date.now() }
 
     // The rest of the file is adopted, and the key this device set is kept.
@@ -203,12 +203,12 @@ describe('a shared file that has not arrived yet', () => {
      */
     s.updateFolder({ enabled: true })
     await boot.applySharedSettingsSafe()
-    expect(s.settings.value.editorMode).toBe('live')
+    expect(s.settings.value.editorMode).toBe('rich')
 
-    await v.writeBackstage('config.json', { editorMode: 'rich' })
+    await v.writeBackstage('config.json', { editorMode: 'live' })
     folder.folderStatus.value = { ...folder.folderStatus.value, lastSyncAt: Date.now() }
 
-    await vi.waitFor(() => expect(s.settings.value.editorMode).toBe('rich'))
+    await vi.waitFor(() => expect(s.settings.value.editorMode).toBe('live'))
   })
 
   it('waits for nothing on a vault with no backend and no folder', async () => {
@@ -219,10 +219,10 @@ describe('a shared file that has not arrived yet', () => {
     // should be listening — a file appearing by other means is not a reason to
     // re-read, and a subscription waiting on a run that cannot happen is one
     // that never ends.
-    await v.writeBackstage('config.json', { editorMode: 'rich' })
+    await v.writeBackstage('config.json', { editorMode: 'live' })
     sync.status.value = { ...sync.status.value, lastSyncAt: Date.now() }
     await new Promise((r) => setTimeout(r, 30))
-    expect(s.settings.value.editorMode).toBe('live')
+    expect(s.settings.value.editorMode).toBe('rich')
   })
 })
 

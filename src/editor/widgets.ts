@@ -15,16 +15,18 @@ import { ICONS, withCalloutFold } from './callout'
 import { renderInline } from './inline'
 import { basename, dueLabel, dueTone, formatBytes, mediaClass, startOfDay } from '../core/util'
 import { resolveVars, type FrontmatterValue } from '../core/markdown'
-import { frontmatterOf } from './vars'
+import { bodyStart, frontmatterOf } from './vars'
 import { MD_URL } from './links'
 import { familyIconSvg, fileIconSvg, fileTypeLabel } from '../core/filetypes'
 import { pdfAsset, pdfLibrary } from '../core/pdfjs'
 import { requestDueMenu, requestLightbox } from './context'
 import { wireLinkTaps } from './linkClicks'
 import {
-  cellSource,
+  applyTableOp,
   cellText,
+  editedCell,
   focusedCell,
+  highlightedInner,
   insertRow,
   isDelimiterRow,
   parseTable,
@@ -181,6 +183,9 @@ export function calloutBody(
  * hidden, or the header, where a caret hands back the raw `[!warning]` and
  * takes the chevron with it — folding would dissolve the control that asked
  * for it. The caller stops editing the note instead. See the chevron.
+ *
+ * Frontmatter rich text is hiding counts as nothing above: its closing fence is
+ * a line nobody can see, and the caret is not allowed to stand there.
  */
 export function caretOutsideCallout(
   state: EditorState,
@@ -189,7 +194,8 @@ export function caretOutsideCallout(
 ): number | undefined {
   const last = state.doc.lineAt(bodyTo)
   if (last.number < state.doc.lines) return state.doc.line(last.number + 1).from
-  if (header.number > 1) return state.doc.line(header.number - 1).to
+  if (header.number > 1 && header.from !== bodyStart(state))
+    return state.doc.line(header.number - 1).to
   return undefined
 }
 
@@ -787,8 +793,16 @@ export class TableWidget extends WidgetType {
         cell.className = 'cm-table-cell'
         cell.dataset.row = String(r)
         cell.dataset.col = String(c)
-        if (stored)
-          cell.appendChild(renderInline(cellText(stored), this.notePath, this.vars, this.typeable))
+        /*
+         * A cell that is one highlight from end to end is a highlighted cell:
+         * the fill goes on the cell, and what is drawn inside is its words,
+         * rather than a tinted run of text inside a tinted box.
+         */
+        const lit = highlightedInner(stored)
+        if (lit !== undefined) cell.classList.add('cm-cell-highlight')
+        const shown = lit ?? stored
+        if (shown)
+          cell.appendChild(renderInline(cellText(shown), this.notePath, this.vars, this.typeable))
         if (model.align[c]) cell.style.textAlign = model.align[c]
         if (this.typeable) this.wireCell(view, cell, r, c, stored)
         tr.appendChild(cell)
@@ -864,7 +878,12 @@ export class TableWidget extends WidgetType {
    * was aimed instead of at the end of the text.
    */
   private wireCell(view: EditorView, cell: HTMLElement, row: number, col: number, stored: string) {
-    const raw = cellText(stored)
+    /*
+     * A highlighted cell is typed into without its `==`. The highlight belongs
+     * to the cell — it stays filled while you type — and goes back round
+     * whatever the cell says when it is written (see `editedCell`).
+     */
+    const raw = cellText(highlightedInner(stored) ?? stored)
     cell.setAttribute('contenteditable', PLAINTEXT_ONLY ? 'plaintext-only' : 'true')
     cell.setAttribute('role', 'textbox')
 
@@ -932,6 +951,12 @@ export class TableWidget extends WidgetType {
         sel?.addRange(range)
         return
       }
+      // The formatting bar's highlight shortcut, which in a cell fills the cell.
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'h') {
+        e.preventDefault()
+        applyTableOp(view, 'highlight-cell')
+        return
+      }
       if (e.key === 'Escape') {
         e.preventDefault()
         cell.textContent = raw
@@ -976,7 +1001,7 @@ export class TableWidget extends WidgetType {
     const text = cell.textContent ?? ''
     const model = parseTable(this.source)
     if (!model) return
-    model.rows[row][col] = cellSource(text)
+    model.rows[row][col] = editedCell(model.rows[row][col], text)
     const grown = addRow ? insertRow(model, model.rows.length) : model
     const row2 = Math.min(nextRow, grown.rows.length - 1)
     const col2 = Math.min(nextCol, grown.align.length - 1)
@@ -997,7 +1022,7 @@ export class TableWidget extends WidgetType {
   private commit(view: EditorView, row: number, col: number, text: string): boolean {
     const model = parseTable(this.source)
     if (!model) return false
-    const next = cellSource(text)
+    const next = editedCell(model.rows[row]?.[col] ?? '', text)
     if ((model.rows[row]?.[col] ?? '') === next) return false
     model.rows[row][col] = next
     return this.write(view, model)

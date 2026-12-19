@@ -29,7 +29,7 @@ import {
   formatSnapshot,
 } from '../editor/format'
 import type { EditorView } from '@codemirror/view'
-import { insertTable, tableContext } from '../editor/table'
+import { applyTableOp, insertTable, tableContext } from '../editor/table'
 import { editLinkAtCaret } from './linkActions'
 import { openMenu, type MenuItem } from './Menu'
 import { openTableMenu } from './tableMenu'
@@ -125,6 +125,24 @@ export function FormatBar({ getView, variant }: FormatBarProps) {
     if (variant === 'bar' || !view.dom.contains(view.dom.ownerDocument.activeElement)) view.focus()
   }
 
+  /*
+   * Highlight, in a table cell, fills the cell.
+   *
+   * The cell is its own editing host, so the editor's selection is nowhere
+   * near it and the ordinary command would highlight whatever text the caret
+   * was last parked on. And focus is left where it is rather than handed to
+   * the note, which would take it out of the cell: on the bar, and on the
+   * phone's row while the keyboard is up, the cell keeps it; with the keyboard
+   * down the cell stays marked, as it does for every other table edit.
+   */
+  const cell = tableContext.value
+  const highlightCell = () => {
+    const view = getView()
+    if (!view) return
+    const refocus = variant === 'bar' || view.dom.contains(view.dom.ownerDocument.activeElement)
+    applyTableOp(view, 'highlight-cell', { refocus })
+  }
+
   /**
    * Table controls.
    *
@@ -184,11 +202,15 @@ export function FormatBar({ getView, variant }: FormatBarProps) {
           glyph: <IconHighlight size={17} />,
         },
         { id: 'code', label: 'Monospaced', hint: 'Monospaced (⌘E)', glyph: <IconCode size={17} /> },
-      ].map((m) => ({
-        ...m,
-        pressed: f.marks[m.id as keyof typeof f.marks],
-        run: run(applyInline(m.id as Parameters<typeof applyInline>[0])),
-      })),
+      ].map((m) =>
+        m.id === 'highlight' && cell
+          ? { ...m, label: 'Highlight cell', pressed: cell.highlighted.cell, run: highlightCell }
+          : {
+              ...m,
+              pressed: f.marks[m.id as keyof typeof f.marks],
+              run: run(applyInline(m.id as Parameters<typeof applyInline>[0])),
+            },
+      ),
     },
     /*
      * Lists, indentation and the quote are three groups rather than one row

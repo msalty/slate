@@ -33,7 +33,8 @@ until you set up a backend in Settings (⌘,).
 
 **Writing.** Three ways to look at the same file, switched in Settings or with
 ⌘⇧M, and the buffer is always the exact text of the `.md` file in all of them,
-so nothing is ever silently rewritten:
+so nothing is ever silently rewritten. A new install starts in rich text; a
+device that has already chosen a mode keeps it:
 
 - **Rich text** — a word processor. No `#`, no `**`, ever: a formatting bar
   (a paragraph-style dropdown for Title / Heading / Subheading / Body, then
@@ -152,6 +153,16 @@ never asked for; never, and a value that has them is rejected and the row reads
 as empty.
 Live preview and source still show the block exactly as it is written; they are
 the modes for looking at the file.
+
+**In rich text the page starts under the block, and no key reaches above it.**
+Backspace at the start of the first line does what it does at the top of a note
+with no properties — a title's first press makes it body text, and then nothing
+— rather than joining the line to the closing `---`, which would stop being a
+fence and spill the whole block onto the page as YAML. The caret never stands
+inside the hidden block either: Up from the first line, ⌘↑ and select-all all
+stop at the body, so selecting everything and deleting it clears the page and
+keeps the properties. Only keys are held back. The form, the Ask composer's
+scope and pins, sync and undo write the block exactly as they always did.
 
 **Two keys move together**, and they are the only ones that do. An event's
 `start:` takes its `end:` with it, keeping the length — because leaving the end
@@ -523,6 +534,34 @@ column…* names what the one you are in does now and offers default, left,
 centre and right. It writes GFM's own `:--`, `:--:` and `--:` into the
 delimiter row — the row both rendered modes hide, which is why this needed a
 menu item rather than the two characters it comes down to.
+
+**Cells can be highlighted** — one at a time, a row, or a column. ⌘⇧H in a
+cell, or the formatting bar's Highlight button while you are in one, fills that
+cell; the table menu has *Highlight cell*, *Highlight row* and *Highlight
+column*, and each handle's menu has its own band's. They are toggles, ticked
+when what they name is highlighted already: a partly highlighted row is filled
+the rest of the way, and choosing it again clears it.
+
+There is no cell colour in GFM, so the file holds the highlight markdown already
+has: a highlighted cell is one whose whole text is a single `==…==`.
+
+```markdown
+| Day     | Plan       |
+| ------- | ---------- |
+| ==Fri== | ==Arrive== |
+```
+
+Anything that renders `==` shows those words highlighted, anything else shows
+the markers, and Slate fills the cell — in rich text, live preview, reading and
+print. The markers are never under the caret: a highlighted cell is typed into
+as its words, stays filled while you do, and gets its `==` back when you leave
+it. A cell with two highlighted words in it, `==a== and ==b==`, is an ordinary
+cell with two highlights, exactly as it renders; highlighting it folds them into
+one. Two limits follow from the file format. An empty cell cannot hold a
+highlight — `====` is not one in any renderer — so a highlighted row skips its
+blank cells, and a cell emptied by typing loses its fill. And there is one
+colour, the same one highlighted text uses. *Copy table* sends a highlighted
+cell to a spreadsheet as a filled cell, not as `==` around its text.
 
 **A spreadsheet range pastes as a table.** Copy cells in Excel, Numbers, Sheets
 or Calc and paste: you get a GFM table with the columns lined up, not a wall of
@@ -2025,7 +2064,7 @@ bar above the list carries an **Edit** next to the **Close**.
 | ⌘⇧F | Focus mode — the note takes the window |
 | ⌘⇧M | Cycle rich text → live preview → source |
 | ⌘B / ⌘I / ⌘U | Bold / italic / underline |
-| ⌘⇧X / ⌘⇧H / ⌘E | Strikethrough / highlight / monospace |
+| ⌘⇧X / ⌘⇧H / ⌘E | Strikethrough / highlight (in a table cell, the cell) / monospace |
 | ⌘⌥1 / ⌘⌥2 / ⌘⌥3 / ⌘⌥0 | Title / Heading / Subheading / Body |
 | ⌘⇧K *(with a selection)* | Wrap in a wikilink |
 | ⌘⇧L | Add or edit an external link |
@@ -2876,13 +2915,15 @@ src/
 ├─ editor/        CodeMirror 6: live preview, widgets, completion, paste
 │  ├─ format.ts     the formatting commands behind the rich-text bar
 │  ├─ caret.ts      the two edges of a line whose markup is hidden, and what
-│  │                 Enter, Backspace and Delete do on each of them
+│  │                 Enter, Backspace and Delete do on each of them; and the
+│  │                 top of the page, which no key reaches above
 │  ├─ links.ts      external URI recognition, opening and editing
 │  ├─ linkClicks.ts following a link from the text — clicks and taps alike
 │  ├─ navTarget.ts  being taken to a line from outside the note: a task from
 │  │                 a list, a heading from the outline — where each one
 │  │                 lands, and why the scroll has to be asked for twice
-│  ├─ table.ts      the pipe-table grid: parse, edit rows/columns, print
+│  ├─ table.ts      the pipe-table grid: parse, edit rows/columns,
+│  │                 highlight cells, print
 │  ├─ tableChrome.ts the handles on a rendered table: press to pick a row or
 │  │                 column out, press again for its menu, drag to reorder
 │  ├─ tsv.ts       a spreadsheet range off the clipboard, as a table
