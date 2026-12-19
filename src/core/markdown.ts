@@ -684,6 +684,34 @@ export function splitSizeFragment(url: string): [string, number | undefined] {
 
 const TAG = /(^|[\s(>])#([A-Za-z0-9_][A-Za-z0-9/_-]*)/g
 
+/**
+ * A tag has to have a letter in it somewhere.
+ *
+ * `#1 First topic`, `Invoice #21234234` and `#2024-0012` are numbers, and they
+ * turn up constantly in scanned documents and pasted text. Read as tags they
+ * filled the sidebar with hundreds of one-note tags nobody meant to make.
+ * Requiring a letter is the rule social hashtags have always used, and it
+ * still leaves `#q3`, `#2026-taxes` and `#y2026` as tags. The editor's
+ * highlighting asks the same question, so what is drawn as a tag is what is
+ * indexed as one.
+ */
+export function isTagName(name: string): boolean {
+  return /[A-Za-z]/.test(name)
+}
+
+/**
+ * True when the `#` at `at` is the start of a markdown link's address:
+ * `[the section](#the-section)`, or a reference definition `[x]: #the-section`.
+ *
+ * That is a link to a heading, not a tag. The editor's parser already knows
+ * the address is part of a link; the index reads text, so it has to be told.
+ */
+function isLinkAddress(text: string, at: number): boolean {
+  if (text[at - 1] === '(' && text[at - 2] === ']') return true
+  const lineStart = text.lastIndexOf('\n', at - 1) + 1
+  return /^ {0,3}\[[^\]\n]+\]:[ \t]+$/.test(text.slice(lineStart, at))
+}
+
 export function scanTags(text: string, regions = codeRegions(text)): string[] {
   const set = new Set<string>()
   TAG.lastIndex = 0
@@ -691,7 +719,7 @@ export function scanTags(text: string, regions = codeRegions(text)): string[] {
   while ((m = TAG.exec(text))) {
     const at = m.index + m[1].length
     if (inRegions(regions, at)) continue
-    // A "#" at the very start of a line followed by a space is a heading.
+    if (!isTagName(m[2]) || isLinkAddress(text, at)) continue
     set.add(m[2])
   }
   return [...set]
@@ -986,7 +1014,30 @@ export function scanHeadings(text: string, regions = codeRegions(text)): Heading
 export function findHeading(text: string, anchor: string): Heading | undefined {
   const want = stripInline(anchor).toLowerCase()
   if (!want) return undefined
-  return scanHeadings(text).find((h) => h.text.toLowerCase() === want)
+  const headings = scanHeadings(text)
+  const slug = headingSlug(anchor)
+  /*
+   * Then the anchor as GitHub writes it. `[the steps](#install-and-run)` is how
+   * a heading is linked in every README and in most markdown that arrives from
+   * elsewhere, so a heading answers to its slug as well as to its words.
+   */
+  return (
+    headings.find((h) => h.text.toLowerCase() === want) ??
+    (slug ? headings.find((h) => headingSlug(h.text) === slug) : undefined)
+  )
+}
+
+/**
+ * A heading's anchor as GitHub derives it: lower case, punctuation dropped,
+ * spaces turned into hyphens. `SKU Reconciliation (v1.1)` is
+ * `sku-reconciliation-v11`.
+ */
+export function headingSlug(text: string): string {
+  return stripInline(text)
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+    .replace(/\s/g, '-')
 }
 
 /**

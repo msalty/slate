@@ -94,6 +94,38 @@ it('shows a link whose text is itself an address, and sends it to the address', 
 })
 
 /*
+ * `[the section](#the-section)` goes to a heading in this note, the way
+ * `[[#The section]]` does — and `#1`, `#21234234` are numbers, not tags.
+ */
+it('follows a link to a heading in the note, and leaves numbers untagged', async () => {
+  const doc =
+    'See [the steps](#install-and-run) below.\n' +
+    '#1 First topic, invoice #21234234, filed under #q3\n\n' +
+    '## Install and run\n'
+  const parent = document.body.appendChild(document.createElement('div'))
+  const view = new EditorView({
+    parent,
+    state: createEditorState({
+      doc, path: 'note.md', mode: 'rich', fontSize: 16, editable: false, onChange: () => {},
+    }),
+  })
+  try {
+    forceParsing(view, doc.length, 2000)
+    await new Promise((r) => setTimeout(r, 0))
+    const link = view.contentDOM.querySelector('[data-wikilink]') as HTMLElement
+    expect(link.textContent).toBe('the steps')
+    expect(link.dataset.wikilink).toBe('')
+    expect(link.dataset.anchor).toBe('install-and-run')
+    expect(view.contentDOM.textContent).not.toContain('(#install-and-run)')
+    const tags = [...view.contentDOM.querySelectorAll('.cm-tag')].map((e) => e.getAttribute('data-tag'))
+    expect(tags).toEqual(['q3'])
+  } finally {
+    view.destroy()
+    parent.remove()
+  }
+})
+
+/*
  * `===== IPSEC =====` — a divider, common in pasted configuration notes — was
  * read as a highlight of a single `=`, which asked the editor to hide an empty
  * range. That throws, and an exception in the preview switches it off for the

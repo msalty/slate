@@ -4,6 +4,7 @@ import {
   excerptOf,
   findDue,
   findHeading,
+  headingSlug,
   isLocked,
   isTaskLine,
   parseDue,
@@ -166,6 +167,24 @@ describe('tags', () => {
     expect(tags).not.toContain('nope')
     expect(tags).not.toContain('alsonope')
     expect(tags).not.toContain('Heading')
+  })
+
+  it('needs a letter, so numbers in scanned text are not tags', () => {
+    const doc = [
+      '#1 First topic',
+      'Invoice #21234234, PO #2024-0012, item #1_000',
+      'But #q3, #2026-taxes, #y2026 and #__init__ are tags',
+    ].join('\n')
+    expect(scanTags(doc).sort()).toEqual(['2026-taxes', '__init__', 'q3', 'y2026'])
+  })
+
+  it('reads a link to a heading as a link, not a tag', () => {
+    const doc = [
+      'See the [SKU Reconciliation](#sku-reconciliation-against-null-price-list) section.',
+      '[ref]: #reference-target',
+      'Still tagged (#work) and > #quoted',
+    ].join('\n')
+    expect(scanTags(doc).sort()).toEqual(['quoted', 'work'])
   })
 })
 
@@ -824,6 +843,15 @@ describe('headings', () => {
     // The anchor is the words, not the markup: `### **Flights**` is "Flights".
     expect(findHeading(note, 'Flights')?.line).toBe(11)
     expect(findHeading(note, 'Hotels and other places')?.line).toBe(21)
+  })
+
+  it('also answers to the anchor GitHub would give it', () => {
+    expect(findHeading(note, 'hotels-and-other-places')?.line).toBe(21)
+    const doc = '# Intro\n\n## SKU Reconciliation (v1.1): Null Price List\n'
+    expect(findHeading(doc, 'sku-reconciliation-v11-null-price-list')?.line).toBe(2)
+    expect(headingSlug('SKU Reconciliation Against Null Price List')).toBe(
+      'sku-reconciliation-against-null-price-list',
+    )
   })
 
   it('finds nothing for an anchor no heading answers to', () => {
