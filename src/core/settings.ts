@@ -79,7 +79,7 @@ function defaults(): AppSettings {
     sidebarWidth: 232,
     listWidth: 320,
     theme: 'system',
-    editorMode: 'live',
+    editorMode: 'rich',
     editorWidth: 'full',
     imageMaxEdge: 2000,
     imageQuality: 0.82,

@@ -95,6 +95,27 @@ function alignMenu(getView: () => EditorView | null, current: Align): MenuItem[]
   }))
 }
 
+const HIGHLIGHT: Record<keyof TableCtx['highlighted'], [string, TableOp]> = {
+  cell: ['Highlight cell', 'highlight-cell'],
+  row: ['Highlight row', 'highlight-row'],
+  col: ['Highlight column', 'highlight-col'],
+}
+
+/**
+ * Highlighting, as toggles: ticked when what they name is highlighted already,
+ * and choosing one again takes it off. The first of them starts a group.
+ */
+function highlightItems(
+  getView: () => EditorView | null,
+  table: TableCtx,
+  scopes: Array<keyof TableCtx['highlighted']>,
+): MenuItem[] {
+  return scopes.map((scope, i) => {
+    const [label, op] = HIGHLIGHT[scope]
+    return { ...item(getView, label, op), checked: table.highlighted[scope], separated: i === 0 }
+  })
+}
+
 /** The whole table: what the toolbar's ⊞ opens when the caret is in one. */
 export function openTableMenu(at: At, getView: () => EditorView | null, table: TableCtx) {
   typing = holdsFocus(getView())
@@ -119,19 +140,21 @@ export function openTableMenu(at: At, getView: () => EditorView | null, table: T
           )
         },
       } as MenuItem,
-      op('Insert row above', 'row-above'),
+      { ...op('Insert row above', 'row-above'), separated: true },
       op('Insert row below', 'row-below'),
       op('Insert column left', 'col-left'),
       op('Insert column right', 'col-right'),
       {
         label: `Align column: ${ALIGN_NAMES[table.align]}…`,
+        separated: true,
         onSelect: () =>
           openMenu(menuAnchor(), alignMenu(getView, table.align), `Align column ${table.col + 1}`),
       } as MenuItem,
-      op('Delete row', 'row-delete', true),
+      ...highlightItems(getView, table, ['cell', 'row', 'col']),
+      { ...op('Delete row', 'row-delete', true), separated: true },
       op('Delete column', 'col-delete', true),
       op('Delete table', 'delete', true),
-    ].map((it, i) => (i === 1 || i === 5 || i === 6 ? { ...it, separated: true } : it)),
+    ],
     `Table · row ${table.row + 1} of ${table.rows}, column ${table.col + 1} of ${table.cols}`,
   )
 }
@@ -170,6 +193,7 @@ export function openTableBandMenu(
         op('Insert row below', 'row-below'),
         op('Move row up', 'row-move-up', { separated: true, disabled: header || table.row <= 1 }),
         op('Move row down', 'row-move-down', { disabled: header || table.row >= table.rows - 1 }),
+        ...highlightItems(getView, table, ['row']),
         ...(header ? [] : [op('Delete row', 'row-delete', { separated: true, danger: true })]),
       ],
       header ? 'Header row' : `Row ${table.row + 1} of ${table.rows}`,
@@ -190,6 +214,7 @@ export function openTableBandMenu(
         onSelect: () =>
           openMenu(menuAnchor(), alignMenu(getView, table.align), `Align column ${table.col + 1}`),
       } as MenuItem,
+      ...highlightItems(getView, table, ['col']),
       op('Delete column', 'col-delete', {
         separated: true,
         danger: true,

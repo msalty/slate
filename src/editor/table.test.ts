@@ -10,6 +10,12 @@ import { EditorState } from '@codemirror/state'
 import {
   afterMove,
   blankTable,
+  editedCell,
+  highlightedInner,
+  highlightsAt,
+  isHighlighted,
+  setHighlight,
+  toggleHighlight,
   deleteColumn,
   deleteRow,
   insertColumn,
@@ -206,5 +212,75 @@ describe('finding the table under the caret', () => {
   it('is not fooled by a paragraph containing a pipe', () => {
     const s = EditorState.create({ doc: 'a | b\nc | d' })
     expect(tableAt(s, 2)).toBeUndefined()
+  })
+})
+
+describe('highlighting', () => {
+  const t = () =>
+    parseTable(
+      ['| Day | Plan     | Note |', '| --- | -------- | ---- |', '| Fri | Arrive   |      |', '| Sat | ==Belém== | late |'].join('\n'),
+    )!
+
+  it('reads a cell that is one highlight end to end as a highlighted cell', () => {
+    expect(isHighlighted('==Belém==')).toBe(true)
+    expect(highlightedInner('==Belém==')).toBe('Belém')
+    expect(highlightedInner('==**bold** words==')).toBe('**bold** words')
+    // Two highlighted words in an ordinary cell, the way the renderer draws it.
+    expect(isHighlighted('==a== and ==b==')).toBe(false)
+    expect(isHighlighted('a ==b==')).toBe(false)
+    expect(isHighlighted('')).toBe(false)
+    expect(isHighlighted('====')).toBe(false)
+  })
+
+  it('puts the highlight round the whole cell, and takes it off again', () => {
+    expect(setHighlight('Arrive', true)).toBe('==Arrive==')
+    expect(setHighlight('==Arrive==', true)).toBe('==Arrive==')
+    expect(setHighlight('==Arrive==', false)).toBe('Arrive')
+    expect(setHighlight('Arrive', false)).toBe('Arrive')
+  })
+
+  it('folds highlights already inside the cell into the one round it', () => {
+    expect(setHighlight('a ==b== c', true)).toBe('==a b c==')
+    expect(setHighlight('==a=b== c', true)).toBe('==a=b c==')
+    // Code is the sample, not markup.
+    expect(setHighlight('`==x==` y', true)).toBe('==`==x==` y==')
+  })
+
+  it('writes nothing into an empty cell, since `====` highlights nothing', () => {
+    expect(setHighlight('', true)).toBe('')
+  })
+
+  it('toggles a cell', () => {
+    const on = toggleHighlight(t(), 'cell', 1, 0)
+    expect(on.rows[1][0]).toBe('==Fri==')
+    expect(toggleHighlight(on, 'cell', 1, 0).rows[1][0]).toBe('Fri')
+  })
+
+  it('highlights a row the rest of the way, then clears it', () => {
+    const on = toggleHighlight(t(), 'row', 2, 0)
+    expect(on.rows[2]).toEqual(['==Sat==', '==Belém==', '==late=='])
+    expect(highlightsAt(on, 2, 0).row).toBe(true)
+    expect(toggleHighlight(on, 'row', 2, 0).rows[2]).toEqual(['Sat', 'Belém', 'late'])
+  })
+
+  it('counts a row with a blank cell in it as highlighted when the rest is', () => {
+    const on = toggleHighlight(t(), 'row', 1, 1)
+    expect(on.rows[1]).toEqual(['==Fri==', '==Arrive==', ''])
+    expect(highlightsAt(on, 1, 2)).toEqual({ cell: false, row: true, col: false })
+  })
+
+  it('highlights a column, header included', () => {
+    const on = toggleHighlight(t(), 'col', 1, 1)
+    expect(on.rows.map((r) => r[1])).toEqual(['==Plan==', '==Arrive==', '==Belém=='])
+    expect(renderTable(on).split('\n')[1]).toMatch(/^\| -+ \| -+ \| -+ \|$/)
+  })
+
+  it('keeps a cell highlighted when it is typed into', () => {
+    expect(editedCell('==Belém==', 'Lisbon')).toBe('==Lisbon==')
+    expect(editedCell('Belém', 'Lisbon')).toBe('Lisbon')
+    // Emptied, there is nothing left to highlight.
+    expect(editedCell('==Belém==', '')).toBe('')
+    // A pipe typed in a highlighted cell is still escaped inside the highlight.
+    expect(editedCell('==x==', 'a|b')).toBe('==a\\|b==')
   })
 })

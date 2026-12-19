@@ -1043,9 +1043,9 @@ try {
      */
     /*
      * The header button, which is the one that matters: the formatting bar
-     * only exists in rich text, and rich text is not the default mode, so a
-     * button that lived only there would be invisible to most people — which is
-     * the same failure as living only in the palette.
+     * only exists in rich text, and rich text is only one of three modes, so a
+     * button that lived only there would be invisible to everyone writing in
+     * the other two — which is the same failure as living only in the palette.
      */
     const headBtn = page.locator('.editor-pane [data-id="note-ai"]')
     check('the note header carries a button for it', (await headBtn.count()) === 1)

@@ -20,7 +20,7 @@
  * literal quote inside one is doubled.
  */
 
-import { type Align, cellSource, type TableModel } from './table'
+import { type Align, cellSource, highlightedInner, type TableModel } from './table'
 
 /**
  * Split delimited text into a grid, honouring quoted cells.
@@ -113,6 +113,13 @@ export function looksLikeGrid(grid: string[][]): boolean {
 /* ------------------------------------------------------------- going back */
 
 /**
+ * A highlighted cell, as a spreadsheet sees one: a filled cell, in the yellow
+ * every spreadsheet means by a highlight, rather than its words wrapped in
+ * `==`. Inline, because a style sheet is not something a paste brings along.
+ */
+const HIGHLIGHT_FILL = 'background-color:#fff2a8'
+
+/**
  * A grid as an HTML table, for the return trip into a spreadsheet.
  *
  * Only the `text/html` flavour is written, and that is the whole trick. Every
@@ -125,11 +132,18 @@ export function looksLikeGrid(grid: string[][]): boolean {
  * and lost the second.
  *
  * The header row is marked up as one when the selection included it, which
- * costs nothing and gives Word and Google Docs something to bold.
+ * costs nothing and gives Word and Google Docs something to bold. A cell that
+ * is highlighted whole goes across filled rather than with its `==` showing.
  */
 export function gridToHtml(grid: string[][], hasHeader: boolean): string {
+  const cell = (c: string, tag: 'th' | 'td') => {
+    const inner = highlightedInner(c)
+    return inner === undefined
+      ? `<${tag}>${escapeHtml(c)}</${tag}>`
+      : `<${tag} style="${HIGHLIGHT_FILL}">${escapeHtml(inner)}</${tag}>`
+  }
   const row = (cells: string[], tag: 'th' | 'td') =>
-    `<tr>${cells.map((c) => `<${tag}>${escapeHtml(c)}</${tag}>`).join('')}</tr>`
+    `<tr>${cells.map((c) => cell(c, tag)).join('')}</tr>`
   const body = grid.map((cells, i) =>
     row(cells, hasHeader && i === 0 ? 'th' : 'td'),
   )

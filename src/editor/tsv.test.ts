@@ -189,6 +189,12 @@ describe('the HTML a spreadsheet reads', () => {
     expect(gridToHtml([['1', '2']], false)).toBe('<table><tr><td>1</td><td>2</td></tr></table>')
   })
 
+  it('fills a highlighted cell rather than sending its `==`', () => {
+    expect(gridToHtml([['==Late==', 'a ==b== c']], false)).toBe(
+      '<table><tr><td style="background-color:#fff2a8">Late</td><td>a ==b== c</td></tr></table>',
+    )
+  })
+
   it('escapes cell text so a note cannot write markup into the clipboard', () => {
     expect(gridToHtml([['<b>&"x"</b>']], false)).toBe(
       '<table><tr><td>&lt;b&gt;&amp;&quot;x&quot;&lt;/b&gt;</td></tr></table>',

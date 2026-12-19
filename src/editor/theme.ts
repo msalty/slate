@@ -503,6 +503,21 @@ export const editorTheme = EditorView.theme({
     backgroundColor: 'var(--accent-soft)',
     boxShadow: 'inset 0 0 0 1.5px var(--accent)',
   },
+  /*
+   * A highlighted cell: the text highlight's own tint, over the whole cell.
+   * It outranks the header's grey, and it survives being worked in — focus
+   * and the toolbar's mark add their ring without taking the fill away, so a
+   * cell does not look unhighlighted at exactly the moment you are in it.
+   * Printed too: a browser drops backgrounds from a printout unless told not
+   * to, and a highlight is the point of the cell.
+   */
+  '.cm-table-render .cm-cell-highlight': {
+    backgroundColor: 'color-mix(in srgb, var(--accent) 26%, transparent)',
+    printColorAdjust: 'exact',
+    WebkitPrintColorAdjust: 'exact',
+  },
+  '&.cm-rich .cm-table-cell.cm-cell-highlight:focus, &.cm-rich.cm-cell-editing .cm-table-cell.cm-cell-highlight[data-armed="1"], &.cm-rich .cm-table-cell.cm-cell-highlight[data-band]':
+    { backgroundColor: 'color-mix(in srgb, var(--accent) 34%, transparent)' },
   /* Inline markdown rendered into cells by the inline renderer. These need
      their own rules: they are widget DOM, so the editor's own syntax
      highlighting never reaches them. */

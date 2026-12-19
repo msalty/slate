@@ -48,6 +48,8 @@ import {
   RangeSet,
   RangeValue,
   type SelectionRange,
+  type Text,
+  Transaction,
   type TransactionSpec,
 } from '@codemirror/state'
 import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view'
@@ -60,6 +62,7 @@ import {
   toggleQuote,
 } from './format'
 import { previewMode } from './livePreview'
+import { bodyStart } from './vars'
 
 /** Is this position inside a code block, where markdown prefixes are text? */
 function inCodeBlock(state: EditorState, pos: number): boolean {
@@ -378,7 +381,10 @@ export function planBackspace(state: EditorState): TransactionSpec | null {
   const front = sel.from === head.from
   if (!front && sel.from !== head.contentStart) return null
 
-  const prev = line.number > 1 ? state.doc.line(line.number - 1) : null
+  // The closing fence of a hidden frontmatter block is not a line above: the
+  // body starts here as surely as a note without properties starts at 0.
+  const start = bodyStart(state)
+  const prev = line.number > 1 && line.from !== start ? state.doc.line(line.number - 1) : null
   const blankAbove = !!prev && !prev.text.trim()
   const upALine = (): TransactionSpec | null => {
     if (!prev) return null
@@ -444,3 +450,79 @@ const deletionCommand =
 
 export const backspaceInRichText = deletionCommand(planBackspace)
 export const deleteInRichText = deletionCommand(planDelete)
+
+/* ------------------------------------------------------ hidden frontmatter */
+
+/**
+ * The edits a person makes with the keyboard, the mouse and the clipboard.
+ *
+ * Only these are held back from the hidden block. Everything that writes the
+ * properties on purpose — the form, the Ask composer's scope and pins, a
+ * version arriving from sync, undo — says something else or nothing at all,
+ * and goes through untouched.
+ */
+const KEYED = ['input.type', 'input.paste', 'input.drop', 'delete', 'move']
+
+/**
+ * Rich text's page starts under the properties, and nothing typed can reach
+ * above it.
+ *
+ * The block is hidden, so to the person writing, the first line of the body is
+ * the first line of the note — and the keys have to agree. They did not:
+ * Backspace at the start of a title joined it to the closing `---`, which
+ * stops being a fence the moment it has a word after it, and the whole block
+ * fell out of hiding as a paragraph of YAML with the title welded to its end.
+ *
+ * So the body's first position is treated as the start of the document, two
+ * ways at once:
+ *
+ *  - **the caret never stands above it.** A selection that reaches into the
+ *    block — Up from the first line, ⌘↑, select all — stops at the body, so
+ *    there is no invisible place to type into and select-all-and-delete
+ *    clears the page without taking the properties with it;
+ *  - **an edit never reaches above it.** Whatever a key would have done to the
+ *    block is cut back to the body: Backspace at the top does nothing at all,
+ *    exactly as it does at the top of a note with no properties, and text
+ *    that would have landed inside the block lands at the start of the body.
+ *
+ * The properties themselves stay a press away, in the form the note's date
+ * opens.
+ */
+export const frontmatterGuard: Extension = EditorState.transactionFilter.of((tr) => {
+  const start = bodyStart(tr.startState)
+  if (start < 0) return tr
+
+  if (!tr.docChanged) {
+    if (!tr.selection) return tr
+    let moved = false
+    const ranges = tr.selection.ranges.map((r: SelectionRange) => {
+      if (r.anchor >= start && r.head >= start) return r
+      moved = true
+      return EditorSelection.range(Math.max(r.anchor, start), Math.max(r.head, start))
+    })
+    return moved ? [tr, { selection: EditorSelection.create(ranges, tr.selection.mainIndex) }] : tr
+  }
+
+  if (!KEYED.some((event) => tr.isUserEvent(event))) return tr
+  let reaches = false
+  tr.changes.iterChangedRanges((fromA) => {
+    if (fromA < start) reaches = true
+  })
+  if (!reaches) return tr
+
+  const specs: Array<{ from: number; to: number; insert: Text }> = []
+  tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+    const from = Math.max(fromA, start)
+    const to = Math.max(toA, start)
+    if (from < to || inserted.length) specs.push({ from, to, insert: inserted })
+  })
+  // Nothing left once the block is taken out of it: the key does nothing.
+  if (!specs.length) return {}
+  const changes = tr.startState.changes(specs)
+  return {
+    changes,
+    selection: { anchor: changes.mapPos(specs[specs.length - 1].to, 1) },
+    userEvent: tr.annotation(Transaction.userEvent),
+    scrollIntoView: tr.scrollIntoView,
+  }
+})
