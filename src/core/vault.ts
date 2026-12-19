@@ -1297,6 +1297,57 @@ export function resolveEmbed(ref: string, fromPath: string): string | undefined 
   return undefined
 }
 
+/** Attachments by lowercased filename, newest first, for `resolveAttachment`. */
+const attachmentsByName = computed(() => {
+  const m = new Map<string, string[]>()
+  for (const f of attachments.value) {
+    const key = basename(f.path).toLowerCase()
+    const same = m.get(key)
+    if (same) same.push(f.path)
+    else m.set(key, [f.path])
+  }
+  return m
+})
+
+/**
+ * The attachment a wikilink written in `fromPath` names, if it names one.
+ *
+ * Resolved the way an embed is: exact path, then relative to the linking note,
+ * then by bare filename. A path that turns out to be a note answers nothing,
+ * so the caller's note lookup decides what it means. The filename fallback
+ * reads a prepared index rather than scanning the vault, because live preview
+ * asks this for every link on screen.
+ */
+export function resolveAttachment(ref: string, fromPath: string): string | undefined {
+  const clean = decodeLinkPath(ref.trim())
+  if (!clean || /^[a-z]+:/i.test(clean)) return undefined
+  for (const c of [normPath(clean), joinPath(dirname(fromPath), clean)]) {
+    const f = files.get(c)
+    if (f && !f.deleted) return f.kind === 'attachment' ? c : undefined
+  }
+  return attachmentsByName.value.get(basename(clean).toLowerCase())?.[0]
+}
+
+/**
+ * Where a plain `[[link]]` written in `fromPath` goes: a file in the vault
+ * first, then a note.
+ *
+ * `[[spec.pdf]]` is the vault's `spec.pdf` even when a note that happens to be
+ * called `spec.pdf` exists too, which is the same reading an embed gives it.
+ * Without this a link to an attachment was a link to a note that was not
+ * there: by full path it opened the PDF as if it were a note, an empty editor,
+ * and by bare filename it offered to create a note of that name.
+ */
+export function resolveLinkFrom(target: string, fromPath: string): string | undefined {
+  return resolveAttachment(target, fromPath) ?? resolveLink(target)
+}
+
+/** True for a file in the vault that is not a note: what the lightbox shows. */
+export function isAttachment(path: string): boolean {
+  const f = files.get(path)
+  return !!f && !f.deleted && f.kind === 'attachment'
+}
+
 /* ---------------------------------------------------------------- lifecycle */
 
 export async function initVault(): Promise<void> {

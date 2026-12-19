@@ -31,7 +31,7 @@ import { editLinkAtCaret, handleUriClick } from './linkActions'
 import { openDueMenu } from './DueMenu'
 import { onTableBandRequest } from './tableMenu'
 import { applyDue } from '../editor/due'
-import { adoptFromStorage, getEntry, ready, resolveLink, revision } from '../core/vault'
+import { adoptFromStorage, getEntry, isAttachment, ready, resolveLinkFrom, revision } from '../core/vault'
 import { settings } from '../core/settings'
 import {
   activePath,
@@ -127,12 +127,19 @@ export function PopoutWindow() {
    */
   useEffect(() => {
     const onLink = async (e: Event) => {
-      const { target, exists, anchor } = (
-        e as CustomEvent<{ target: string; exists: boolean; anchor?: string }>
+      const { target, exists, anchor, from } = (
+        e as CustomEvent<{ target: string; exists: boolean; anchor?: string; from?: string }>
       ).detail
       // An anchor with no note in front of it means the note it was clicked
       // in, which in this window is the only note there is.
-      const resolved = target ? resolveLink(target) : activePath.value
+      const resolved = target
+        ? resolveLinkFrom(target, from ?? activePath.value ?? '')
+        : activePath.value
+      // A link to a file opens it in the viewer, as App.tsx does.
+      if (resolved && isAttachment(resolved)) {
+        lightboxPath.value = resolved
+        return
+      }
       if (resolved) {
         openNote(resolved, anchorTarget(resolved, anchor))
         return

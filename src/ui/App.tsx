@@ -48,7 +48,7 @@ import {
   folderSync,
   folderProblem,
 } from '../core/foldersync'
-import { ready, resolveLink } from '../core/vault'
+import { isAttachment, ready, resolveLinkFrom } from '../core/vault'
 import {
   activePath,
   anchorTarget,
@@ -232,8 +232,8 @@ export function App() {
   /* ---- links, tags and embeds coming out of the editor -------------- */
   useEffect(() => {
     const onLink = async (e: Event) => {
-      const { target, exists, anchor } = (
-        e as CustomEvent<{ target: string; exists: boolean; anchor?: string }>
+      const { target, exists, anchor, from } = (
+        e as CustomEvent<{ target: string; exists: boolean; anchor?: string; from?: string }>
       ).detail
       /*
        * `[[#Costs]]` names no note, because it means this one — so the note it
@@ -241,7 +241,13 @@ export function App() {
        * to create when it does not resolve: an empty target is never an
        * invitation to make a note with no name.
        */
-      const path = target ? resolveLink(target) : activePath.value
+      const path = target ? resolveLinkFrom(target, from ?? activePath.value ?? '') : activePath.value
+      // `[[attachments/invoice.pdf]]` is a file, not a note: it opens the way
+      // the same file embedded does, in the viewer.
+      if (path && isAttachment(path)) {
+        lightboxPath.value = path
+        return
+      }
       if (path) {
         openNote(path, anchorTarget(path, anchor))
         return

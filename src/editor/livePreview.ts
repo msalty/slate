@@ -60,7 +60,7 @@ import { findDue, isTaskLine, resolveVars, scanVars, varText } from '../core/mar
 import { frontmatterEnd, frontmatterLines, frontmatterOf } from './vars'
 import { noteContext } from './context'
 import { normalizeUri, scanUris } from './links'
-import { resolveEmbed, resolveLink } from '../core/vault'
+import { resolveEmbed, resolveLinkFrom } from '../core/vault'
 import { decodeLinkPath } from '../core/util'
 import { escapePositions, splitWikiInner, unescapeWiki } from '../core/wikilink'
 import { revision } from '../core/vault'
@@ -590,7 +590,7 @@ function buildDecorations(view: EditorView): DecorationSet {
            * in this one. It always resolves, because the note it points at is
            * the note it is written in, so it is never drawn as broken.
            */
-          const resolved = target ? resolveLink(target) : anchor ? ctx.path : undefined
+          const resolved = target ? resolveLinkFrom(target, ctx.path) : anchor ? ctx.path : undefined
           const open = node.from + 2
           const close = node.to - 2
           const active = touched(state, node.from, node.to)
