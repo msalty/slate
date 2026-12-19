@@ -55,7 +55,7 @@ import {
 import { parseCallout } from './callout'
 import { type FenceRenderer, fenceRendererFor } from './fences'
 import { FenceWidget } from './fenceWidget'
-import { findDue, isTaskLine, resolveVars, scanVars, varText } from '../core/markdown'
+import { findDue, isTagName, isTaskLine, resolveVars, scanVars, varText } from '../core/markdown'
 import { frontmatterEnd, frontmatterLines, frontmatterOf } from './vars'
 import { noteContext } from './context'
 import { normalizeUri, scanUris } from './links'
@@ -722,10 +722,27 @@ function buildDecorations(view: EditorView): DecorationSet {
           const urlNode = linkDestination(state, node.node)
           let url = urlNode ? state.doc.sliceString(urlNode.from, urlNode.to) : ''
           if (url.startsWith('<') && url.endsWith('>')) url = url.slice(1, -1)
-          const href = normalizeUri(withProperties(url))
-          if (!href) return
           const from = node.from + 1
           const to = from + m[1].length
+          /*
+           * `[the section](#the-section)` is a heading in this note. It goes
+           * where `[[#The section]]` goes, by the same road: a wikilink with
+           * no note in front of its anchor.
+           */
+          if (url.startsWith('#') && url.length > 1) {
+            const anchor = decodeLinkPath(url.slice(1))
+            if (to > from) {
+              out.push(
+                Decoration.mark({
+                  class: 'cm-uri',
+                  attributes: { 'data-wikilink': '', 'data-anchor': anchor, 'data-exists': '1', title: `${anchor} — in this note` },
+                }).range(from, to),
+              )
+            }
+            return
+          }
+          const href = normalizeUri(withProperties(url))
+          if (!href) return
           if (to > from) {
             out.push(
               Decoration.mark({
@@ -914,6 +931,7 @@ function buildDecorations(view: EditorView): DecorationSet {
         // Skip anything the markdown parser already claimed (code, links, URLs).
         const node = tree.resolveInner(from + 1, 1)
         if (isInsideCodeOrLink(node, true)) continue
+        if (!isTagName(m[2].slice(1))) continue
         out.push(Decoration.mark({ class: 'cm-tag', attributes: { 'data-tag': m[2].slice(1) } }).range(from, to))
       }
       if (line.to >= vTo) break
