@@ -16,9 +16,13 @@
  * vanishes under you, and servers that know what it is refuse to store it, so
  * every run would report it as a failure and none would ever succeed.
  *
- * Slate's own files live under `backstage/`, which nothing here matches.
+ * Slate's own files live under `.backstage/`, the one dot-name that is not
+ * someone else's: it is exempt at the vault's root, and only there. Inside it
+ * the rule applies as everywhere else, so a `.DS_Store` or another tool's temp
+ * file in there is still left alone.
  */
 
+import { BACKSTAGE } from './types'
 import { normPath } from './util'
 
 export function isIgnoredName(name: string): boolean {
@@ -35,7 +39,16 @@ export function isIgnoredName(name: string): boolean {
   )
 }
 
+/**
+ * Whether the entry `name` in the folder `parent` is off-limits — the vault's
+ * own folder at the root is not. For a walk that meets one name at a time.
+ */
+export function isIgnoredEntry(parent: string, name: string): boolean {
+  return isIgnoredName(name) && !(normPath(parent) === '' && name === BACKSTAGE)
+}
+
 /** A path is off-limits if any of its segments is. */
 export function isIgnoredPath(path: string): boolean {
-  return normPath(path).split('/').some(isIgnoredName)
+  const segs = normPath(path).split('/')
+  return segs.some((seg, i) => isIgnoredName(seg) && !(i === 0 && seg === BACKSTAGE))
 }

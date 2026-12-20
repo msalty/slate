@@ -133,7 +133,7 @@ describe('each list filters itself', () => {
   it('finds a deleted note, which vault-wide search never could', async () => {
     const { v, st } = await fresh()
     await v.deleteNote(await v.createNote('', 'Old draft', 'the first pass\n'))
-    // Trash lives under backstage/, which the note index excludes — so the
+    // Trash lives under .backstage/, which the note index excludes — so the
     // ranked search cannot see it and the Deleted list has to do its own.
     expect(v.search('Old draft')).toEqual([])
     st.setScope({ kind: 'trash' })

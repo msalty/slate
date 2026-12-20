@@ -153,7 +153,7 @@ describe('a folder connected to a vault', () => {
     expect(root.has('Doomed.md')).toBe(false)
     // Deleting is a move to the trash, which is a vault folder like any other,
     // so it is on disk and the note is still recoverable from either side.
-    expect(root.paths().some((p) => p.startsWith('backstage/trash/'))).toBe(true)
+    expect(root.paths().some((p) => p.startsWith('.backstage/trash/'))).toBe(true)
   })
 
   it('accepts a file deleted by another program, and does not resurrect it', async () => {

@@ -1,4 +1,4 @@
-const A=`<!-- slate-recovery-kit 1 -->
+const A=`<!-- slate-recovery-kit 2 -->
 # Slate encryption: recovery kit
 
 This folder lets you read your encrypted notes without Slate. Keep it with the
@@ -130,11 +130,12 @@ slate-enc:<version>:<kind>:<key id>:<base64 of nonce ‖ ciphertext ‖ tag>
 - **A selection** is a single-backtick code span holding an \`inline\` token.
 - A token shown as an example inside another code block is not encrypted text.
   Decryptors that cannot tell can simply skip tokens that fail to decrypt.
-`,i=`#!/usr/bin/env python3
+`,t=`#!/usr/bin/env python3
 """
 Decrypt notes encrypted by Slate, without Slate.
 
-Part of the recovery kit Slate keeps in backstage/encryption/. It needs Python 3
+Part of the recovery kit Slate keeps in .backstage/encryption/ (backstage/encryption/
+in a vault from before Slate renamed the folder). It needs Python 3
 and one library, \`cryptography\` (version 44 or later, for Argon2id):
 
     python3 -m pip install cryptography
@@ -147,7 +148,7 @@ Every note with encrypted parts is written, decrypted, to the same path under
 OUTPUT_FOLDER. The output must not be inside the vault, or a sync would upload
 it. Decrypt one note to the terminal:
 
-    python3 decrypt.py --note NOTE.md --keyring VAULT/backstage/encryption/keyring.json
+    python3 decrypt.py --note NOTE.md --keyring VAULT/.backstage/encryption/keyring.json
 
 You are asked for the password; add --recovery-key to give the recovery key
 instead. The format is described in README.md beside this file.
@@ -345,12 +346,21 @@ def read_secret(args):
     return getpass.getpass("Recovery key: " if args.recovery_key else "Password: ")
 
 
+def default_keyring(vault):
+    """The keyring's place in VAULT: \`.backstage/\`, or \`backstage/\` in a vault from before the rename."""
+    for folder in (".backstage", "backstage"):
+        path = os.path.join(vault, folder, "encryption", "keyring.json")
+        if os.path.exists(path):
+            return path
+    return os.path.join(vault, ".backstage", "encryption", "keyring.json")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Decrypt notes encrypted by Slate.")
     parser.add_argument("vault", nargs="?", help="the vault folder")
     parser.add_argument("output", nargs="?", help="where to write decrypted copies")
     parser.add_argument("--note", help="decrypt one note and print it")
-    parser.add_argument("--keyring", help="the keyring (default: VAULT/backstage/encryption/keyring.json)")
+    parser.add_argument("--keyring", help="the keyring (default: VAULT/.backstage/encryption/keyring.json)")
     parser.add_argument("--recovery-key", action="store_true", help="use the recovery key, not the password")
     parser.add_argument("--secret-stdin", action="store_true", help="read the secret from standard input")
     parser.add_argument("--self-test", metavar="VECTORS", help="check this script against test vectors")
@@ -360,7 +370,7 @@ def main():
         self_test(args.self_test)
         return
 
-    keyring_path = args.keyring or (args.vault and os.path.join(args.vault, "backstage", "encryption", "keyring.json"))
+    keyring_path = args.keyring or (args.vault and default_keyring(args.vault))
     if not keyring_path or not (args.note or (args.vault and args.output)):
         parser.error("give VAULT and OUTPUT, or --note with --keyring")
     if not args.note:
@@ -403,7 +413,7 @@ def main():
 
 if __name__ == "__main__":
     main()
-`,t=`<!doctype html>
+`,i=`<!doctype html>
 <!-- slate-recovery-kit 1 -->
 <html lang="en">
 <head>
@@ -430,13 +440,15 @@ if __name__ == "__main__":
 </head>
 <body>
 <h1>Decrypt Slate notes</h1>
-<p>Part of the recovery kit in your vault's <code>backstage/encryption/</code> folder.
+<p>Part of the recovery kit in your vault's <code>.backstage/encryption/</code> folder
+(<code>backstage/encryption/</code> in a vault from before Slate renamed it). The folder is hidden,
+like every name starting with a dot: in a file picker on a Mac, ⌘⇧. shows it.
   Everything happens on this computer; nothing is sent anywhere, and nothing is saved
   unless you save it.</p>
 
 <h2>1. Unlock</h2>
 <fieldset>
-  <label>The keyring, <code>backstage/encryption/keyring.json</code>
+  <label>The keyring, <code>.backstage/encryption/keyring.json</code>
     <input id="keyring" type="file" accept=".json,application/json">
   </label>
   <label>Password or recovery key
@@ -867,7 +879,7 @@ if __name__ == "__main__":
     }
   ]
 }
-`,a=1;function o(e){const n=/^<!-- slate-recovery-kit (\d+) -->/.exec(e??"");return n?Number(n[1]):0}function s(){return[["decrypt.html",t.replace("<!--ARGON2-->",()=>`<script>
+`,a=2;function o(e){const n=/^<!-- slate-recovery-kit (\d+) -->/.exec(e??"");return n?Number(n[1]):0}function s(){return[["decrypt.html",i.replace("<!--ARGON2-->",()=>`<script>
 ${I}
-<\/script>`)],["decrypt.py",i],["test-vectors.json",r],["README.md",A]]}export{a as KIT_VERSION,s as kitFiles,o as kitVersionOf};
-//# sourceMappingURL=kit-Di3lMdtp.js.map
+<\/script>`)],["decrypt.py",t],["test-vectors.json",r],["README.md",A]]}export{a as KIT_VERSION,s as kitFiles,o as kitVersionOf};
+//# sourceMappingURL=kit-DaYewy79.js.map

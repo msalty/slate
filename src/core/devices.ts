@@ -4,7 +4,7 @@
  * The sync protocol carries no identity — a file on a WebDAV server is bytes
  * and an ETag, and nothing in it says who put it there. So attribution has to
  * be recorded in the vault itself, and the only shape that is safe is one file
- * per device: `backstage/devices/<id>.json`, holding that device's name and the
+ * per device: `.backstage/devices/<id>.json`, holding that device's name and the
  * paths it has pushed lately. No two devices ever write the same file, so this
  * registry cannot conflict, cannot merge badly, and cannot lose an edit — the
  * worst it can do is be a little out of date.
@@ -17,6 +17,7 @@
  */
 
 import { BACKSTAGE, type VaultFile } from './types'
+import { LEGACY_BACKSTAGE, isLegacyBackstage } from './legacy'
 
 export const DEVICES_DIR = `${BACKSTAGE}/devices`
 
@@ -46,7 +47,10 @@ export function devicePath(id: string): string {
 }
 
 export function isDevicePath(path: string): boolean {
-  return path.startsWith(`${DEVICES_DIR}/`)
+  // The old address counts until a vault from before the rename is moved
+  // across (core/legacy.ts): the records say who wrote what, and a device that
+  // read none of them would credit every note to nobody until then.
+  return path.startsWith(`${DEVICES_DIR}/`) || path.startsWith(`${LEGACY_BACKSTAGE}/devices/`)
 }
 
 /** Identity of the device this app is running on. Set once at boot. */
@@ -97,7 +101,7 @@ export function loadDeviceRecords(files: Iterable<VaultFile>): void {
 export function recordWrite(path: string): void {
   // Backstage is bookkeeping, not content, and recording a write to the
   // registry itself would keep the registry permanently dirty.
-  if (!own || path.startsWith(`${BACKSTAGE}/`)) return
+  if (!own || path.startsWith(`${BACKSTAGE}/`) || isLegacyBackstage(path)) return
   own.updatedAt = Date.now()
   own.writes[path] = own.updatedAt
   unsaved = true

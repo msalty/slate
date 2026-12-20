@@ -4,7 +4,7 @@
  *  - Device-local (IndexedDB `meta`): credentials, backend choice, device id.
  *    These must NOT sync — a WebDAV password or a Drive folder id belongs to
  *    one device, and syncing them would put secrets in the vault.
- *  - Vault-wide (backstage/config.json): preferences you want everywhere —
+ *  - Vault-wide (.backstage/config.json): preferences you want everywhere —
  *    theme, panel visibility, image settings, attachment folder.
  *
  * The vault-wide half is written on a long timer, because a pane resizer would
@@ -182,7 +182,7 @@ export async function loadSettings(): Promise<void> {
 }
 
 /**
- * Overlay the vault-wide preferences read from backstage/config.json.
+ * Overlay the vault-wide preferences read from .backstage/config.json.
  *
  * Except the ones this device has changed since it last wrote that file. The
  * shared write is on a long timer — a pane resizer would otherwise write a

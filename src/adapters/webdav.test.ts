@@ -92,3 +92,61 @@ describe('a WebDAV write', () => {
     )
   })
 })
+
+/**
+ * A server with folders, whose listings leave out every dot-name but which
+ * serves them when asked by name: copyparty without the "dots" volume flag.
+ */
+function dotHidingServer(files: Record<string, string>) {
+  const base = 'https://dav.example.com/notes'
+  const dirs = new Set<string>([''])
+  for (const p of Object.keys(files)) {
+    const segs = p.split('/')
+    for (let i = 1; i < segs.length; i++) dirs.add(segs.slice(0, i).join('/'))
+  }
+  const asked: string[] = []
+  const row = (p: string, isDir: boolean) =>
+    `<d:response><d:href>/notes/${encodeURI(p)}${isDir ? '/' : ''}</d:href><d:propstat><d:prop>` +
+    (isDir ? '<d:resourcetype><d:collection/></d:resourcetype>' : `<d:getetag>"${p}"</d:getetag><d:resourcetype/>`) +
+    `</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const path = decodeURIComponent(url.slice(base.length).replace(/^\//, '')).replace(/\/$/, '')
+    if (init.method !== 'PROPFIND') return new Response('', { status: 405 })
+    asked.push(path)
+    if (!dirs.has(path)) return new Response('', { status: 404 })
+    const child = (p: string) => {
+      const parent = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : ''
+      const name = p.slice(parent.length ? parent.length + 1 : 0)
+      return parent === path && !name.startsWith('.')
+    }
+    const rows = [
+      ...[...dirs].filter((d) => d && child(d)).map((d) => row(d, true)),
+      ...Object.keys(files).filter(child).map((f) => row(f, false)),
+    ]
+    return new Response(
+      `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">${rows.join('')}</d:multistatus>`,
+      { status: 207 },
+    )
+  })
+  return { asked, adapter: new WebdavAdapter({ url: base, username: '', password: '', root: '' }) }
+}
+
+describe('a WebDAV listing', () => {
+  it('looks inside .backstage/ even when the server leaves it out of the root listing', async () => {
+    const { adapter } = dotHidingServer({
+      'Note.md': 'hi',
+      '.backstage/config.json': '{}',
+      '.backstage/calendar/2026/Standup.md': 'x',
+      '.obsidian/app.json': '{}',
+    })
+    const paths = (await adapter.list()).filter((e) => !e.isDir).map((e) => e.path)
+    expect(paths.sort()).toEqual(['.backstage/calendar/2026/Standup.md', '.backstage/config.json', 'Note.md'])
+  })
+
+  it('takes a server without the folder as having none', async () => {
+    const { adapter, asked } = dotHidingServer({ 'Note.md': 'hi' })
+    const paths = (await adapter.list()).map((e) => e.path)
+    expect(paths).toEqual(['Note.md'])
+    expect(asked).toContain('.backstage')
+  })
+})

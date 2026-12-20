@@ -7,12 +7,12 @@
  *    Folders are normally implied by the paths of the notes inside them, which
  *    is what keeps the vault a plain folder of files; the one thing that needs
  *    recording is an *empty* folder you just created and haven't filled yet, so
- *    those are listed in `backstage/folders.json` until a note lands in them.
+ *    those are listed in `.backstage/folders.json` until a note lands in them.
  *
  *  - A **Tag Folder** is a saved boolean rule. It owns no notes; it is a live
  *    view. Deleting one never deletes a note.
  *
- * Both definitions live in `backstage/`, so they sync to every device.
+ * Both definitions live in `.backstage/`, so they sync to every device.
  */
 
 import { computed, signal } from '@preact/signals'
@@ -344,7 +344,7 @@ export async function saveSmartFolder(
     parentId,
     inherit: input.inherit ?? true,
     // Absent rather than 'notes' when it gathers notes, so a folder written
-    // before this existed round-trips through backstage/ unchanged.
+    // before this existed round-trips through .backstage/ unchanged.
     shows: input.shows === 'tasks' ? 'tasks' : undefined,
   }
   smartFolders.value = existing

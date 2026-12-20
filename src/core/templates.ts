@@ -59,7 +59,7 @@ export const hasTemplates = computed(() => templateNotes.value.length > 0)
 /**
  * Folder path -> template note path. The vault root is the empty string.
  *
- * In `backstage/` like the other two folder files, so an assignment follows you
+ * In `.backstage/` like the other two folder files, so an assignment follows you
  * to every device.
  */
 const assignments = signal<Record<string, string>>({})
@@ -149,7 +149,7 @@ export async function repointTemplateFolders(from: string, to: string): Promise<
  * Both ends have to still be inside `Templates/` for this to fire, which is
  * what keeps it from following the two moves that genuinely *should* break the
  * assignment: a template dragged out of the folder stops being a template, and
- * one that is deleted goes to `backstage/trash/` and stops being one too. Those
+ * one that is deleted goes to `.backstage/trash/` and stops being one too. Those
  * leave the assignment where it was, still resolving to nothing, which is what
  * `resolvedTemplate` exists to say out loud.
  */

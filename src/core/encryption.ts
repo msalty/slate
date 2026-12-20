@@ -3,7 +3,7 @@
  * everything that moves it between those. See docs/encryption.md §3, §6, §11.
  *
  * `crypto/` is the format, and pure. This is where the format meets the vault:
- * the keyring is read from `backstage/encryption/keyring.json` whenever the
+ * the keyring is read from `.backstage/encryption/keyring.json` whenever the
  * vault changes, the keys live in memory here while unlocked, and every window
  * of the app over this vault agrees on whether it is locked.
  *
@@ -34,8 +34,9 @@ import { BACKSTAGE } from './types'
 import { forgetAll, vaultKeys } from './sealed'
 import { getRaw, reviewEncrypted, revision, writeBackstageText } from './vault'
 import { activeVaultId } from './vaults'
+import { legacyFor } from './legacy'
 
-/** The folder under backstage/ that holds the keyring and the recovery kit. */
+/** The folder under .backstage/ that holds the keyring and the recovery kit. */
 export const ENCRYPTION_DIR = 'encryption'
 const KIT_README = `${BACKSTAGE}/${ENCRYPTION_DIR}/README.md`
 
@@ -57,8 +58,15 @@ export interface KeyringState {
 export const keyringState = computed<KeyringState>(() => {
   void revision.value
   void keyringWrites.value
-  const f = getRaw(KEYRING_PATH)
-  const text = f && !f.deleted ? f.text : undefined
+  // At the old address until a vault from before the rename is moved across
+  // (core/legacy.ts). Read from there meanwhile, or a vault with encryption set
+  // up would look, for those seconds, like one without.
+  const live = (p: string | undefined) => {
+    const f = p ? getRaw(p) : undefined
+    return f && !f.deleted ? f : undefined
+  }
+  const f = live(KEYRING_PATH) ?? live(legacyFor(KEYRING_PATH))
+  const text = f?.text
   if (text === parsedFrom) return parsed
   parsedFrom = text
   if (text === undefined) parsed = {}

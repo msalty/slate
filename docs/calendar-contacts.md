@@ -31,7 +31,7 @@ of CalDAV in this codebase.
 1. **The external system owns the record.** Slate holds a read-only projection.
    There is no write-back, ever.
 2. **The projection is ordinary markdown in ordinary folders.** Not
-   `backstage/` — see §1.1.
+   `.backstage/` — see §1.1.
 3. **Origin is a property of the file, not of its location.** A hand-written
    event and an imported one are the same kind of thing to the agenda. The only
    difference between them is a `source:` key.
@@ -41,21 +41,21 @@ of CalDAV in this codebase.
 5. **The format is the contract, and it lives in this repository**, because
    Slate is the reader and the reader is what must not break.
 
-### 1.1 Contacts in the vault, meetings in `backstage/`
+### 1.1 Contacts in the vault, meetings in `.backstage/`
 
 *Revised after the first weeks of real use.* The argument below — that the
-projection must not live in `backstage/` — holds for **contacts**, which exist
+projection must not live in `.backstage/` — holds for **contacts**, which exist
 to be linked to, searched for and found. It turned out not to hold for
 **meetings**. What a meeting import is wanted for is the agenda: a quick way
 in to writing notes about it. In search, folder listings, ⌘K and autocomplete
 it was noise, and as a source of mentions it was worse — a contact's mentions
 were every meeting of a recurring series they sat in, none of them written
 about. That list of surfaces to switch off is, almost exactly, the list
-`backstage/` already switches off by one rule. Hiding meetings one surface at a
+`.backstage/` already switches off by one rule. Hiding meetings one surface at a
 time would have been a growing set of exceptions to reproduce what the
 backstage prefix already means.
 
-So the helper writes meetings to `backstage/calendar/` (§2.1), and Slate makes
+So the helper writes meetings to `.backstage/calendar/` (§2.1), and Slate makes
 two deliberate inclusions and no other exceptions: the **agenda** reads
 imported events from backstage (never from its trash), and a link to one is
 written **by path**, since a backstage note has no name the name index knows.
@@ -63,24 +63,24 @@ Contacts stay in the vault proper, as argued below.
 
 What follows is the original argument, which still decides where contacts go.
 
-`backstage/` is not "a hidden folder" — it is the one path prefix meaning *this
+`.backstage/` is not "a hidden folder" — it is the one path prefix meaning *this
 is the app's own bookkeeping, not your material*. `isHidden()`
 (`src/core/vault.ts:322`) is applied in exactly one place, the `notes` signal
 (`src/core/vault.ts:520`), which every user-facing surface derives from. The
 README states the contract: backstage "never appears in the note list, search,
 calendar, tags or link autocomplete."
 
-For contacts under `backstage/`, that means:
+For contacts under `.backstage/`, that means:
 
 - `titleIndex` is built from `notes` (`src/core/vault.ts:570`), so `[[Jane Doe]]`
   **does not resolve**. It lands in `unresolvedLinks`, and the app offers to
   *create* a note called Jane Doe — a duplicate of the thing being linked to.
 - `pathSet` is built from raw `files` (`src/core/vault.ts:580`), so only the
-  full-path form `[[backstage/integrations/contacts/Jane Doe]]` resolves, via
+  full-path form `[[.backstage/integrations/contacts/Jane Doe]]` resolves, via
   `resolveTarget`'s exact-path branch (`src/core/markdown.ts:951`).
 - Search, backlinks and wikilink autocomplete are all off by design.
 
-Browsing, searching and linking are precisely the surfaces `backstage/` exists
+Browsing, searching and linking are precisely the surfaces `.backstage/` exists
 to switch off. Putting the projection there and re-enabling them one at a time
 would mean unpicking the single predicate the rest of the app depends on.
 
@@ -231,14 +231,33 @@ through `aliases:`. That is a better trade than eleven notes reachable only by a
 number that starts over in October.
 
 **The importer's files go in backstage**:
-`backstage/calendar/<Account>/<year>/<month>/`, with `<Account>` the name the
-account already has — `backstage/calendar/Fastmail/2026/09/Standup (a41b).md`.
+`.backstage/calendar/<Account>/<year>/<month>/`, with `<Account>` the name the
+account already has — `.backstage/calendar/Fastmail/2026/09/Standup (a41b).md`.
 Why backstage rather than a visible folder is §1.1: a meeting import is for the
 agenda, and everywhere else it was noise. (An earlier layout used a visible
 `Calendar/Subscribed/`; the helper moves anything it finds there on its first
 run with this one.)
 
-Everything under `backstage/calendar/` is the importer's, so emptying it clears
+**The folder is a dot-folder, and a helper has to look in it on purpose.** It
+was `backstage/` until Slate renamed it, so that no folder made by hand can land
+in it and other apps opening the vault (Obsidian, Finder) leave it out. Most
+directory walkers skip names starting with a dot by default (Foundation's
+`.skipsHiddenFiles`, `fast-glob`, a shell's `*`); a helper must not, for
+`.backstage/` at the root and nowhere else, or it finds none of its own files.
+Any other dot-name stays someone else's, as it is for Slate (`core/ignore.ts`).
+
+Slate moves a vault from before across by itself, after the first sync on each
+device: everything it and the helper wrote directly into `backstage/` (the
+settings files, `devices/`, `encryption/`, `trash/`, `calendar/`) goes to the
+same place under `.backstage/`, as an ordinary move, so path links follow. A
+helper that follows its files by `uid:` (§6.2) needs nothing else: until the
+move it finds them at the old address and updates them there, and after it, at
+the new one. What it writes new goes to `.backstage/calendar/` either way. It
+should treat `backstage/trash/` as trash as well as `.backstage/trash/` until
+every device has moved, since a meeting deleted on a device that has not moved
+yet is put there.
+
+Everything under `.backstage/calendar/` is the importer's, so emptying it clears
 the imports and nothing of yours — which is why your notes on a meeting and a
 meeting you detach are both filed in `Calendar/<year>/<month>/` (§5.5), never in
 there.
@@ -248,12 +267,12 @@ second: added later, it would move every file already written, which breaks
 links and the manifest's paths (§6.2) alike. The year and month levels are the
 same browsability argument as for hand-made events.
 
-**Slate reads none of the names below `backstage/`**, and must not start to.
-The only folder it knows is `backstage/` itself, which predates this design and
-means what it always has. What a note *is* comes from its frontmatter — the
+**Slate reads none of the names below `.backstage/`**, and must not start to.
+The only folder it knows is `.backstage/` itself, which predates this design (as
+`backstage/`) and means what it always has. What a note *is* comes from its frontmatter — the
 agenda takes any imported event anywhere in backstage outside its trash —
 and where Slate files something (your notes, a detached meeting) is worked out
-from its `start:`. So the folders under `backstage/calendar/` are the helper's
+from its `start:`. So the folders under `.backstage/calendar/` are the helper's
 setting to change.
 
 **A file's name is stable for the life of its record.** When a meeting is
@@ -744,7 +763,7 @@ moving a folder of them all work as they do for any file, because the helper
 finds its files by `uid:` wherever they are (§6.2). (For meetings this is
 mostly moot: they are in backstage, and reached from the agenda.) Reading,
 linking and asking about it all work too, and so does deleting — a deleted
-meeting goes to `backstage/trash/`, off the agenda, and the helper writes it
+meeting goes to `.backstage/trash/`, off the agenda, and the helper writes it
 afresh on its next run while the calendar still has it (§6.2). To be rid of a
 meeting, delete it in the calendar.
 
@@ -791,7 +810,7 @@ plan is `docs/SERVER-PLAN.md` in the helper's repository.*
 
 ```
 macOS Calendar accounts ──EventKit──┐
-                                    ├──> records ──project──> <vault>/backstage/calendar/<Account>/
+                                    ├──> records ──project──> <vault>/.backstage/calendar/<Account>/
 macOS Contacts accounts ──Contacts──┘                          <vault>/Contacts/Address Book/<Account>/
 ```
 
@@ -813,7 +832,7 @@ folder is chosen once and kept as a security-scoped bookmark.
 State lives **outside the vault**, in the helper's own directory:
 
 ```json
-{ "uid@provider": { "path": "backstage/calendar/Fastmail/2026/09/….md", "hash": "sha256…", "gen": 41 } }
+{ "uid@provider": { "path": ".backstage/calendar/Fastmail/2026/09/….md", "hash": "sha256…", "gen": 41 } }
 ```
 
 A file is overwritten or deleted only when **all three** hold:
@@ -835,7 +854,7 @@ path and the file is kept up to date there, under whatever name it now has.
 This is what lets a person move `Contacts/Address Book` wholesale, or file one
 contact somewhere else, with no setting to change and nothing duplicated.
 
-**Never follow a file into `backstage/trash/`.** Deleting a note in Slate moves
+**Never follow a file into `.backstage/trash/`.** Deleting a note in Slate moves
 it there, `source:` and `uid:` intact, and a search by `uid:` finds it. Followed,
 the helper kept the trashed copy up to date and never wrote the meeting again —
 a deleted meeting stayed deleted while the calendar still had it. The trash is
@@ -1026,7 +1045,7 @@ files: names, frontmatter, bodies, attendee linking. No frameworks, no
 permissions.
 
 **7 · Writer.** §6.2 against a real folder: the manifest, the three-condition
-rule, following files by `uid:` and never into `backstage/trash/`, re-creating
+rule, following files by `uid:` and never into `.backstage/trash/`, re-creating
 missing files, both deletion paths, idempotence (§6.5).
 
 **8 · Contacts.** The Contacts framework source (§2.2), projected before events

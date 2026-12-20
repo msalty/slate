@@ -79,7 +79,7 @@ describe('settings saved while their sync record is being written', () => {
     const hooks: Hooks = {}
     const vault = await vaultWith(hooks)
     await vault.writeBackstage('config.json', { theme: 'old' })
-    const path = 'backstage/config.json'
+    const path = '.backstage/config.json'
     const f = vault.getRaw(path)!
     let saving: Promise<void> | undefined
     hooks.putFile = async (row) => {
@@ -336,7 +336,7 @@ describe('a Detach whose move out of backstage fails', () => {
     const vault = await vaultWith(hooks)
     const imports = await import('./imports')
     const path = await vault.createNote(
-      'backstage/calendar/Work/2026/09',
+      '.backstage/calendar/Work/2026/09',
       'Standup (a41b)',
       '---\ntitle: Standup\nstart: 2026-09-21T09:00\nsource: work\nuid: u1\n---\n',
       () => 'Standup (a41b)',
@@ -362,7 +362,7 @@ describe('a Detach whose keys cannot be taken off after the move', () => {
     const vault = await vaultWith(hooks)
     const imports = await import('./imports')
     const path = await vault.createNote(
-      'backstage/calendar/Work/2026/09',
+      '.backstage/calendar/Work/2026/09',
       'Standup (a41b)',
       '---\ntitle: Standup\nstart: 2026-09-21T09:00\nsource: work\nuid: u1\n---\n',
       () => 'Standup (a41b)',

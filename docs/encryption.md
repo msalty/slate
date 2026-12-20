@@ -141,7 +141,7 @@ every note ever encrypted stays readable.
 
 ### 3.1 The keyring
 
-`backstage/encryption/keyring.json`, synced like every other backstage file:
+`.backstage/encryption/keyring.json`, synced like every other backstage file:
 
 ```json
 {
@@ -270,7 +270,7 @@ version, because it changes no text. It goes on past a note that will not
 decrypt, counting it, and stops if the vault locks; the toast says how many it
 changed and how many it couldn't. Until every note is done, Settings →
 Encryption says how many are still under an older key and offers *Re-encrypt
-now*, which picks the job up where it left off. Files in `backstage/` are left
+now*, which picks the job up where it left off. Files in `.backstage/` are left
 alone: the recovery kit's README holds example tokens, not secrets.
 
 The old recovery key stops working: it wraps the old keyring, and the new one
@@ -700,7 +700,7 @@ Written into the vault at setup, and refreshed when a newer Slate ships a newer
 kit:
 
 ```
-backstage/encryption/
+.backstage/encryption/
   keyring.json   the wrapped keys (§3.1)
   README.md      this format, in full, and how to decrypt by hand
   decrypt.html   a single offline page: open it in any browser, pick the vault
@@ -724,14 +724,23 @@ afternoon in any language. Its source is `src/core/crypto/kit/decrypt.py`.
 implementation, and both Slate's tests and `decrypt.py --self-test` check them.
 This is what keeps the implementations honest.
 
-### 11.1 Why `backstage/`
+### 11.1 Why `.backstage/`
 
-`backstage/` is where Slate keeps the vault's own bookkeeping: `config.json`,
+`.backstage/` is where Slate keeps the vault's own bookkeeping: `config.json`,
 `folders.json`, `templates.json` and the device registry. It syncs to every
 device and is hidden from the note list, search and the agenda. The keyring is
 exactly that kind of file, and the recovery kit is something you read only when
-you are outside Slate, browsing the vault folder on disk, which is where
-`backstage/` is plainly visible.
+you are outside Slate, browsing the vault folder on disk.
+
+It was `backstage/` when this was written, and plainly visible on disk. As
+`.backstage/` it is hidden there by default, like every dot-name, and that is
+the one cost of the rename to this design (the reasons for it are in the
+README, under *How your notes are stored*). It is met in the kit itself rather
+than by putting the kit somewhere else: the Encryption card and `decrypt.html`
+both say the folder is hidden and that ⌘⇧. shows it in Finder or a file picker,
+and `decrypt.py` looks for the keyring in `.backstage/` and then `backstage/`,
+so it works on a copy of the vault from either side of the rename. Kit version
+2 is the one with those changes; a device writes it over a version 1 kit.
 
 Two things this needed, both built in phase 2:
 
@@ -740,7 +749,7 @@ Two things this needed, both built in phase 2:
   sync already treats those extensions.
 - The keyring needs the semantic merge from §3.1 rather than the default
   textual one. The sync engine's merge step (`mergeFor` in `engine.ts`) uses
-  `mergeKeyringTexts` for `backstage/encryption/keyring.json`, even when there
+  `mergeKeyringTexts` for `.backstage/encryption/keyring.json`, even when there
   is no common base, as when two devices set up encryption independently.
 
 ---

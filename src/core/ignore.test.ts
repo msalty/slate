@@ -1,7 +1,7 @@
 /** Other tools' files, which no sync target reads, writes or deletes. */
 
 import { describe, expect, it } from 'vitest'
-import { isIgnoredPath } from './ignore'
+import { isIgnoredEntry, isIgnoredPath } from './ignore'
 
 describe('isIgnoredPath', () => {
   it('ignores the owner file Office keeps beside an open document', () => {
@@ -28,7 +28,21 @@ describe('isIgnoredPath', () => {
 
   /* The device records and trash have to keep syncing. */
   it('never matches Slate’s own files', () => {
-    expect(isIgnoredPath('backstage/devices/id-mac.json')).toBe(false)
-    expect(isIgnoredPath('backstage/trash/Old.md')).toBe(false)
+    expect(isIgnoredPath('.backstage/devices/id-mac.json')).toBe(false)
+    expect(isIgnoredPath('.backstage/trash/Old.md')).toBe(false)
+    expect(isIgnoredPath('.backstage')).toBe(false)
+  })
+
+  /*
+   * Exempt at the root and only there: anywhere else a `.backstage` is some
+   * other tool's, and the rule still holds inside Slate's own folder.
+   */
+  it('exempts .backstage only at the vault’s root', () => {
+    expect(isIgnoredPath('Work/.backstage/config.json')).toBe(true)
+    expect(isIgnoredPath('.backstage/.DS_Store')).toBe(true)
+    expect(isIgnoredPath('.backstage/calendar/.abc.slate-bridge.tmp')).toBe(true)
+    expect(isIgnoredEntry('', '.backstage')).toBe(false)
+    expect(isIgnoredEntry('Work', '.backstage')).toBe(true)
+    expect(isIgnoredEntry('', '.obsidian')).toBe(true)
   })
 })

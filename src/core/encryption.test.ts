@@ -96,16 +96,16 @@ describe('setting up encryption', () => {
   it('writes the keyring and the recovery kit into backstage, out of sight', async () => {
     const d = await makeDevice('a')
     await setUp(d)
-    const at = (name: string) => d.vault.getRaw(`backstage/encryption/${name}`)
+    const at = (name: string) => d.vault.getRaw(`.backstage/encryption/${name}`)
     expect(at('keyring.json')).toMatchObject({ kind: 'note', mime: 'application/json' })
-    expect(at('README.md')?.text).toMatch(/^<!-- slate-recovery-kit 1 -->/)
+    expect(at('README.md')?.text).toMatch(/^<!-- slate-recovery-kit 2 -->/)
     expect(at('test-vectors.json')?.kind).toBe('note')
     // Stored as bytes, the way a pull would bring them back on another device.
     expect(at('decrypt.py')?.kind).toBe('attachment')
     const html = await at('decrypt.html')!.blob!.text()
     expect(html).toContain('hashwasm')
     expect(html).not.toContain('<!--ARGON2-->')
-    expect(d.vault.notes.value.some((n) => n.path.startsWith('backstage/'))).toBe(false)
+    expect(d.vault.notes.value.some((n) => n.path.startsWith('.backstage/'))).toBe(false)
     expect(d.vault.attachments.value).toEqual([])
   })
 
@@ -312,7 +312,7 @@ describe('the keyring, by sync', () => {
     await b.enc.unlockVault({ password: 'pw' })
     const t = await a.token.encryptText(a.enc.vaultKeys.value!, 'inline', 'across')
     expect(await b.token.decryptText(b.enc.vaultKeys.value!, 'inline', t)).toBe('across')
-    expect(b.vault.getRaw('backstage/encryption/decrypt.html')?.kind).toBe('attachment')
+    expect(b.vault.getRaw('.backstage/encryption/decrypt.html')?.kind).toBe('attachment')
   })
 
   it('a password changed on two devices at once merges instead of conflicting', async () => {
@@ -396,13 +396,13 @@ describe('the recovery kit', () => {
   it('is written over an older kit and never over a newer one', async () => {
     const d = await makeDevice('a')
     await setUp(d)
-    const readme = 'backstage/encryption/README.md'
+    const readme = '.backstage/encryption/README.md'
     await d.vault.writeBackstageText('encryption/README.md', '<!-- slate-recovery-kit 99 -->\nfrom the future')
     expect(await d.enc.writeRecoveryKit()).toBe(false)
     expect(d.vault.getText(readme)).toContain('from the future')
 
     await d.vault.writeBackstageText('encryption/README.md', 'no marker at all')
     expect(await d.enc.writeRecoveryKit()).toBe(true)
-    expect(d.vault.getText(readme)).toMatch(/^<!-- slate-recovery-kit 1 -->/)
+    expect(d.vault.getText(readme)).toMatch(/^<!-- slate-recovery-kit 2 -->/)
   })
 })

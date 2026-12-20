@@ -35,7 +35,8 @@
 
 import { signal } from '@preact/signals'
 import type { RemoteAdapter, RemoteEntry, SyncMeta, SyncSlot, SyncStatus, VaultFile } from './types'
-import { isPreconditionFailed } from './types'
+import { BACKSTAGE, isPreconditionFailed } from './types'
+import { isLegacyBackstage } from './legacy'
 import { type MergeResult, merge3 } from './merge'
 import { KEYRING_PATH, type VaultKeys, mergeKeyringTexts } from './crypto/keyring'
 import { decryptNote, encryptNote } from './crypto/note'
@@ -372,6 +373,8 @@ export class SyncEngine {
       const remoteFiles = new Map<string, RemoteEntry>()
       for (const e of remoteList) if (!e.isDir && !isIgnoredPath(e.path)) remoteFiles.set(e.path, e)
       await this.adoptTarget(remoteFiles)
+      const blind = hiddenFolderMissing(this.cfg.slot, remoteFiles)
+      if (blind) throw new Error(blind(this.remote().describe()))
 
       /*
        * Other tools' files — lock files, `.git`, `.obsidian` — on either side.
@@ -1006,4 +1009,45 @@ export class SyncEngine {
     for (let n = 2; getRaw(out); n++) out = `${base} ${n}${ext}`
     return out
   }
+}
+
+
+/**
+ * A listing that cannot see the vault's own folder, refused before it can
+ * delete anything. Returns the message to stop with, or undefined when the
+ * listing is fine.
+ *
+ * `.backstage/` is a dot-folder, and not every server lists those. copyparty,
+ * by default, stores a file uploaded to `.backstage/` and then leaves the whole
+ * folder out of every listing; some nginx setups do the same or worse. Read
+ * literally, that listing says another device deleted every file in there, and
+ * the engine would replicate it: settings, folder definitions, templates, the
+ * keyring and imported meetings deleted from every target, and deleted again
+ * each time something wrote them back. That happened.
+ *
+ * So when this device holds files in `.backstage/` that it has already agreed
+ * with this target, and the listing shows none of `.backstage/` at all, the
+ * listing is wrong rather than the vault empty, and the run stops. A first sync
+ * with a new or empty server is unaffected: `adoptTarget` has cleared the
+ * records by then, so nothing here is "already agreed". A listing holding the
+ * folder's old address (`backstage/`, from a backup of a vault from before the
+ * rename) is let through: that is a restore, and core/backstagemove.ts brings
+ * it across.
+ */
+export function hiddenFolderMissing(
+  slot: SyncSlot,
+  remote: ReadonlyMap<string, RemoteEntry>,
+): ((where: string) => string) | undefined {
+  const prefix = `${BACKSTAGE}/`
+  for (const path of remote.keys()) {
+    if (path.startsWith(prefix) || isLegacyBackstage(path)) return undefined
+  }
+  const agreed = listAll().some(
+    (f) => !f.deleted && f.path.startsWith(prefix) && metaFor(f, slot).baseHash !== undefined,
+  )
+  if (!agreed) return undefined
+  return (where) =>
+    `${where} lists no ${BACKSTAGE}/ folder, though this device has synced files there. ` +
+    `The server is probably hiding names that start with a dot. Nothing was changed. ` +
+    `Let it list them (on copyparty, the volume flag "dots", or the "." permission), then sync again.`
 }

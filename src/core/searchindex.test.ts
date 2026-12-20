@@ -233,7 +233,7 @@ describe('keeping up with the vault', () => {
   it('never answers with backstage, which is not a note', async () => {
     const v = await seeded()
     await v.writeBackstage('folders.json', ['Sprint planning is not in here'])
-    for (const hit of v.search('sprint')) expect(hit.entry.path.startsWith('backstage/')).toBe(false)
+    for (const hit of v.search('sprint')) expect(hit.entry.path.startsWith('.backstage/')).toBe(false)
     agree(v, 'sprint')
   })
 })

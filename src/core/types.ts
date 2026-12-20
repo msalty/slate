@@ -2,7 +2,7 @@
  * Core data model.
  *
  * The vault is a flat set of files addressed by POSIX-style relative path
- * ("Work/Meeting Notes.md", "backstage/config.json"). Everything the app knows
+ * ("Work/Meeting Notes.md", ".backstage/config.json"). Everything the app knows
  * lives in files inside the vault — there is no hidden application database that
  * a user could lose by moving their folder. IndexedDB is a *cache and journal*
  * of that file set, never the sole home of anything.
@@ -380,7 +380,7 @@ export interface AppSettings {
    * The optional language-model connection.
    *
    * Device-local in its entirety, beside the WebDAV password rather than in
-   * `backstage/config.json`: an API key in the vault would be an API key on
+   * `.backstage/config.json`: an API key in the vault would be an API key on
    * every device you sync to and in every backup of it. The model and address
    * ride along on the same side of that line — they are cheap to retype, and
    * splitting one setting across two homes to save four words of typing would
@@ -503,5 +503,16 @@ export interface AppSettings {
   stayUnlocked: boolean
 }
 
-export const BACKSTAGE = 'backstage'
+/**
+ * The vault's own folder: settings, folder definitions, device records, the
+ * keyring, the trash and imported meetings. Hidden from every list, synced like
+ * everything else.
+ *
+ * A dot-name, so that no folder somebody makes by hand can land in it (names
+ * they type never start with a dot; see `safeSegment`) and so that other apps
+ * opening the same folder (Obsidian, Finder, `ls`) leave it out the way they
+ * leave out `.obsidian` and `.git`. It used to be `backstage/`; see
+ * core/backstagemove.ts for how a vault from then is brought across.
+ */
+export const BACKSTAGE = '.backstage'
 export const TRASH = `${BACKSTAGE}/trash`
