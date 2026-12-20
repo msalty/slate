@@ -32,7 +32,14 @@
  */
 
 import { signal } from '@preact/signals'
-import { adoptFromStorage, adoptMove, onVaultMove, onVaultWrite } from '../core/vault'
+import {
+  adoptDeferred,
+  adoptFromStorage,
+  adoptMove,
+  deferAdoption,
+  onVaultMove,
+  onVaultWrite,
+} from '../core/vault'
 import { activeVaultId } from '../core/vaults'
 
 /** The URL a popout window opens with: `#note=<path>&w=<window id>`. */
@@ -165,12 +172,19 @@ export function installMirror(): void {
   channel.onmessage = (e: MessageEvent<Message>) => {
     const msg = e.data
     if (!msg) return
-    if (msg.kind === 'wrote') void adoptFromStorage(msg.paths)
+    if (msg.kind === 'wrote') {
+      // In the background, noted and read on the way back: see `deferAdoption`.
+      if (document.visibilityState === 'hidden') deferAdoption(msg.paths)
+      else void adoptFromStorage(msg.paths)
+    }
     else if (msg.kind === 'moved') adoptMove(msg.from, msg.to)
     else if (msg.kind === 'holds') held(msg.id, msg.path)
     else if (msg.kind === 'hello') reportHolding(holding)
     else if (msg.kind === 'release' && msg.path === holding) window.close()
   }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void adoptDeferred()
+  })
   // Adopting does not write, so this cannot bounce back and forth.
   onVaultWrite((paths) => channel?.postMessage({ kind: 'wrote', paths } satisfies Message))
   onVaultMove((from, to) => channel?.postMessage({ kind: 'moved', from, to } satisfies Message))

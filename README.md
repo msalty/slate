@@ -3122,7 +3122,19 @@ Being honest about what isn't done, roughly in the order I'd tackle it:
   Ordinary tabs are a different case and are handled: every window mirrors its
   writes to the others over a BroadcastChannel, and a run takes a Web Lock, so
   two tabs of the app share one picture of the vault and only one of them syncs
-  at a time.
+  at a time. Settings follow the same way: change the backend in one window and
+  every other window of that vault switches with it. And the turn goes to a
+  window on screen. A window in the background starts no sync while another is
+  on screen, and one already syncing when a window on screen asks stops after
+  the files in hand and hands over, so the window you are looking at carries on
+  at once. That matters on Android, where the installed app and a Chrome tab at
+  the same address are two windows of one vault and a tab in the background is
+  woken about once a minute. A window in the background also stops reading the
+  other windows' writes as they happen, and catches up when it comes back on
+  screen or before its own next sync: a background tab frozen in the middle of
+  one of those reads kept the shared database busy, and the window on screen
+  waited for it. A window alone in the background, such as the app behind other
+  windows on a desktop, syncs as before.
 - **The search index is rebuilt from nothing each session** — it lives in
   memory, so a reload, or an installed app the OS has evicted, starts again. It
   is only built by vaults big enough to want one, it runs in idle slices and

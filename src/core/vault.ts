@@ -425,6 +425,36 @@ export function adoptFromStorage(paths: readonly string[]): Promise<void> {
 }
 
 /**
+ * Another window's writes, noted now and read later.
+ *
+ * For a window in the background. Reading them as they are announced opens a
+ * transaction on the shared database for every batch the other window writes,
+ * and a background tab that the system freezes halfway through one holds it
+ * until it is next woken — on Android about a minute later — while every write
+ * the window on screen makes waits behind it. That is how a vault the iPhone
+ * pulled in seconds still crawled with the sync in the right window.
+ *
+ * So they are only remembered, and read in one pass by `adoptDeferred`: when
+ * the window comes back on screen, and before any run of its own sync engine,
+ * which must never reconcile from a copy older than the database.
+ */
+let deferredPaths = new Set<string>()
+
+export function deferAdoption(paths: readonly string[]): void {
+  for (const p of paths) deferredPaths.add(p)
+}
+
+/** Read whatever `deferAdoption` set aside, and wait for any read already under way. */
+export function adoptDeferred(): Promise<void> {
+  if (deferredPaths.size) {
+    const paths = [...deferredPaths]
+    deferredPaths = new Set()
+    return adoptFromStorage(paths)
+  }
+  return queuedRun ?? Promise.resolve()
+}
+
+/**
  * A burst of announcements is one read.
  *
  * A sync that installs three hundred files broadcasts them as they land, and

@@ -341,3 +341,54 @@ describe('settings from a build that had fewer keys', () => {
     expect(s.settings.value.webdav.root).toBe('Notes')
   })
 })
+
+/*
+ * Two windows of one vault — on Android, the installed app and a Chrome tab at
+ * the same address. Each read the settings once, at load, so one could sync
+ * with WebDAV while the other sat on "Local only", for as long as both stayed
+ * open, and the sync was left to whichever was in the background.
+ */
+describe('two windows of one vault', () => {
+  const settle = () => new Promise((r) => setTimeout(r, 400))
+
+  it('see each other’s changes at once, both ways', async () => {
+    const name = `slate-settings-windows-${++seq}`
+    const app = await boot(name)
+    const tab = await boot(name)
+    expect(tab.s.settings.value.backend).toBe('none')
+
+    app.s.update({ backend: 'webdav' })
+    app.s.updateWebdav({ url: 'https://notes.example.com/dav/mike/', username: 'mike' })
+    await settle()
+    expect(tab.s.settings.value.backend).toBe('webdav')
+    expect(tab.s.settings.value.webdav.url).toBe('https://notes.example.com/dav/mike/')
+
+    tab.s.update({ syncIntervalSec: 300 })
+    await settle()
+    expect(app.s.settings.value.syncIntervalSec).toBe(300)
+    expect(app.s.settings.value.backend).toBe('webdav')
+  })
+
+  it('do not write back what another window saved', async () => {
+    const name = `slate-settings-windows-${++seq}`
+    const app = await boot(name)
+    const tab = await boot(name)
+    app.s.update({ backend: 'webdav' })
+    await settle()
+
+    // Had the tab saved what it was told, it would announce it, the app would
+    // take it again, and the two would go on forever. Nothing is pending here.
+    tab.s.flushSettings()
+    const stored = await tab.db.getMeta<{ backend: string }>('settings')
+    expect(stored?.backend).toBe('webdav')
+    expect(tab.s.settings.value.backend).toBe('webdav')
+  })
+
+  it('leave windows of other vaults alone', async () => {
+    const work = await boot(`slate-settings-windows-${++seq}`)
+    const home = await boot(`slate-settings-windows-${++seq}`)
+    work.s.update({ backend: 'webdav' })
+    await settle()
+    expect(home.s.settings.value.backend).toBe('none')
+  })
+})

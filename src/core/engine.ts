@@ -43,6 +43,7 @@ import { decryptNote, encryptNote } from './crypto/note'
 import { isSealedText, vaultKeys } from './sealed'
 import {
   acceptDeletion,
+  adoptDeferred,
   addAttachment,
   clearCloudMeta,
   clearFolderMeta,
@@ -190,6 +191,42 @@ async function conflictCopyText(header: string, remote: string): Promise<string>
   return header + remote
 }
 
+/*
+ * Whether this window is on screen. A probe rather than a read of `document`,
+ * so the tests can run two "windows" in one process, one of them hidden.
+ */
+let hiddenProbe = (): boolean =>
+  typeof document !== 'undefined' && document.visibilityState === 'hidden'
+
+const visibilityListeners = new Set<() => void>()
+let documentWatched = false
+
+function hiddenNow(): boolean {
+  return hiddenProbe()
+}
+
+function onVisibilityChange(fn: () => void): void {
+  visibilityListeners.add(fn)
+  if (!documentWatched && typeof document !== 'undefined') {
+    documentWatched = true
+    document.addEventListener('visibilitychange', visibilityChanged)
+  }
+}
+
+/** Tell the engines this window came on screen or left it. The document's own event does, where there is one. */
+export function visibilityChanged(): void {
+  for (const fn of visibilityListeners) fn()
+}
+
+/** Replace how this window learns whether it is on screen. For tests. */
+export function setVisibilityProbe(probe: () => boolean): void {
+  hiddenProbe = probe
+}
+
+function webLocks(): LockManager | undefined {
+  return typeof navigator === 'undefined' ? undefined : navigator.locks
+}
+
 export class SyncEngine {
   readonly status = signal<SyncStatus>({ phase: 'idle', pendingCount: 0, conflictCount: 0 })
 
@@ -210,6 +247,22 @@ export class SyncEngine {
   private running: Promise<void> | undefined
   /** Set when a run is requested while one is already in flight. */
   private rerunRequested = false
+  /**
+   * A window on screen asked for this run. Kept for the whole run and acted on
+   * once this window is in the background: the request can arrive a moment
+   * before it gets there, and a request dropped then was a minute's wait.
+   */
+  private handOverAsked = false
+  /** This run is giving way: set once a request is acted on. */
+  private handOver = false
+  /** This run stopped for that reason: the other windows are told once its lock is free. */
+  private handedOver = false
+  private channel: BroadcastChannel | undefined
+  private channelName: string | undefined
+  /** This window's claim to be on screen, while it is. See `trackVisibility`. */
+  private onScreen: { release: () => void; released: Promise<unknown> } | undefined
+  private releasing: Promise<unknown> | undefined
+  private visibilityTracked = false
 
   /**
    * Bumped every time the adapter changes.
@@ -323,7 +376,94 @@ export class SyncEngine {
       this.setStatus({ phase: 'offline', detail: 'Offline — changes are saved locally' })
       return
     }
+    this.trackVisibility()
+    if (hiddenNow() && (await this.shownElsewhere())) {
+      this.setStatus({ detail: 'A window on screen is syncing this vault' })
+      return
+    }
     return this.withLock(() => this.runLocked())
+  }
+
+  /*
+   * Windows on screen sync; windows in the background give way to them.
+   *
+   * Two windows of one vault — on a phone, the installed app and a browser tab
+   * at the same address — take turns through the lock below, and the turn used
+   * to go to whichever asked first. Often that was the one in the background,
+   * which Android wakes about once a minute: it would download a batch of five
+   * files each time, while the window being looked at reported that another
+   * window was syncing. A vault an iPhone pulled in seconds took hours.
+   *
+   * So a window on screen holds a shared lock saying so, for as long as it is
+   * on screen. A window in the background starts no run while any window holds
+   * it. And one already running when a window on screen comes asking stops after
+   * the files in hand, releases the sync lock and says so, and the window on
+   * screen starts at once. A window alone in the background — a desktop with
+   * Slate behind other windows — syncs exactly as it always did.
+   */
+  private onScreenLock(): string {
+    return `${this.cfg.lock()}:on-screen`
+  }
+
+  private trackVisibility(): void {
+    if (this.visibilityTracked || !webLocks()) return
+    this.visibilityTracked = true
+    const update = () => {
+      const locks = webLocks()
+      if (!locks) return
+      if (!hiddenNow() && !this.onScreen) {
+        let release!: () => void
+        const held = new Promise<void>((r) => (release = r))
+        const released = locks
+          .request(this.onScreenLock(), { mode: 'shared' }, () => held)
+          .catch(() => undefined)
+        this.onScreen = { release, released }
+      } else if (hiddenNow() && this.onScreen) {
+        this.onScreen.release()
+        this.releasing = this.onScreen.released
+        this.onScreen = undefined
+      }
+    }
+    onVisibilityChange(update)
+    update()
+  }
+
+  /** Whether another window of this vault is on screen. Asked only while this one is not. */
+  private async shownElsewhere(): Promise<boolean> {
+    const locks = webLocks()
+    if (!locks) return false
+    // This window's own claim goes first, or it would find itself.
+    await this.releasing
+    const { held = [] } = await locks.query()
+    return held.some((l) => l.name === this.onScreenLock())
+  }
+
+  /** The other windows of this vault, for handing a run over. Only where there are locks to take turns with. */
+  private talk(): BroadcastChannel | undefined {
+    if (typeof BroadcastChannel === 'undefined' || !webLocks()) return undefined
+    const name = `${this.cfg.lock()}:hand-over`
+    if (this.channelName !== name) {
+      this.channel?.close()
+      const ch = new BroadcastChannel(name)
+      ch.onmessage = (e: MessageEvent<{ type?: string }>) => this.hear(e.data?.type)
+      this.channel = ch
+      this.channelName = name
+    }
+    return this.channel
+  }
+
+  /** Whether this run should stop for a window on screen: asked, and now in the background. */
+  private givingWay(): boolean {
+    if (!this.handOver && this.handOverAsked && hiddenNow()) this.handOver = true
+    return this.handOver
+  }
+
+  private hear(type: string | undefined): void {
+    if (type === 'hand-over') {
+      if (this.running) this.handOverAsked = true
+    } else if (type === 'handed-over') {
+      if (!hiddenNow()) void this.run()
+    }
   }
 
   /**
@@ -349,7 +489,16 @@ export class SyncEngine {
       ran = true
       await body()
     })
-    if (!ran) this.setStatus({ detail: 'Another window of this vault is syncing…' })
+    if (!ran) {
+      // A window in the background holding it gives it up; see `trackVisibility`.
+      if (!hiddenNow()) this.talk()?.postMessage({ type: 'hand-over' })
+      this.setStatus({ detail: 'Another window of this vault is syncing…' })
+      return
+    }
+    if (this.handedOver) {
+      this.handedOver = false
+      this.talk()?.postMessage({ type: 'handed-over' })
+    }
   }
 
   private async runLocked(): Promise<void> {
@@ -357,9 +506,16 @@ export class SyncEngine {
     /** Files this run could not reconcile. See `recentFailures`. */
     const failures: Array<{ path: string; error: string }> = []
     this.runGeneration = this.generation
+    this.handOver = false
+    this.handOverAsked = false
+    // Open before anything is asked of the target, so a window on screen asking
+    // for the run is heard while it is still worth giving up.
+    this.talk()
     try {
       // Anything this device pushed since the last run is written out now, so it
       // travels with this run rather than waiting for the next one.
+      // Another window's writes that this one, in the background, only noted.
+      await adoptDeferred()
       if (this.cfg.publishDevices) await persistDeviceRegistry()
       this.setStatus({
         phase: 'listing',
@@ -415,7 +571,7 @@ export class SyncEngine {
         const workers = Array.from({ length: Math.min(CONCURRENCY, batch.length) }, async () => {
           // A target swapped out from under the run makes the rest of the plan
           // meaningless, so the workers stop rather than failing every file in turn.
-          while (cursor < batch.length && this.runGeneration === this.generation) {
+          while (cursor < batch.length && this.runGeneration === this.generation && !this.givingWay()) {
             const path = batch[cursor++]
             try {
               // The local side is read when the item actually runs, not before: a
@@ -438,11 +594,20 @@ export class SyncEngine {
       }
 
       await phase(devicePaths)
-      await phase(rest)
-      if (this.cfg.publishDevices) await this.pushDeviceRegistry()
+      if (!this.givingWay()) await phase(rest)
 
       this.recentConflicts.value = conflicts
       this.recentFailures.value = failures
+
+      if (this.handOver) {
+        // Given up to a window on screen, which carries on from here. Not
+        // "Synced": the two sides were not compared to the end.
+        this.handOver = false
+        this.handedOver = true
+        this.setStatus({ phase: 'idle', progress: undefined, detail: 'Handed over to a window on screen' })
+        return
+      }
+      if (this.cfg.publishDevices) await this.pushDeviceRegistry()
 
       if (failures.length) {
         // Degraded, not done. `lastSyncAt` is the moment the two sides were last
