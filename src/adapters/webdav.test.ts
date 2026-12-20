@@ -149,4 +149,36 @@ describe('a WebDAV listing', () => {
     expect(paths).toEqual(['Note.md'])
     expect(asked).toContain('.backstage')
   })
+
+  it('finds the files under a vault folder or address with a space in it', async () => {
+    for (const [url, root, prefix] of [
+      ['https://dav.example.com/dav/alice/', 'My Notes', '/dav/alice/My%20Notes'],
+      ['https://dav.example.com/dav/Jane%20Doe', '', '/dav/Jane%20Doe'],
+    ]) {
+      vi.stubGlobal('fetch', async (u: string) => {
+        const dir = new URL(u).pathname.replace(/\/$/, '')
+        const rows =
+          dir === prefix
+            ? [`${prefix}/`, `${prefix}/Hello%20there.md`, `${prefix}/Sub%20folder/`]
+            : dir === `${prefix}/Sub%20folder`
+              ? [`${prefix}/Sub%20folder/`, `${prefix}/Sub%20folder/Deep.md`]
+              : null
+        if (!rows) return new Response('', { status: 404 })
+        const xml = rows
+          .map(
+            (h) =>
+              `<d:response><d:href>${h}</d:href><d:propstat><d:prop>` +
+              (h.endsWith('/') ? '<d:resourcetype><d:collection/></d:resourcetype>' : `<d:getetag>"${h}"</d:getetag>`) +
+              `</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`,
+          )
+          .join('')
+        return new Response(`<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">${xml}</d:multistatus>`, {
+          status: 207,
+        })
+      })
+      const adapter = new WebdavAdapter({ url, username: '', password: '', root })
+      const paths = (await adapter.list()).filter((e) => !e.isDir).map((e) => e.path)
+      expect(paths.sort(), url + root).toEqual(['Hello there.md', 'Sub folder/Deep.md'])
+    }
+  })
 })
