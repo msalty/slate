@@ -14,7 +14,7 @@
  *      tree with Depth: 1 instead, which every server supports.
  */
 
-import { NotFound, PreconditionFailed, type RemoteAdapter, type RemoteEntry } from '../core/types'
+import { BACKSTAGE, NotFound, PreconditionFailed, type RemoteAdapter, type RemoteEntry } from '../core/types'
 import { normPath } from '../core/util'
 import { REQUEST_TIMEOUT_MS, bodySize, isTimeout, timeoutSignal, transferTimeout } from './net'
 
@@ -167,6 +167,15 @@ export class WebdavAdapter implements RemoteAdapter {
           }
         }
       }
+      /*
+       * Look inside `.backstage/` whether or not the root listing showed it.
+       * Some servers leave dot-names out of listings but serve them by name
+       * (copyparty does, unless the volume has the "dots" flag), and a vault
+       * listed without its own folder reads as a vault whose settings were
+       * deleted elsewhere. A server that has no such folder answers 404, which
+       * listOne takes as empty.
+       */
+      if (depth === 0 && !seen.has(BACKSTAGE)) dirs.push(BACKSTAGE)
       frontier = dirs
       depth++
     }

@@ -2495,7 +2495,7 @@ serve the app from the same origin.
 </details>
 
 <details>
-<summary><b>copyparty</b> — must be allowed to overwrite</summary>
+<summary><b>copyparty</b> — must be allowed to overwrite and to list dot-names</summary>
 
 By default copyparty never replaces a file on upload: a PUT to a name that
 already exists is saved beside it as `Note.md-1796019915.623431-XUPAdR9v.md`
@@ -2528,6 +2528,20 @@ earlier version of Slate synced through copyparty without these, the renamed
 vault. Each holds the text of one edit, and the newest holds the latest. Fix the
 server first, let every device sync, and then delete the renamed copies in Slate.
 The deletions reach the server and your other devices from there.
+
+copyparty also leaves every name starting with a dot out of its WebDAV listings
+unless it is told otherwise, and Slate's own folder is `.backstage/`. Slate
+looks inside `.backstage/` by name whether or not the listing shows it, and it
+stops a sync with an error, changing nothing, if a server that has had
+`.backstage/` files from this device lists none at all. Still, let copyparty
+show them: add the **`dots`** volume flag (or give the account the `.`
+permission, as in `rwmd.`):
+
+```
+-v /srv/notes:notes:rwmd,mike:c,daw,dots
+```
+
+`--see-dots` is not enough: it changes only copyparty's own web page.
 </details>
 
 **The bulletproof shortcut:** serve the app itself from the same origin as the
@@ -2839,6 +2853,13 @@ Deletes are the other classic way to lose work, so:
 - **An edit beats a delete.** If a note was deleted here but edited elsewhere, it
   comes back rather than the edit vanishing.
 - Locally-edited files that were deleted remotely are re-uploaded.
+- **A listing missing `.backstage/` is refused.** Some servers leave names
+  starting with a dot out of their listings. Read literally, such a listing says
+  Slate's own folder was deleted elsewhere, and the deletion would reach every
+  target. So if a target that has had `.backstage/` files from this device lists
+  none at all, the sync stops with an error and changes nothing. A new or empty
+  server is not affected, and neither is a restored backup with the old
+  `backstage/` folder.
 
 On top of all that, every save, sync pull and delete writes a local snapshot
 (60 versions per note, 90 days). Sync faithfully replicates mistakes; version
