@@ -2,7 +2,7 @@
  * Preferences that survive the reload after you change them.
  *
  * Settings are written twice: to this device immediately, and to
- * backstage/config.json on a long timer — long because a pane resizer would
+ * .backstage/config.json on a long timer — long because a pane resizer would
  * otherwise write a vault file on every frame of a drag. The shared file is
  * overlaid over the device's own copy at boot, so the two halves have to agree
  * about which one is newer, or a reload inside the timer reads back the value
@@ -231,7 +231,7 @@ describe('a shared file that has not arrived yet', () => {
  *
  * Every preference here is either vault-wide or device-local, and getting one
  * onto the wrong side is silent: a WebDAV password or a model API key written
- * into `backstage/config.json` is a secret on every device you sync to and in
+ * into `.backstage/config.json` is a secret on every device you sync to and in
  * every backup of the vault, with nothing in the UI to say so. So the rule is
  * pinned from both directions — what reaches the file, and what does not —
  * rather than left to whoever next edits `SHARED_KEYS`.

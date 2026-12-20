@@ -134,6 +134,11 @@ expect "a MOVE to another host's https address" 201 "$(code "${A[@]}" -X MOVE -H
 echo two | curl -s --noproxy '*' "${A[@]}" -T - "$U/dav/alice/Two.md" >/dev/null
 expect "a COPY over an existing file" 204 "$(code "${A[@]}" -X COPY -H 'Host: notes.example.com' -H 'Destination: https://notes.example.com/dav/alice/Two.md' "$U/dav/alice/Moved.md")"
 expect "copies the content" n "$(cat "$WORK/main/vault/alice/Two.md")"
+# Slate keeps its own files in .backstage/: a dot-folder must be as ordinary as any other.
+expect "MKCOL of .backstage" 201 "$(code "${A[@]}" -X MKCOL "$U/dav/alice/.backstage")"
+expect "a PUT into .backstage" 201 "$(code "${A[@]}" -X PUT --data-binary '{}' "$U/dav/alice/.backstage/config.json")"
+expect "and a GET back" '{}' "$(curl -s --noproxy '*' "${A[@]}" "$U/dav/alice/.backstage/config.json")"
+expect "listed by PROPFIND" 1 "$(curl -s --noproxy '*' "${A[@]}" -X PROPFIND -H 'Depth: 1' "$U/dav/alice/.backstage/" | grep -c '/dav/alice/.backstage/config.json<')"
 
 sleep 1.1
 BEFORE=$(header ETag "${A[@]}" -I "$U/dav/alice/Two.md")

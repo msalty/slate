@@ -231,7 +231,7 @@ describe('applying one to a folder', () => {
   })
 
   /*
-   * A deleted template goes to backstage/trash, which is not a template path —
+   * A deleted template goes to .backstage/trash, which is not a template path —
    * so the assignment stays exactly where it was rather than following the note
    * into the bin and quietly resolving to a trashed file.
    */
@@ -431,7 +431,7 @@ describe('what a template is kept out of', () => {
 
 describe('what a template is still part of', () => {
   /*
-   * Not hidden the way `backstage/` is. The whole premise is that a template
+   * Not hidden the way `.backstage/` is. The whole premise is that a template
    * is an ordinary note you edit in the ordinary editor, and hiding the folder
    * would leave no way to open one.
    */

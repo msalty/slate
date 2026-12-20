@@ -458,7 +458,7 @@ describe('sync round trips', () => {
     await run(a)
 
     expect(a.vault.notes.value.map((n) => n.title)).toEqual(['Visible'])
-    expect(server.files.has('backstage/config.json')).toBe(true)
+    expect(server.files.has('.backstage/config.json')).toBe(true)
 
     const b = await makeDevice(server, 'phone')
     await run(b)
@@ -744,7 +744,7 @@ describe('device attribution', () => {
     const p = await a.vault.createNote('', 'Trip', 'Flights booked.\n')
     // One run: the note and the record of who pushed it go up together.
     await run(a)
-    expect(a.vault.getRaw('backstage/devices/id-mac.json')?.dirty).toBe(false)
+    expect(a.vault.getRaw('.backstage/devices/id-mac.json')?.dirty).toBe(false)
 
     const b = await makeDevice(server, 'phone')
     await run(b)
@@ -772,15 +772,15 @@ describe('device attribution', () => {
     await b.vault.createNote('', 'From the phone', 'b\n')
     await run(b)
 
-    const registries = [...server.files.keys()].filter((k) => k.startsWith('backstage/devices/'))
+    const registries = [...server.files.keys()].filter((k) => k.startsWith('.backstage/devices/'))
     expect(registries.sort()).toEqual([
-      'backstage/devices/id-mac.json',
-      'backstage/devices/id-phone.json',
+      '.backstage/devices/id-mac.json',
+      '.backstage/devices/id-phone.json',
     ])
 
     // And neither device's file is ever marked dirty on the other one.
     await run(a)
-    expect(a.vault.getRaw('backstage/devices/id-phone.json')?.dirty).toBe(false)
+    expect(a.vault.getRaw('.backstage/devices/id-phone.json')?.dirty).toBe(false)
   })
 
   it('says nothing rather than guessing when the writer is unknown', async () => {
@@ -915,7 +915,7 @@ describe('switching to a new server', () => {
     expect(await server.readText(mine)).toBe('one\ntwo\n')
     // Only what changed comes down: the phone's edit (and its device record,
     // which changed when it synced).
-    expect(getText.mock.calls.map(([e]) => e.path).filter((p) => !p.startsWith('backstage/'))).toEqual([theirs])
+    expect(getText.mock.calls.map(([e]) => e.path).filter((p) => !p.startsWith('.backstage/'))).toEqual([theirs])
     expect(a.vault.getRaw(quiet)?.sync.remoteRev).toBeDefined()
   })
 

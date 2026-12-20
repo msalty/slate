@@ -173,7 +173,7 @@ describe('rotating the vault key', () => {
     // The keys reach the second window first; then the keyring does, as the
     // mirror between windows would bring it.
     await new Promise((r) => setTimeout(r, 50))
-    await second.vault.writeBackstageText('encryption/keyring.json', first.vault.getText('backstage/encryption/keyring.json')!)
+    await second.vault.writeBackstageText('encryption/keyring.json', first.vault.getText('.backstage/encryption/keyring.json')!)
     second.vault.revision.value++
     await vi.waitFor(() => expect(second.enc.vaultKeys.peek()?.current).toBe(current))
     await new Promise((r) => setTimeout(r, 600))

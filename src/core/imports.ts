@@ -3,7 +3,7 @@
  * take it off the importer's hands.
  *
  * The importer files what it writes under folders of its own — meetings in
- * `backstage/calendar/<Account>/…`, out of every list and search and reached
+ * `.backstage/calendar/<Account>/…`, out of every list and search and reached
  * from the agenda, contacts in `Contacts/Address Book/<Account>/…` — so that
  * everything in them is the importer's and emptying one clears it. Your
  * writing belongs where hand-made events already live, `Calendar/<year>/<month>`,

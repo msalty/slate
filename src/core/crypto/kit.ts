@@ -1,5 +1,5 @@
 /**
- * The recovery kit: what Slate writes into `backstage/encryption/` beside the
+ * The recovery kit: what Slate writes into `.backstage/encryption/` beside the
  * keyring, so that the notes can be read without Slate. See
  * docs/encryption.md §11.
  *
@@ -17,7 +17,7 @@ import vectors from '../../../docs/encryption-vectors.json?raw'
  * over an older one, so two devices running different Slate versions never
  * take turns rewriting it.
  */
-export const KIT_VERSION = 1
+export const KIT_VERSION = 2
 
 /** The version a README was written for: 0 for one without the marker. */
 export function kitVersionOf(readmeText: string | undefined): number {
@@ -25,7 +25,7 @@ export function kitVersionOf(readmeText: string | undefined): number {
   return m ? Number(m[1]) : 0
 }
 
-/** The kit's files, by their name under `backstage/encryption/`. README.md last: it marks the kit complete. */
+/** The kit's files, by their name under `.backstage/encryption/`. README.md last: it marks the kit complete. */
 export function kitFiles(): Array<[string, string]> {
   // A function, not a string, so that no `$` in the WASM build is read as a replacement pattern.
   const html = decryptHtml.replace('<!--ARGON2-->', () => `<script>\n${argon2}\n</script>`)

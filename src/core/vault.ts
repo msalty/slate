@@ -18,6 +18,7 @@
 
 import { signal, computed } from '@preact/signals'
 import { isIgnoredPath } from './ignore'
+import { LEGACY_BACKSTAGE, isLegacyBackstage, legacyFor } from './legacy'
 import {
   BACKSTAGE,
   TRASH,
@@ -479,9 +480,13 @@ async function adoptRows(paths: string[]): Promise<boolean> {
   return changed
 }
 
-/** True for anything under backstage/ — hidden from every UI surface. */
+/**
+ * True for anything in the vault's own folder — hidden from every UI surface.
+ * Slate's files still at the folder's old address count too, until they are
+ * moved (core/legacy.ts).
+ */
 export function isHidden(path: string): boolean {
-  return path === BACKSTAGE || path.startsWith(`${BACKSTAGE}/`)
+  return path === BACKSTAGE || path.startsWith(`${BACKSTAGE}/`) || isLegacyBackstage(path)
 }
 
 /**
@@ -1002,7 +1007,7 @@ const MAX_EVENT_DAYS = 400
  * is the way in to them, reads them back here.
  *
  * Imported and an event, both, and never the trash: a meeting deleted in Slate
- * sits in `backstage/trash/` with its keys still on it, and is not on anyone's
+ * sits in `.backstage/trash/` with its keys still on it, and is not on anyone's
  * day. Decided by what the note says rather than which folder it is in, so the
  * helper's folder names stay its own.
  */
@@ -1011,7 +1016,7 @@ export const backstageEvents = computed<NoteIndexEntry[]>(() => {
   const out: NoteIndexEntry[] = []
   for (const e of indexMap.values()) {
     if (!e.event || e.source === undefined || !isHidden(e.path)) continue
-    if (e.path.startsWith(`${TRASH}/`)) continue
+    if (isTrashed(e.path)) continue
     out.push(e)
   }
   return out
@@ -2696,7 +2701,7 @@ export async function renameAttachment(path: string, newName: string): Promise<s
 }
 
 /**
- * Soft-delete. The file is moved to backstage/trash rather than removed, so a
+ * Soft-delete. The file is moved to .backstage/trash rather than removed, so a
  * delete is always recoverable and never races a concurrent edit on another
  * device into data loss.
  */
@@ -2749,15 +2754,15 @@ export async function restoreFromTrash(trashPath: string, to?: string): Promise<
 
 /**
  * Soft-delete any vault file. Attachments go the same way notes do — into
- * `backstage/trash/`, recoverable, and only really gone once you say so.
+ * `.backstage/trash/`, recoverable, and only really gone once you say so.
  */
 export async function deleteFile(path: string): Promise<void> {
   return deleteNote(path)
 }
 
-/** True for anything sitting in Deleted. */
+/** True for anything sitting in Deleted, at the trash's address or its old one. */
 export function isTrashed(path: string): boolean {
-  return path.startsWith(`${TRASH}/`)
+  return path.startsWith(`${TRASH}/`) || path.startsWith(`${LEGACY_BACKSTAGE}/trash/`)
 }
 
 /**
@@ -2794,7 +2799,7 @@ export const trashFiles = computed<VaultFile[]>(() => {
   revision.value
   const out: VaultFile[] = []
   for (const f of files.values())
-    if (!f.deleted && f.path.startsWith(`${TRASH}/`)) out.push(f)
+    if (!f.deleted && isTrashed(f.path)) out.push(f)
   return out.sort((a, b) => b.mtime - a.mtime)
 })
 
@@ -3057,12 +3062,21 @@ export function releaseAllUrls() {
   urlCache.clear()
 }
 
-/* --------------------------------------------------------------- backstage */
+/* -------------------------------------------------------------- .backstage */
 
-/** Read a JSON file from backstage/. Returns undefined if absent or corrupt. */
+/**
+ * Read a JSON file from the vault's folder. Returns undefined if absent or
+ * corrupt. Until a vault from before the rename has been moved across, a file
+ * that is only at the old address is read from there (core/legacy.ts).
+ */
 export async function readBackstage<T>(name: string): Promise<T | undefined> {
   const path = joinPath(BACKSTAGE, name)
-  const f = files.get(path) ?? (await getFile(path))
+  const live = async (p: string) => {
+    const f = files.get(p) ?? (await getFile(p))
+    return f && !f.deleted ? f : undefined
+  }
+  const old = legacyFor(path)
+  const f = (await live(path)) ?? (old ? await live(old) : undefined)
   if (!f?.text) return undefined
   try {
     return JSON.parse(f.text) as T
@@ -3071,13 +3085,13 @@ export async function readBackstage<T>(name: string): Promise<T | undefined> {
   }
 }
 
-/** Write a JSON file into backstage/. Synced like any other file, hidden in UI. */
+/** Write a JSON file into the vault's folder. Synced like any other file, hidden in UI. */
 export async function writeBackstage(name: string, value: unknown): Promise<void> {
   await writeBackstageText(name, JSON.stringify(value, null, 2))
 }
 
 /**
- * Write a text file into backstage/, replacing whatever is there.
+ * Write a text file into the vault's folder, replacing whatever is there.
  *
  * Stored the way sync will bring it back on another device: markdown, plain
  * text and JSON as text, anything else (the recovery kit's `.py` and `.html`)

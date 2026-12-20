@@ -377,6 +377,8 @@ The app and sync:
 - [x] A file replaced on disk by rename, as the bridge does, gets a new ETag.
 - [ ] Slate picks up a file the bridge replaced on its next sync.
 - [x] Files and folders written over WebDAV are owned by `PUID`/`PGID`.
+- [x] A dot-folder is as ordinary as any other over WebDAV: `.backstage/`, where
+      Slate keeps its own files, can be made, written, read and listed.
 - [ ] The service worker never answers Slate's own `/dav/` requests from its
       cache. A browser tab opened directly at `/dav/` may show the app instead,
       from the service worker's fallback; that only affects the display.

@@ -36,7 +36,7 @@ async function fresh(hold: { putFile?: (f: VaultFile) => Promise<void> | void })
   }
 }
 
-const MEETING = 'backstage/calendar/Work/2026/09/Standup (a41b).md'
+const MEETING = '.backstage/calendar/Work/2026/09/Standup (a41b).md'
 const text = '---\ntitle: Standup\nstart: 2026-09-21T09:00\nsource: work\nuid: u1\n---\n'
 
 describe('Write notes', () => {
@@ -44,7 +44,7 @@ describe('Write notes', () => {
     const hold: { putFile?: (f: VaultFile) => Promise<void> | void } = {}
     const { vault, state, notes } = await fresh(hold)
     await vault.createNote(
-      'backstage/calendar/Work/2026/09',
+      '.backstage/calendar/Work/2026/09',
       'Standup (a41b)',
       text,
       () => 'Standup (a41b)',
@@ -64,7 +64,7 @@ describe('Write notes', () => {
   it('opens the note when nobody has gone anywhere', async () => {
     const { vault, state, notes } = await fresh({})
     await vault.createNote(
-      'backstage/calendar/Work/2026/09',
+      '.backstage/calendar/Work/2026/09',
       'Standup (a41b)',
       text,
       () => 'Standup (a41b)',

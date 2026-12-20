@@ -28,7 +28,7 @@ export function EncryptionCard() {
         <IconWarn size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />
         <strong>This vault’s keyring can’t be read.</strong>{' '}
         {explain(keyringState.value.error, false)} The file is{' '}
-        <code>backstage/encryption/keyring.json</code>.
+        <code>.backstage/encryption/keyring.json</code>.
       </div>
     )
   }
@@ -172,10 +172,11 @@ export function EncryptionCard() {
       </label>
 
       <div class="callout">
-        <strong>If Slate is ever gone,</strong> the vault’s <code>backstage/encryption/</code>{' '}
+        <strong>If Slate is ever gone,</strong> the vault’s <code>.backstage/encryption/</code>{' '}
         folder holds a recovery kit: <code>decrypt.html</code> opens in any browser, offline, and
         decrypts notes with your password or recovery key. <code>README.md</code> there describes
-        the format in full.
+        the format in full. The folder is hidden, like every name starting with a dot: in the
+        Finder, ⌘⇧. shows it.
       </div>
     </>
   )

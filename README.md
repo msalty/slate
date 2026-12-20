@@ -895,7 +895,7 @@ folder's rule *empty* and it becomes a grouping folder: it shows the union of
 everything nested beneath it. Deleting a parent promotes its children rather
 than taking them with it; "delete with everything inside" is a separate item.
 
-Both kinds of folder are defined in `backstage/`, so they follow you to every
+Both kinds of folder are defined in `.backstage/`, so they follow you to every
 device.
 
 **Folder templates, if you want them.** A folder can start its new notes from
@@ -1039,7 +1039,7 @@ So the roll-ups — the note list, its count, tasks, tag counts, the calendar,
 Tag Folder matches, backlinks and broken links — read your notes without the
 templates. Everything that looks at one named thing still sees them: browsing
 `Templates/` (which is the only way a template gets edited, so hiding the
-folder the way `backstage/` is hidden was never an option), searching for
+folder the way `.backstage/` is hidden was never an option), searching for
 words, wikilink targets, version history and sync. A rule in the search box is
 a Tag Folder match rather than a word, so `#work` there leaves them out — with
 or without words typed beside it. Two of those are not preferences but
@@ -1451,7 +1451,7 @@ See [A folder on this machine](#a-folder-on-this-machine--desktop-only).
 **Offline.** The whole app is precached. It opens, reads and writes with no
 network at all, and syncs when connectivity returns.
 
-**Never losing things.** Deletes are soft — notes move to `backstage/trash/` and
+**Never losing things.** Deletes are soft — notes move to `.backstage/trash/` and
 show up under Deleted, where opening one shows its contents read-only
 so you can decide with the note in front of you rather than from its title.
 Nothing in there expires: it stays until you restore it, delete that one for
@@ -1757,7 +1757,7 @@ from one that found thirty things and could only read six.
 **All four of these are per device** — provider, address, key and model alike.
 They live in this browser's local database, beside the WebDAV password and for
 the same reason: nothing here is written into the vault, so nothing here syncs.
-A key in `backstage/config.json` would be a key on every machine you sync to and
+A key in `.backstage/config.json` would be a key on every machine you sync to and
 in every backup of the vault, with nothing on screen to say so.
 
 That is a deliberate feature rather than a limitation, and it is what makes the
@@ -2030,7 +2030,7 @@ follows: a link by name needs nothing, and one by path — `[[Projects/Alpha/Pla
 
 Long-press or right-click a Tag Folder for *New folder inside…*, *Move up* and
 *Move down*, *Move…*, and the two delete variants. Siblings sit in the order
-they were made until you move one, and the order lives in `backstage/` with the
+they were made until you move one, and the order lives in `.backstage/` with the
 folders themselves, so it follows you to your other devices. Up and down rather
 than a drag: the sidebar is a tree on a phone as well, where a drag is a scroll,
 and a subtree travels with its parent either way.
@@ -2084,7 +2084,7 @@ case it was built for.
 
 A vault is not a filter or a top-level folder — it is its own database, with its
 own backend, its own connected folder, its own model connection and its own
-`backstage/`. That distinction is the feature: a filter has to be applied
+`.backstage/`. That distinction is the feature: a filter has to be applied
 correctly in every place that reads notes, and the first place it is forgotten
 is a work note surfacing in a personal search. Nothing here crosses, because
 there is nothing to cross — search, tags, `[[links]]`, backlinks, the calendar,
@@ -2238,7 +2238,7 @@ the password into a key, HKDF-SHA-256 for the recovery key, all from WebCrypto
 except Argon2id, which is bundled as WASM. Notes are encrypted with a random
 256-bit **vault key**, never directly with the password. The vault key is
 stored wrapped twice, once under the password and once under the recovery key,
-in `backstage/encryption/keyring.json`, which syncs like any other file and
+in `.backstage/encryption/keyring.json`, which syncs like any other file and
 reveals nothing without one of the two. So changing the password re-wraps the
 key and touches no note. Plaintext is padded before encryption, so a token's
 length gives away only roughly how long its secret is.
@@ -2249,10 +2249,10 @@ reach, and the post-quantum standards replace public-key algorithms this design
 doesn't use.
 
 **Built to outlive Slate.** Setup writes a recovery kit into
-`backstage/encryption/`, beside the keyring:
+`.backstage/encryption/`, beside the keyring:
 
 ```
-backstage/encryption/
+.backstage/encryption/
 ├─ keyring.json        the wrapped keys
 ├─ README.md           the format in full, and how to decrypt by hand
 ├─ decrypt.html        one offline page: open it in any browser, pick the vault
@@ -2354,9 +2354,10 @@ exactly the moment you want to know you are not about to lose the other side.
 
 Afterwards the folder holds [the tree below](#how-your-notes-are-stored), with
 your notes at the top level, attachments where the attachment setting says, and
-`backstage/` for the app's own files.
+`.backstage/` for the app's own files.
 
-**What it does not touch.** Anything whose name begins with a dot, plus
+**What it does not touch.** Anything whose name begins with a dot (except
+Slate's own `.backstage/` at the top of the folder), plus
 `node_modules`, `~$…` lock files and `Thumbs.db`. Slate never reads, writes or
 deletes `.git`, `.obsidian`, `.trash` or `.stfolder` — they are invisible to it,
 which is what stops it from replicating another tool's state *or* from deciding
@@ -2697,18 +2698,38 @@ Vault/
 │     └─ Design review - 2026-09-21.md
 ├─ attachments/
 │  └─ 2026/08/pasted-a3f9.webp
-└─ backstage/                 ← app's own files, hidden in the UI
+└─ .backstage/                ← app's own files, hidden in the UI
    ├─ config.json             ← shared preferences
    ├─ devices/                ← one file per device: its name and recent writes
    ├─ encryption/             ← the keyring and recovery kit, once set up
    └─ trash/                  ← soft-deleted notes
 ```
 
-`backstage/` syncs like everything else but never appears in the note list,
+`.backstage/` syncs like everything else but never appears in the note list,
 search, calendar, tags or link autocomplete. Credentials are the one thing that
 is deliberately *not* in there — a WebDAV password, a Drive client ID, and the
 handle for a connected folder stay in the browser's local database on each
 device, so secrets never enter the vault.
+
+**It is a dot-folder, the way Obsidian's `.obsidian/` is.** Two reasons. No name
+anybody types can land in it: Slate takes a leading dot off every note, folder
+and attachment name (such a name is hidden in Finder, skipped by Obsidian, and
+skipped by sync as some other tool's state, so a note called `.NET notes` would
+have stayed on one device). And other apps opening the same folder leave it out
+without being told: in Obsidian a Slate vault shows your notes and none of the
+trash or imported meetings. The cost is that Finder hides it too, which matters
+only for the recovery kit in `.backstage/encryption/`: ⌘⇧. shows it.
+
+It used to be `backstage/`, without the dot. A vault from then is moved across
+by itself: once every sync target has finished a run on a device (straight away
+on one with none), Slate's files at the old address move to the same place in
+`.backstage/`, as ordinary moves, so links follow and other devices see them
+move. It waits for that run because a device that moved its own copy before
+pulling one another device had already moved would meet it on the server as
+conflicts. Until then the files are read where they are. Only what Slate and
+the calendar helper wrote there moves: a folder of yours called `backstage`
+stays put. Update every device before relying on the move: an older Slate never
+looks in `.backstage/`, and would carry on with the files it can see.
 
 `config.json` is written on a 1.5-second timer, because a pane resizer would
 otherwise write a vault file on every frame of a drag, and it is overlaid over
@@ -2812,7 +2833,7 @@ the other's on the next keypress, forever.
 
 Deletes are the other classic way to lose work, so:
 
-- A delete moves the file to `backstage/trash/` rather than removing it.
+- A delete moves the file to `.backstage/trash/` rather than removing it.
 - A delete is only replicated once the tombstone is confirmed; it never bounces
   back and resurrects over newer content.
 - **An edit beats a delete.** If a note was deleted here but edited elsewhere, it
@@ -2826,7 +2847,7 @@ device-local and deliberately not synced.
 
 Each snapshot names the device the text came from. Nothing in a WebDAV or Drive
 response says who wrote a file, so every device keeps one file of its own —
-`backstage/devices/<id>.json`, listing its name and the paths it recently
+`.backstage/devices/<id>.json`, listing its name and the paths it recently
 pushed. Only its owner ever writes it, so the registry cannot conflict; a pull
 credits whichever device last pushed that path, and says nothing at all when it
 has not heard of one. Those records are reconciled as a phase of their own,
@@ -3242,7 +3263,7 @@ Being honest about what isn't done, roughly in the order I'd tackle it:
   repository* that projects CalDAV and CardDAV into markdown Slate reads, so
   `[[Jane Doe]]` resolves and her note shows every meeting she was in — with no
   CalDAV in this codebase and no second address book to maintain. The format, the
-  argument for keeping it out of `backstage/`, and what the helper has to
+  argument for keeping it out of `.backstage/`, and what the helper has to
   guarantee about deletion and idempotence are written up in
   [`docs/calendar-contacts.md`](docs/calendar-contacts.md).
 

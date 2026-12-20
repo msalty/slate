@@ -25,13 +25,15 @@
 </head>
 <body>
 <h1>Decrypt Slate notes</h1>
-<p>Part of the recovery kit in your vault's <code>backstage/encryption/</code> folder.
+<p>Part of the recovery kit in your vault's <code>.backstage/encryption/</code> folder
+(<code>backstage/encryption/</code> in a vault from before Slate renamed it). The folder is hidden,
+like every name starting with a dot: in a file picker on a Mac, ⌘⇧. shows it.
   Everything happens on this computer; nothing is sent anywhere, and nothing is saved
   unless you save it.</p>
 
 <h2>1. Unlock</h2>
 <fieldset>
-  <label>The keyring, <code>backstage/encryption/keyring.json</code>
+  <label>The keyring, <code>.backstage/encryption/keyring.json</code>
     <input id="keyring" type="file" accept=".json,application/json">
   </label>
   <label>Password or recovery key

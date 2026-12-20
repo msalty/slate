@@ -1,4 +1,4 @@
-<!-- slate-recovery-kit 1 -->
+<!-- slate-recovery-kit 2 -->
 # Slate encryption: recovery kit
 
 This folder lets you read your encrypted notes without Slate. Keep it with the

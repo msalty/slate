@@ -164,6 +164,29 @@ describe('the folder adapter', () => {
     expect(isIgnoredPath('Work/Real.md')).toBe(false)
   })
 
+  /*
+   * The one dot-folder that is the vault's own. Without the exemption the
+   * settings, the keyring and the trash would never reach the disk, and none
+   * written there by another device would ever be read.
+   */
+  it('reads and writes the vault’s own .backstage/ at the root, and no other', async () => {
+    const root = fakeRoot()
+    root.writeText('.backstage/config.json', '{}')
+    root.writeText('.backstage/.DS_Store', 'junk')
+    root.writeText('Work/.backstage/stray.md', 'not ours')
+    const a = new FolderAdapter(root)
+    await a.connect()
+    expect((await a.list()).filter((e) => !e.isDir).map((e) => e.path)).toEqual([
+      '.backstage/config.json',
+    ])
+
+    await a.put('.backstage/devices/id-mac.json', '{"id":"id-mac"}', 'application/json', undefined)
+    expect(root.readText('.backstage/devices/id-mac.json')).toBe('{"id":"id-mac"}')
+    await expect(a.put('.obsidian/app.json', '{}', 'application/json', undefined)).rejects.toThrow(
+      /\.obsidian/,
+    )
+  })
+
   it('treats an unreadable file as a failure, never as an absent one', async () => {
     const root = fakeRoot()
     root.writeText('Locked.md', 'v1')

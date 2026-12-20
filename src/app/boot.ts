@@ -11,6 +11,7 @@ import { folderStatus } from '../core/foldersync'
 import { setLocalDevice } from '../core/devices'
 import { openVaults } from '../core/vaults'
 import { startEncryption } from '../core/encryption'
+import { hasLegacyBackstage, moveLegacyBackstage } from '../core/backstagemove'
 
 export async function initVault(): Promise<void> {
   // First, and before anything can touch storage: which vault is this window
@@ -41,7 +42,7 @@ export async function initVault(): Promise<void> {
 }
 
 /**
- * Vault-wide preferences live in backstage/config.json, which may not have
+ * Vault-wide preferences live in .backstage/config.json, which may not have
  * synced yet on a fresh device. A failure here is never fatal — the local
  * defaults are perfectly usable.
  *
@@ -55,6 +56,7 @@ export async function initVault(): Promise<void> {
  */
 export async function applySharedSettingsSafe(): Promise<void> {
   if (!(await readVaultPrefs())) retryAfterFirstSync()
+  moveBackstageWhenSynced()
   // Ask once, after the app is up, so the prompt (where there is one) doesn't
   // land in front of a blank screen.
   void requestPersistence()
@@ -93,7 +95,7 @@ async function readVaultPrefs(): Promise<boolean> {
  *
  * The folder counts, and used to not. A vault whose backend is "Local only" but
  * which has a folder attached is an entirely ordinary desktop setup — it is
- * half the point of connected folders — and `backstage/config.json`, the folder
+ * half the point of connected folders — and `.backstage/config.json`, the folder
  * definitions and the templates all arrive in its first sweep exactly as they
  * would from a server. Watching only the cloud meant such a vault read the
  * files, ignored them, and ran on defaults until the next reload.
@@ -125,4 +127,45 @@ function retryAfterFirstSync(): void {
       }),
     )
   }
+}
+
+/**
+ * Move a vault from before the rename across, once that cannot race another
+ * device: see core/backstagemove.ts for why it waits.
+ *
+ * With no sync target, straight away. Otherwise after every run that
+ * completes, once each target has completed one this session — the first is
+ * what brings down anything another device moved already. Each check costs a
+ * look over the file list and nothing more when there is nothing to move, which
+ * is every time but the first, unless a device still running an older Slate
+ * puts files back at the old address.
+ *
+ * Only the window that holds a target's sync lock ever sees its `lastSyncAt`
+ * move, so it is that window which moves the files.
+ */
+function moveBackstageWhenSynced(): void {
+  const s = settings.value
+  const watched = [
+    ...(s.backend !== 'none' ? [status] : []),
+    ...(s.folder.enabled ? [folderStatus] : []),
+  ]
+  const move = () => {
+    if (!hasLegacyBackstage()) return
+    void moveLegacyBackstage().catch((e) => console.warn('[slate] could not move backstage/ across', e))
+  }
+  if (!watched.length) return move()
+
+  // Per target, the last completed run seen: undefined until one completes
+  // this session. Status changes on every step of a run; only a new
+  // `lastSyncAt` is a run that finished.
+  const seen = watched.map((sig) => sig.peek().lastSyncAt)
+  const fresh = watched.map(() => false)
+  watched.forEach((sig, i) => {
+    sig.subscribe((st) => {
+      if (st.lastSyncAt === undefined || st.lastSyncAt === seen[i]) return
+      seen[i] = st.lastSyncAt
+      fresh[i] = true
+      if (fresh.every(Boolean)) queueMicrotask(move)
+    })
+  })
 }

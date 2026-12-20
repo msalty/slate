@@ -189,6 +189,29 @@ describe('matchRanges', () => {
   })
 })
 
+describe('a name that starts with a dot', () => {
+  /*
+   * Hidden in Finder and Obsidian, and never synced: sync leaves every dot-name
+   * alone as some other tool's. Made here, it would have stayed on one device.
+   */
+  it('loses the dot', () => {
+    expect(safeSegment('.NET notes')).toBe('NET notes')
+    expect(safeSegment('...and then')).toBe('and then')
+    expect(safeSegment(' . hidden')).toBe('hidden')
+    expect(safeSegment('.backstage')).toBe('backstage')
+  })
+
+  it('becomes Untitled when the dots were all there was', () => {
+    expect(safeSegment('.')).toBe('Untitled')
+    expect(safeSegment('...')).toBe('Untitled')
+  })
+
+  it('keeps a dot anywhere else', () => {
+    expect(safeSegment('v1.2 release')).toBe('v1.2 release')
+    expect(safeSegment('photo.jpg')).toBe('photo.jpg')
+  })
+})
+
 describe('a segment that has to fit', () => {
   const lone = /[\uD800-\uDBFF]$/
 

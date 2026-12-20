@@ -3,7 +3,7 @@
  * from the password or the recovery key. See docs/encryption.md §3.
  *
  * Everything here is pure: it takes a keyring and returns a new one, and never
- * reads or writes `backstage/encryption/keyring.json` itself.
+ * reads or writes `.backstage/encryption/keyring.json` itself.
  *
  * **One Argon2id run per unlock.** Every operation that writes password wraps
  * writes them for all keys at once, under one salt, so a keyring that has been
@@ -12,6 +12,7 @@
  * being opened.
  */
 
+import { BACKSTAGE } from '../types'
 import { EncryptionError } from './errors'
 import { fromBase64, toBase64, toHex } from './encoding'
 import {
@@ -545,7 +546,7 @@ export { isPasswordWrap, isRecoveryWrap }
 /* ------------------------------------------------------------- in the vault */
 
 /** Where the keyring lives: synced like the rest of backstage, hidden from every list. */
-export const KEYRING_PATH = 'backstage/encryption/keyring.json'
+export const KEYRING_PATH = `${BACKSTAGE}/encryption/keyring.json`
 
 /**
  * Two copies of the keyring's text as one, for the sync engine. Undefined if

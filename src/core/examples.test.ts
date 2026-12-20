@@ -11,11 +11,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { parseYmd } from './util'
 
-const FILES = import.meta.glob('../../docs/examples/vault/**/*.md', {
-  query: '?raw',
-  import: 'default',
-  eager: true,
-}) as Record<string, string>
+// Globs skip dot-folders unless one is named, and the meetings are in `.backstage/`.
+const FILES = import.meta.glob(
+  ['../../docs/examples/vault/**/*.md', '../../docs/examples/vault/.backstage/**/*.md'],
+  { query: '?raw', import: 'default', eager: true },
+) as Record<string, string>
 
 const ROOT = '../../docs/examples/vault/'
 const examples = Object.entries(FILES).map(([key, text]) => ({
@@ -41,10 +41,10 @@ async function exampleVault() {
   return { vault, imports, eventTitle }
 }
 
-const IMPORTED = /^(backstage\/calendar|Contacts\/Address Book)\//
-const MEETING = 'backstage/calendar/Fastmail/2026/09/Design review (b361).md'
-const OFFICE = 'backstage/calendar/Fastmail/2026/09/Office closed (3a77).md'
-const TOKYO = 'backstage/calendar/Work/2026/10/Tokyo sync (43ce).md'
+const IMPORTED = /^(\.backstage\/calendar|Contacts\/Address Book)\//
+const MEETING = '.backstage/calendar/Fastmail/2026/09/Design review (b361).md'
+const OFFICE = '.backstage/calendar/Fastmail/2026/09/Office closed (3a77).md'
+const TOKYO = '.backstage/calendar/Work/2026/10/Tokyo sync (43ce).md'
 const JANE = 'Contacts/Address Book/Fastmail/Jane Doe.md'
 const JANE_WORK = 'Contacts/Address Book/Work/Jane Doe (Example Corp).md'
 const NOTES = 'Calendar/2026/09/Design review - 2026-09-21.md'

@@ -1,7 +1,7 @@
 /**
  * Writing about an imported meeting, and taking one off the importer's hands.
  *
- * The importer keeps meetings in backstage (`backstage/calendar/<Account>/…`),
+ * The importer keeps meetings in backstage (`.backstage/calendar/<Account>/…`),
  * out of search, lists and mentions, and the agenda is the way in to them.
  * Nothing of yours is left in there: your notes on a meeting are filed with
  * your own events, and so is a meeting once you detach it.
@@ -27,7 +27,7 @@ async function detached(imports: typeof import('./imports'), path: string) {
   return imports.detachAndFile(path)
 }
 
-const SUBSCRIBED = 'backstage/calendar/Fastmail/2026/09'
+const SUBSCRIBED = '.backstage/calendar/Fastmail/2026/09'
 const MEETING = `${SUBSCRIBED}/Standup (a41b).md`
 const meeting = (start = '2026-09-21T09:00', extra = '') =>
   `---\ntitle: Standup\nstart: ${start}\n${extra}source: fastmail\nuid: a41b@fastmail.com\n---\n\nDaily.\n`
@@ -108,7 +108,7 @@ describe('an imported meeting in backstage', () => {
   })
 
   /*
-   * A meeting deleted in Slate goes to `backstage/trash/` with its keys still
+   * A meeting deleted in Slate goes to `.backstage/trash/` with its keys still
    * on it — still backstage, still an import, and on nobody's day.
    */
   it('is off the agenda once deleted', async () => {
