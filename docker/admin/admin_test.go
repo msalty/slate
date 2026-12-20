@@ -737,3 +737,67 @@ func TestLowSpaceWarning(t *testing.T) {
 		t.Fatalf("no warning:\n%s", b.String())
 	}
 }
+
+func TestSetupLink(t *testing.T) {
+	for _, c := range []struct{ folder, want string }{
+		{"", "https://notes.example.com/?connect=%2Fdav%2Falice%2F&user=alice"},
+		{"My Notes", "https://notes.example.com/?connect=%2Fdav%2Falice%2F&folder=My%20Notes&user=alice"},
+	} {
+		if got := setupLink("https://notes.example.com", "alice", c.folder); got != c.want {
+			t.Errorf("%q: %s", c.folder, got)
+		}
+	}
+}
+
+func TestWebQR(t *testing.T) {
+	f, w, tok := newTestWeb(t)
+	f.admin.AddUser("alice", "")
+	f.admin.AddFolder("alice", "Work")
+	f.admin.AddFolder("alice", "Old")
+	f.admin.RemoveFolder("alice", "Old")
+	for path, want := range map[string]int{
+		"/admin/qr?name=alice":                200,
+		"/admin/qr?name=alice&folder=Work":    200,
+		"/admin/qr?name=bob":                  404,
+		"/admin/qr?name=alice&folder=Missing": 404,
+		"/admin/qr?name=alice&folder=Old":     404, // removed
+		"/admin/qr?name=alice&folder=..":      404,
+		"/admin/qr?name=../alice":             404,
+	} {
+		rec := get(w, path)
+		if rec.Code != want {
+			t.Errorf("%s: %d, want %d", path, rec.Code, want)
+			continue
+		}
+		if want == 200 && (rec.Header().Get("Content-Type") != "image/png" || !bytes.HasPrefix(rec.Body.Bytes(), []byte("\x89PNG"))) {
+			t.Errorf("%s: not a PNG (%s)", path, rec.Header().Get("Content-Type"))
+		}
+	}
+	w.user = func(*http.Request) string { return "alice" }
+	if rec := get(w, "/admin/qr?name=alice"); rec.Code != http.StatusForbidden {
+		t.Errorf("a signed-in user who is not the admin got %d", rec.Code)
+	}
+
+	w.user = func(*http.Request) string { return "admin" }
+	body := get(w, "/admin/").Body.String()
+	for _, want := range []string{
+		`src="/admin/qr?name=alice"`,
+		`src="/admin/qr?name=alice&amp;folder=Work"`,
+		`data-copy="https://notes.example.com/?connect=%2Fdav%2Falice%2F&amp;folder=Work&amp;user=alice"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the overview lacks %s", want)
+		}
+	}
+	rec := post(w, "/admin/folder/add", url.Values{"token": {tok}, "name": {"alice"}, "folder": {"Home"}}, "https://notes.example.com")
+	if !strings.Contains(rec.Body.String(), `src="/admin/qr?name=alice&amp;folder=Home"`) {
+		t.Error("the new vault folder's page has no code")
+	}
+	rec = post(w, "/admin/add", url.Values{"token": {tok}, "name": {"bob"}}, "https://notes.example.com")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `src="/admin/qr?name=bob"`) || !strings.Contains(rec.Body.String(), `class="secret"`) {
+		t.Errorf("the new user's page: %d, lacks its code or its password", rec.Code)
+	}
+	if strings.Contains(body, "folder=Old") {
+		t.Error("the overview offers a code for a removed vault folder")
+	}
+}

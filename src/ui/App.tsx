@@ -33,6 +33,7 @@ import { applyDue } from '../editor/due'
 import { MobileCalendar, MobileMore, MobileNav, MobileTasks } from './Mobile'
 import { QuickAdd, closeQuickAdd, openQuickAdd, quickAddOpen } from './QuickAdd'
 import { clearedSearch, parseLaunchIntent } from '../core/capture'
+import { parseConnectLink, withoutConnectLink } from '../core/connectlink'
 import { settings, update } from '../core/settings'
 import { connectBackend } from '../app/backend'
 import { reconnectFromUi } from './folderReconnect'
@@ -67,6 +68,8 @@ import {
   propertiesOpen,
   scope,
   settingsOpen,
+  openSettings,
+  connectLink,
   visibleNotes,
 } from './state'
 import { Toaster } from './Toast'
@@ -442,6 +445,25 @@ export function App() {
     )
     if (intent.kind === 'daily') void openDailyNote(startOfDay(Date.now()))
     else openQuickAdd({ mode: intent.mode, text: intent.text })
+  }, [ready.value])
+
+  /*
+   * A setup link, as the container's admin page shows in a QR code: Settings
+   * opens on Sync with the details filled in. Nothing is saved or connected
+   * until the password is typed and "Connect and test" pressed. Cleared from
+   * the address first, like the launch parameters above.
+   */
+  useEffect(() => {
+    if (!ready.value) return
+    const link = parseConnectLink(location.search, location.origin)
+    if (!new URLSearchParams(location.search).has('connect')) return
+    history.replaceState(null, '', `${location.pathname}${withoutConnectLink(location.search)}${location.hash}`)
+    if (!link) {
+      notify('That setup link is not for this server, so it was ignored.', 'error')
+      return
+    }
+    connectLink.value = link
+    openSettings('sync')
   }, [ready.value])
 
   /* ---- select something sensible on first load ---------------------- */

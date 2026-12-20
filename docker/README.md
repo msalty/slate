@@ -58,6 +58,12 @@ Removing a vault folder archives it to `/vault/.deleted/<user>.<folder>-<date>/`
 and keeps its address refused until it is added again, so a device still
 syncing it stops with an error instead of reading it as empty.
 
+To set up a phone, open "Set up a phone or another device" on the user's card
+and scan the code for the vault you want with the phone's camera. Slate opens
+with the server, the user and the vault folder filled in; type the password and
+press **Connect and test**. The password is never in the code. Each code has a
+copy button for its link too, to send to a computer.
+
 The page also shows the image's version and how much space is left on the vault
 volume, and warns at the top when it is nearly full. "Open Slate" in the header
 opens the app.
