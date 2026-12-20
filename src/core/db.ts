@@ -72,7 +72,8 @@ export function useDatabase(name: string): void {
   chosenName = name
 }
 
-function databaseName(): string {
+/** The database this window is working in: the vault's storage, shared by every window of it. */
+export function databaseName(): string {
   return (globalThis as { __SLATE_DB__?: string }).__SLATE_DB__ ?? chosenName ?? 'slate'
 }
 

@@ -1,6 +1,6 @@
 /** Settings: backend connection, sync behaviour, editor and image preferences. */
 
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { settings, update, updateAi, updateGdrive, updateWebdav } from '../core/settings'
 import {
   isConfigured,
@@ -18,7 +18,8 @@ import { requestPersistence, storageEstimate } from '../core/db'
 import { listAll } from '../core/vault'
 import { InstallRow } from './InstallBanner'
 import { formatBytes } from '../core/util'
-import { notify, settingsOpen, settingsTab } from './state'
+import { connectLink, notify, settingsOpen, settingsTab } from './state'
+import type { ConnectLink } from '../core/connectlink'
 import { apply, BUILD_ID, check, reinstall, updateReady } from '../app/update'
 import { IconClose, IconWarn } from './Icons'
 import { FolderCard } from './FolderCard'
@@ -136,6 +137,29 @@ export function Settings() {
   const { isTop, root } = useModalLayer(settingsOpen.value)
   const [tab, setTab] = useState<Tab>('sync')
   const [testing, setTesting] = useState(false)
+  /*
+   * The connection fields, as typed and not yet used.
+   *
+   * They used to write straight into the settings, and every saved change
+   * reconnects the sync target — so typing a password tried to sign in once a
+   * letter, each attempt a failed login on the server (enough, on some, to lock
+   * the account) and a sync run against a half-typed address. Now nothing
+   * changes until "Connect and test", which tries the typed values first and
+   * keeps them only if they work.
+   */
+  const [webdavDraft, setWebdavDraft] = useState(settings.value.webdav)
+  const [gdriveDraft, setGdriveDraft] = useState({
+    clientId: settings.value.gdrive.clientId,
+    folderName: settings.value.gdrive.folderName,
+  })
+  /**
+   * Details that came from a setup link (core/connectlink.ts), shown in the
+   * form until "Connect and test" works. The form is the WebDAV one while a
+   * link is pending, whatever the vault syncs with now: nothing is switched
+   * until the details are proved, as with any other typed change.
+   */
+  const [linkInfo, setLinkInfo] = useState<ConnectLink>()
+  const passwordRef = useRef<HTMLInputElement>(null)
   const [aiTesting, setAiTesting] = useState(false)
   const [models, setModels] = useState<string[]>([])
   const [usage, setUsage] = useState<{ usage: number; quota: number }>()
@@ -159,6 +183,30 @@ export function Settings() {
     settingsTab.value = undefined
   }, [settingsOpen.value, settingsTab.value])
 
+  // Start from what is saved each time Settings opens, and whenever the saved
+  // values change underneath (another window of this vault, say).
+  useEffect(() => {
+    if (!settingsOpen.value) return
+    const link = connectLink.value
+    if (link) {
+      connectLink.value = undefined
+      setLinkInfo(link)
+      setWebdavDraft({ url: link.url, username: link.username, password: '', root: link.root })
+      return
+    }
+    if (!linkInfo) setWebdavDraft(settings.value.webdav)
+  }, [settingsOpen.value, connectLink.value, s.webdav.url, s.webdav.username, s.webdav.password, s.webdav.root])
+  useEffect(() => {
+    if (!settingsOpen.value) setLinkInfo(undefined)
+  }, [settingsOpen.value])
+  useEffect(() => {
+    if (linkInfo && tab === 'sync') passwordRef.current?.focus()
+  }, [linkInfo, tab])
+  useEffect(() => {
+    if (!settingsOpen.value) return
+    setGdriveDraft({ clientId: settings.value.gdrive.clientId, folderName: settings.value.gdrive.folderName })
+  }, [settingsOpen.value, s.gdrive.clientId, s.gdrive.folderName])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isTop() && claimEscape(e)) settingsOpen.value = false
@@ -169,17 +217,34 @@ export function Settings() {
 
   if (!settingsOpen.value) return null
 
+  const backend = linkInfo ? 'webdav' : s.backend
+  const gdriveChanged =
+    gdriveDraft.clientId !== s.gdrive.clientId || gdriveDraft.folderName !== s.gdrive.folderName
+  const draftChanged =
+    backend !== s.backend ||
+    (backend === 'webdav'
+      ? JSON.stringify(webdavDraft) !== JSON.stringify(s.webdav)
+      : backend === 'gdrive' && gdriveChanged)
+
   const test = async () => {
     setTesting(true)
     try {
-      const a = buildAdapter(settings.value)
+      const gdrive = gdriveChanged
+        ? { ...s.gdrive, ...gdriveDraft, folderId: gdriveDraft.folderName === s.gdrive.folderName ? s.gdrive.folderId : '' }
+        : s.gdrive
+      const a = buildAdapter({ ...settings.value, backend, webdav: webdavDraft, gdrive })
       if (!a) {
-        notify('Choose a backend first.', 'error')
+        notify(backend === 'none' ? 'Choose a backend first.' : 'Fill in the server details first.', 'error')
         return
       }
       await a.connect()
       const list = await a.list()
       notify(`Connected. ${list.filter((e) => !e.isDir).length} files on the server.`)
+      // Only now are the typed values kept, and the sync target follows them.
+      if (backend !== s.backend) update({ backend })
+      if (backend === 'webdav') updateWebdav(webdavDraft)
+      if (backend === 'gdrive' && gdriveChanged) updateGdrive(gdrive)
+      setLinkInfo(undefined)
       await connectBackend()
       void sync()
     } catch (e) {
@@ -269,8 +334,11 @@ export function Settings() {
               <label class="field">
                 <span>Backend</span>
                 <select
-                  value={s.backend}
-                  onChange={(e) => update({ backend: (e.target as HTMLSelectElement).value as never })}
+                  value={backend}
+                  onChange={(e) => {
+                    setLinkInfo(undefined)
+                    update({ backend: (e.target as HTMLSelectElement).value as never })
+                  }}
                 >
                   <option value="none">Local only — no sync</option>
                   <option value="webdav">WebDAV (Nextcloud, Synology, rclone, Apache…)</option>
@@ -282,15 +350,30 @@ export function Settings() {
                 </small>
               </label>
 
-              {s.backend === 'webdav' && (
+              {backend === 'webdav' && (
                 <>
+                  {linkInfo && (
+                    <div class="callout">
+                      Set up from a link for <strong>{linkInfo.username}</strong> on this server. Enter
+                      the password, then press Connect and test.
+                      {s.backend !== 'none' && (
+                        <>
+                          {' '}
+                          This vault already syncs with{' '}
+                          {s.backend === 'gdrive' ? 'Google Drive' : s.webdav.url || 'a server'}; connecting
+                          moves it to the link's folder. To keep it as it is, add a new vault in
+                          Settings → Vaults and open the link again.
+                        </>
+                      )}
+                    </div>
+                  )}
                   <label class="field">
                     <span>Server URL</span>
                     <input
                       type="url"
                       placeholder="https://cloud.example.com/remote.php/dav/files/mike"
-                      value={s.webdav.url}
-                      onInput={(e) => updateWebdav({ url: (e.target as HTMLInputElement).value })}
+                      value={webdavDraft.url}
+                      onInput={(e) => setWebdavDraft({ ...webdavDraft, url: (e.target as HTMLInputElement).value })}
                     />
                   </label>
                   <div class="field-row">
@@ -299,9 +382,9 @@ export function Settings() {
                       <input
                         type="text"
                         autocomplete="username"
-                        value={s.webdav.username}
+                        value={webdavDraft.username}
                         onInput={(e) =>
-                          updateWebdav({ username: (e.target as HTMLInputElement).value })
+                          setWebdavDraft({ ...webdavDraft, username: (e.target as HTMLInputElement).value })
                         }
                       />
                     </label>
@@ -310,9 +393,10 @@ export function Settings() {
                       <input
                         type="password"
                         autocomplete="current-password"
-                        value={s.webdav.password}
+                        ref={passwordRef}
+                        value={webdavDraft.password}
                         onInput={(e) =>
-                          updateWebdav({ password: (e.target as HTMLInputElement).value })
+                          setWebdavDraft({ ...webdavDraft, password: (e.target as HTMLInputElement).value })
                         }
                       />
                     </label>
@@ -322,8 +406,8 @@ export function Settings() {
                     <input
                       type="text"
                       placeholder="Notes"
-                      value={s.webdav.root}
-                      onInput={(e) => updateWebdav({ root: (e.target as HTMLInputElement).value })}
+                      value={webdavDraft.root}
+                      onInput={(e) => setWebdavDraft({ ...webdavDraft, root: (e.target as HTMLInputElement).value })}
                     />
                     <small>Leave blank to use the root of the WebDAV share.</small>
                   </label>
@@ -342,16 +426,16 @@ export function Settings() {
                 </>
               )}
 
-              {s.backend === 'gdrive' && (
+              {backend === 'gdrive' && (
                 <>
                   <label class="field">
                     <span>OAuth client ID</span>
                     <input
                       type="text"
                       placeholder="1234567890-abcdef.apps.googleusercontent.com"
-                      value={s.gdrive.clientId}
+                      value={gdriveDraft.clientId}
                       onInput={(e) =>
-                        updateGdrive({ clientId: (e.target as HTMLInputElement).value })
+                        setGdriveDraft({ ...gdriveDraft, clientId: (e.target as HTMLInputElement).value })
                       }
                     />
                     <small>
@@ -365,12 +449,9 @@ export function Settings() {
                     <span>Drive folder name</span>
                     <input
                       type="text"
-                      value={s.gdrive.folderName}
+                      value={gdriveDraft.folderName}
                       onInput={(e) =>
-                        updateGdrive({
-                          folderName: (e.target as HTMLInputElement).value,
-                          folderId: '',
-                        })
+                        setGdriveDraft({ ...gdriveDraft, folderName: (e.target as HTMLInputElement).value })
                       }
                     />
                   </label>
@@ -387,13 +468,15 @@ export function Settings() {
                 </>
               )}
 
-              {s.backend !== 'none' && (
+              {backend !== 'none' && (
                 <div style={{ marginTop: 18, display: 'flex', gap: 8, alignItems: 'center' }}>
                   <button class="btn btn-primary" disabled={testing} onClick={test}>
                     {testing ? 'Connecting…' : 'Connect and test'}
                   </button>
                   <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>
-                    {currentAdapter()?.describe() ?? 'Not connected'}
+                    {draftChanged
+                      ? 'Not saved yet: press Connect and test to use these details.'
+                      : (currentAdapter()?.describe() ?? 'Not connected')}
                   </span>
                 </div>
               )}

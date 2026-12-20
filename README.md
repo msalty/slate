@@ -2414,6 +2414,20 @@ vault folder. Nextcloud's URL looks like
 **Use an app password, not your account password.** Nextcloud: Settings →
 Security → Devices & sessions → Create new app password.
 
+**Setup links.** A server that hosts Slate and WebDAV at one address can fill
+all of this in except the password with a link such as
+`https://notes.example.com/?connect=/dav/USER/&user=USER&folder=Notes` — the
+[container](docs/hosting.md) shows one per user and vault folder as a QR code
+on its admin page. Opening it brings up Settings → Sync with the WebDAV address,
+username and vault folder filled in; type the password and press **Connect and
+test**. Nothing is saved, switched or connected until that works. If the vault
+already syncs somewhere, the form says so: connecting moves *this* vault, so to
+keep it, add a new vault first and open the link again. The password is never
+in the link, and `connect` must be a path on the address the app was opened
+from: a link that names another server is ignored, so a scanned code can never
+send your notes, or your password, anywhere else. Any host can make these
+links; nothing about them is specific to the container.
+
 **Moving to a new server.** Copy the vault folder across if you like, or start
 the new one empty, then change the URL (or the vault folder) on each device —
 the address is a per-device setting. On the first sync after the change, a file
@@ -3122,7 +3136,19 @@ Being honest about what isn't done, roughly in the order I'd tackle it:
   Ordinary tabs are a different case and are handled: every window mirrors its
   writes to the others over a BroadcastChannel, and a run takes a Web Lock, so
   two tabs of the app share one picture of the vault and only one of them syncs
-  at a time.
+  at a time. Settings follow the same way: change the backend in one window and
+  every other window of that vault switches with it. And the turn goes to a
+  window on screen. A window in the background starts no sync while another is
+  on screen, and one already syncing when a window on screen asks stops after
+  the files in hand and hands over, so the window you are looking at carries on
+  at once. That matters on Android, where the installed app and a Chrome tab at
+  the same address are two windows of one vault and a tab in the background is
+  woken about once a minute. A window in the background also stops reading the
+  other windows' writes as they happen, and catches up when it comes back on
+  screen or before its own next sync: a background tab frozen in the middle of
+  one of those reads kept the shared database busy, and the window on screen
+  waited for it. A window alone in the background, such as the app behind other
+  windows on a desktop, syncs as before.
 - **The search index is rebuilt from nothing each session** — it lives in
   memory, so a reload, or an installed app the OS has evicted, starts again. It
   is only built by vaults big enough to want one, it runs in idle slices and

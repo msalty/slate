@@ -207,6 +207,19 @@ password file, create correctly owned folders and reload Apache without root.
   folders with their own counts, each with a copy button.
 - **Vault folders:** added and removed per user. The page lists only the
   folders the admin made, never the folders a user made for their notes.
+- **Setup codes.** Each user's card has a QR code for their whole vault and one
+  per vault folder, under "Set up a phone or another device"; the pages shown
+  after adding a user or a vault folder have one too. Each is a Slate setup
+  link (`/?connect=/dav/<name>/&user=<name>&folder=<folder>`, on `SLATE_URL` or
+  the address the page was opened at), drawn as a PNG by `GET /admin/qr`,
+  which needs the admin sign-in like the rest of the page and answers 404 for a
+  user or vault folder that does not exist. Scanning it opens Slate with
+  Settings → Sync filled in except for the password. The password is never in
+  the code. This is a general Slate feature (`src/core/connectlink.ts`, in
+  the README under WebDAV): the app takes only a path, on the address it was
+  opened from, which is exactly what one origin for the app and WebDAV gives.
+  The QR encoder is `rsc.io/qr` (BSD), vendored in `docker/admin/vendor/` so
+  the build fetches nothing.
 - **Add a user:** a name and a generated password, shown once, or one the admin
   types. A folder already there is kept as it is: that is how an archived vault
   is given back.
@@ -428,6 +441,9 @@ The admin page:
 - [x] The page lists only the admin's vault folders, never a user's own.
 - [x] The page's own stylesheet and script are served and allowed; nothing
       inline is.
+- [x] A vault's setup code is a PNG for the admin, refused without the admin
+      password, and 404 for a user or vault folder that does not exist or was
+      removed (unit test). It encodes a link the app reads as same-origin.
 
 The image:
 

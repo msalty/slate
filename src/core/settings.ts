@@ -17,7 +17,7 @@
  */
 
 import { signal, effect } from '@preact/signals'
-import { getMeta, setMeta } from './db'
+import { databaseName, getMeta, setMeta } from './db'
 import { claimDeviceIdentity, setDeviceName } from './vaults'
 import { readBackstage, writeBackstage } from './vault'
 import type { AppSettings } from './types'
@@ -179,6 +179,50 @@ export async function loadSettings(): Promise<void> {
    */
   agreed = sharedSnapshot(merged)
   installFlushOnHide()
+  listenToOtherWindows()
+}
+
+/*
+ * Every window of a vault works from one copy of the settings.
+ *
+ * Each window reads them once, at load, and they used to stay that window's
+ * own from then on. Two windows of one vault — the installed app and a browser
+ * tab at the same address, on a phone where both are easy to leave open — could
+ * then disagree for as long as both were open: one syncing with WebDAV, the
+ * other on "Local only". The stored copy flipped to whichever saved last, and
+ * the sync was left to whichever window happened to be in the background,
+ * which on Android is woken about once a minute. A vault the iPhone pulled in
+ * seconds took hours there.
+ *
+ * So every local save is announced, whole, to the other windows of the same
+ * database, and they take it as theirs without saving it again. Whole-object
+ * last-writer-wins, the same rule the stored copy already followed, but now
+ * every window ends up on the same side of it.
+ */
+let channel: BroadcastChannel | undefined
+
+function listenToOtherWindows(): void {
+  if (typeof BroadcastChannel === 'undefined') return
+  channel?.close()
+  const ch = new BroadcastChannel(`slate:settings:${databaseName()}`)
+  ch.onmessage = (e: MessageEvent<{ settings?: Partial<AppSettings> }>) => {
+    if (e.data?.settings) adoptSettings(e.data.settings)
+  }
+  channel = ch
+}
+
+/**
+ * Settings another window of this vault just saved. Taken as this window's
+ * without being written again: that window wrote them, here and to the shared
+ * file, and writing them back is how two windows would echo each other forever.
+ */
+function adoptSettings(incoming: Partial<AppSettings>): void {
+  if (!loaded) return
+  const next = withDefaults(incoming)
+  suppressWrite = true
+  settings.value = next
+  suppressWrite = false
+  agreed = sharedSnapshot(next)
 }
 
 /**
@@ -246,6 +290,7 @@ async function writeShared(s: AppSettings): Promise<void> {
 function writeLocal(s: AppSettings): void {
   void setMeta('settings', s)
   void setMeta(UNWRITTEN_KEY, [...unwritten])
+  channel?.postMessage({ settings: s })
 }
 
 const persistLocal = debounce(writeLocal, 200)

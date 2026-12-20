@@ -91,6 +91,8 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			asset(rw, "text/css; charset=utf-8", adminCSS)
 		case "/admin/admin.js":
 			asset(rw, "text/javascript; charset=utf-8", adminJS)
+		case "/admin/qr":
+			w.serveQR(rw, r)
 		case "/admin":
 			if !strings.HasSuffix(r.URL.Path, "/") {
 				http.Redirect(rw, r, "/admin/", http.StatusMovedPermanently)
@@ -151,7 +153,7 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.page(rw, http.StatusOK, "password", map[string]any{
-			"Name": name, "Password": pw, "URL": w.davURL(r, name), "New": true, "Kept": kept,
+			"Name": name, "Password": pw, "URL": w.davURL(r, name), "Base": w.davBase(r), "New": true, "Kept": kept,
 			"Plain":  strings.HasPrefix(w.davURL(r, name), "http:"),
 			"Chosen": r.PostFormValue("password") != "",
 		})
@@ -163,7 +165,7 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.page(rw, http.StatusOK, "folder", map[string]any{
-			"Name": name, "Folder": folder, "URL": w.davURL(r, name), "Kept": kept,
+			"Name": name, "Folder": folder, "URL": w.davURL(r, name), "Base": w.davBase(r), "Kept": kept,
 			"Plain": strings.HasPrefix(w.davURL(r, name), "http:"),
 		})
 	case "/admin/folder/remove":
@@ -187,7 +189,7 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			w.refused(rw, err)
 			return
 		}
-		w.page(rw, http.StatusOK, "password", map[string]any{"Name": name, "Password": pw, "URL": w.davURL(r, name),
+		w.page(rw, http.StatusOK, "password", map[string]any{"Name": name, "Password": pw, "URL": w.davURL(r, name), "Base": w.davBase(r),
 			"Plain": strings.HasPrefix(w.davURL(r, name), "http:"), "Chosen": chosen != ""})
 	case "/admin/remove":
 		if r.PostFormValue("confirm") != name {
@@ -323,4 +325,12 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"utc":     func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
 	"count":   plural,
 	"initial": func(name string) string { return strings.ToUpper(name[:1]) },
+	"setup":   setupLink,
+	"dict": func(kv ...any) map[string]any {
+		m := map[string]any{}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	},
 }).Parse(pagesHTML))

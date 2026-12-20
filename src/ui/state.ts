@@ -29,6 +29,7 @@ import { parseSearch, type SearchQuery } from '../core/searchquery'
 import { evaluateQuery } from '../core/tagquery'
 import { settings } from '../core/settings'
 import type { AppSettings, NoteIndexEntry, TaskItem, VaultFile } from '../core/types'
+import type { ConnectLink } from '../core/connectlink'
 import { basename, matchesAll, searchTerms, startOfDay } from '../core/util'
 import { layoutMode } from './layout'
 
@@ -179,6 +180,12 @@ export const settingsOpen = signal(false)
  * tab was last looked at. Cleared once the dialog has honoured it.
  */
 export const settingsTab = signal<string | undefined>(undefined)
+
+/**
+ * WebDAV details from a setup link (core/connectlink.ts), waiting for Settings
+ * to put them in its form. Taken once, by Settings, when it opens.
+ */
+export const connectLink = signal<ConnectLink | undefined>(undefined)
 
 export function openSettings(tab?: string): void {
   settingsTab.value = tab

@@ -82,6 +82,14 @@
 <span class="tools"><button type="button" class="btn small quiet" data-copy="{{.Name}}" hidden>{{template "icon-copy"}}<span>Copy name</span></button><a class="btn small quiet danger" href="/admin/folder/remove?name={{$u.Name}}&amp;folder={{.Name}}">Remove…</a></span></li>
 {{end}}</ul>
 {{else}}<p class="hint">None yet. Slate can sync the whole vault, or one folder in it per Slate vault: Work, Personal, and so on.</p>{{end}}
+<details class="setup">
+<summary>Set up a phone or another device</summary>
+<p class="hint">Scan one of these, or open its link, on the device. Slate opens with this server, {{$u.Name}} and the vault folder filled in: type {{$u.Name}}'s password and press <b>Connect and test</b>. The password is not in the code.</p>
+<div class="qr-grid">
+{{template "qr" (dict "Base" $.Base "Name" $u.Name "Folder" "")}}
+{{range $u.Folders}}{{template "qr" (dict "Base" $.Base "Name" $u.Name "Folder" .Name)}}{{end}}
+</div>
+</details>
 <form method="post" action="/admin/folder/add" class="add-folder" autocomplete="off">
 <input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="name" value="{{$u.Name}}">
 <input name="folder" required maxlength="64" pattern="[A-Za-z0-9]([A-Za-z0-9 ._\-]{0,62}[A-Za-z0-9_\-])?" placeholder="New vault folder" aria-label="New vault folder for {{$u.Name}}" spellcheck="false">
@@ -113,6 +121,11 @@
 {{end}}
 {{template "foot"}}{{end}}
 
+{{define "qr"}}<figure class="qr">
+<img src="/admin/qr?{{if .Folder}}name={{.Name}}&amp;folder={{.Folder}}{{else}}name={{.Name}}{{end}}" width="200" height="200" loading="lazy" alt="QR code to set up {{if .Folder}}{{.Folder}}{{else}}{{.Name}}'s whole vault{{end}} in Slate">
+<figcaption><span class="fname">{{if .Folder}}{{.Folder}}{{else}}Whole vault{{end}}</span><button type="button" class="btn small" data-copy="{{setup .Base .Name .Folder}}" hidden>{{template "icon-copy"}}<span>Copy link</span></button></figcaption>
+</figure>{{end}}
+
 {{define "connect"}}
 <div class="section-title">Connect Slate</div>
 <div class="card">
@@ -121,6 +134,8 @@
 <div class="kv"><span class="k">User</span><span class="v">{{.Name}}</span>{{template "copy" .Name}}</div>
 {{if .Folder}}<div class="kv"><span class="k">Vault folder on the server</span><span class="v">{{.Folder}}</span>{{template "copy" .Folder}}</div>
 {{else}}<div class="kv"><span class="k">Vault folder on the server</span><span class="v plain">Leave empty for the whole vault, or name one of {{.Name}}'s vault folders.</span><span></span></div>{{end}}
+{{if .Base}}<p class="hint">Or, on a phone, scan this: Slate opens with all of the above filled in, ready for the password.</p>
+<div class="qr-grid">{{template "qr" (dict "Base" .Base "Name" .Name "Folder" (or .Folder ""))}}</div>{{end}}
 {{if .Plain}}<div class="callout">This page was opened over plain HTTP, so this address is too. Slate needs HTTPS to work offline, install and encrypt: use the address your HTTPS proxy serves, with the same <code>/dav/{{.Name}}/</code> at the end.</div>{{end}}
 </div>
 {{end}}

@@ -35,6 +35,15 @@ export interface WebdavConfig {
   root: string
 }
 
+/** A path with its %-escapes undone, or as it is if they are malformed. */
+function decoded(p: string): string {
+  try {
+    return decodeURIComponent(p)
+  } catch {
+    return p
+  }
+}
+
 function encodePath(p: string): string {
   return p
     .split('/')
@@ -209,7 +218,10 @@ export class WebdavAdapter implements RemoteAdapter {
     if (doc.querySelector('parsererror'))
       throw new Error('The WebDAV server returned a response this client could not parse.')
 
-    const basePath = new URL(this.base, location.href).pathname.replace(/\/+$/, '')
+    // Decoded, like each href below: compared encoded against decoded, a base
+    // with a space in it ("My Notes", or a user name in the URL) matched no
+    // entry at all, and the vault read as empty.
+    const basePath = decoded(new URL(this.base, location.href).pathname).replace(/\/+$/, '')
     const out: RemoteEntry[] = []
 
     for (const resp of Array.from(doc.getElementsByTagNameNS('DAV:', 'response'))) {
@@ -221,7 +233,7 @@ export class WebdavAdapter implements RemoteAdapter {
       } catch {
         /* already a path */
       }
-      let rel = decodeURIComponent(href)
+      let rel = decoded(href)
       if (rel.startsWith(basePath)) rel = rel.slice(basePath.length)
       rel = normPath(rel)
       if (!rel || rel === normPath(dir)) continue // the collection itself
