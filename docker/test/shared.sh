@@ -276,6 +276,8 @@ expect "made as PUID:PGID, though docker exec runs as root" "" "$(docker exec "$
 # Without the two addresses above that are not under /dav/, and so not a note's.
 LOGS=$(docker logs "$C" 2>&1 | grep -v 'GET /.spaces/\|GET /vault/')
 if echo "$LOGS" | grep -q 'Plan.md\|Shared/\|Trips\|h\.md\|Family'; then bad "the logs hold no WebDAV paths" "$(echo "$LOGS" | grep -m3 'Plan.md\|Shared/\|Trips\|h\.md\|Family')"; else ok "the logs hold no WebDAV paths"; fi
+expect "nor the name of a folder somebody left with a DELETE" 0 "$(echo "$LOGS" | grep -c 'dav-leave')"
+expect "a refused action is not logged as malformed" 0 "$(echo "$LOGS" | grep '"POST ' | grep -c malformed)"
 
 echo
 echo "$PASSED passed, $FAILED failed"

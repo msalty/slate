@@ -29,7 +29,7 @@ Settings → Sync → WebDAV: `https://<your address>/dav/<name>/`.
 | `ADMIN_PASSWORD` | The admin password itself, for hosts without secrets. With neither, the admin page is off |
 | `SLATE_ACCOUNT_USER_LIST` | `off` keeps the other users' names off `/account/`, so inviting somebody means typing their name |
 | `PUID`, `PGID` | Who the files belong to, default `1000`. Must match Slate Bridge's when it runs too |
-| `SLATE_LOG_LEVEL` | Apache's `LogLevel`. Leave unset; `info` shows more while diagnosing, including paths |
+| `SLATE_LOG_LEVEL` | Apache's `LogLevel`. Leave unset; `info` shows more while diagnosing, such as why a file answers 403, including paths |
 
 | Volume | Holds |
 | --- | --- |
