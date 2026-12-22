@@ -53,6 +53,8 @@ import {
 } from './tagquery'
 import type { NoteIndexEntry, TaskItem, VaultFile } from './types'
 import { forgetFolder, forgetTagFolders, renameOpenFolder } from './disclosure'
+import { isWithin, sharedFolders, sharedUnder } from './shared'
+import { leaveShared, moveShared } from './sharedactions'
 import { clearTemplateFolders, repointTemplateFolders } from './templates'
 import { mediaClass } from './util'
 import { resolveEmbed } from './vault'
@@ -113,6 +115,8 @@ export const folderTree = computed<FolderNode>(() => {
 
   for (const p of impliedFolders()) ensure(p)
   for (const p of explicitFolders.value) ensure(p)
+  // An empty one too: it is there to be filled.
+  for (const f of sharedFolders.value) ensure(f.path)
 
   for (const n of notes.value) {
     root.count++
@@ -191,9 +195,15 @@ export async function renameFolder(from: string, name: string): Promise<string> 
     throw new Error(`"${clean}" already exists here.`)
   }
 
+  // A shared folder, or one that holds some: the server moves those, and only
+  // for this user. Nothing else is touched unless it has moved them all.
+  const shared = sharedUnder(src)
+  await moveShared(shared.map((s) => ({ folder: s, to: `${dest}${s.path.slice(src.length)}` })))
+
   const moves = new Map<string, string>()
   for (const f of listAll()) {
     if (f.deleted || !f.path.startsWith(`${src}/`)) continue
+    if (shared.some((s) => isWithin(f.path, s.path))) continue
     moves.set(f.path, `${dest}${f.path.slice(src.length)}`)
   }
   await relocate(moves)
@@ -215,12 +225,20 @@ export async function renameFolder(from: string, name: string): Promise<string> 
 /**
  * Delete a folder. Notes inside go to the trash rather than vanishing, so this
  * is recoverable like every other delete in the app.
+ *
+ * A shared folder, this one or any inside it, is left instead: its notes are
+ * the other members' too. First, so that nothing is deleted if the server says
+ * no. Answers how many notes and files were deleted.
  */
 export async function deleteFolder(path: string): Promise<number> {
   const src = normPath(path)
   if (!src) return 0
+  const shared = sharedUnder(src)
+  await leaveShared(shared)
   const inside = listAll().filter(
-    (f) => !f.deleted && !isHidden(f.path) && (f.path.startsWith(`${src}/`) || dirname(f.path) === src),
+    (f) =>
+      !shared.some((s) => isWithin(f.path, s.path)) &&
+      !f.deleted && !isHidden(f.path) && (f.path.startsWith(`${src}/`) || dirname(f.path) === src),
   )
   for (const f of inside) await deleteNote(f.path)
 

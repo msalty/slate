@@ -11,6 +11,7 @@ import { EncryptionError } from '../core/crypto/errors'
 import { deleteVersions } from '../core/db'
 import { inlineFailure, openInline } from '../core/sealed'
 import { getEntry, isEncrypted, notes, reencryptVault, setNoteEncrypted } from '../core/vault'
+import { cannotEncryptIn, sharedHolding } from '../core/shared'
 import { activeEditor, noteContext } from '../editor/context'
 import {
   type SecretMenuRequest,
@@ -73,6 +74,8 @@ async function flushEditors(): Promise<void> {
 /** "Encrypt note": set up or unlock first if need be, then ask how. */
 export function encryptNoteFlow(path: string): void {
   if (isEncrypted(path)) return notify('This note is already encrypted.')
+  const shared = sharedHolding(path)
+  if (shared) return notify(cannotEncryptIn(shared), 'error')
   whenUnlocked(() => openEncryptionDialog({ kind: 'encrypt-note', path }))
 }
 
@@ -168,6 +171,8 @@ export function encryptSelectionFlow(view: EditorView | null = activeEditor.peek
   if (view.state.readOnly) return notify('This note can’t be changed.')
   const path = view.state.facet(noteContext).path
   if (isEncrypted(path)) return notify('This whole note is already encrypted.')
+  const shared = sharedHolding(path)
+  if (shared) return notify(cannotEncryptIn(shared), 'error')
   whenUnlocked(() => {
     if (!view.dom.isConnected) return
     void encryptSelectionIn(view).then(

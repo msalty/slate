@@ -298,6 +298,13 @@ export interface RemoteAdapter {
   remove(entry: RemoteEntry, ifMatchRev?: string): Promise<void>
   /** Ensure a directory exists (no-op for flat stores). */
   ensureDir(path: string): Promise<void>
+  /**
+   * Ask the server for something that is not about one file: leaving a shared
+   * folder, or moving it (core/sharedactions.ts). `path` is on the store's own
+   * server. Throws with the server's reason if it says no. Only for a store
+   * whose server can have shared folders.
+   */
+  act?(path: string, body: Record<string, unknown>): Promise<void>
 }
 
 export class PreconditionFailed extends Error {
@@ -516,3 +523,6 @@ export interface AppSettings {
  */
 export const BACKSTAGE = '.backstage'
 export const TRASH = `${BACKSTAGE}/trash`
+
+/** Written by a server that has shared folders, and only read here: see core/shared.ts. */
+export const SHARED_RECORD = `${BACKSTAGE}/shared-folders.json`

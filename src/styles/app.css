@@ -448,6 +448,14 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.side-row .side-shared {
+  flex: 0 0 auto;
+  display: flex;
+  color: var(--text-faint);
+}
+.side-row[aria-current='true'] .side-shared {
+  color: color-mix(in srgb, currentColor 65%, transparent);
+}
 .side-row .side-count {
   color: var(--text-faint);
   font-size: 12px;

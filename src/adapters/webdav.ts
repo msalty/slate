@@ -305,6 +305,8 @@ export class WebdavAdapter implements RemoteAdapter {
       })
     } catch (e) {
       if (e instanceof PreconditionFailed) throw e
+      // The folder may be gone since it was last made: ask for it again next time.
+      this.ensured.clear()
       // Some servers answer If-None-Match:* with 405 rather than 412.
       if (!ifMatchRev && /failed: 40[59]/.test((e as Error).message)) throw new PreconditionFailed()
       throw e
@@ -374,6 +376,45 @@ export class WebdavAdapter implements RemoteAdapter {
       if (e instanceof NotFound) return // already gone; that is success
       throw e
     }
+  }
+
+  /**
+   * Ask Slate's container to leave or move a shared folder.
+   *
+   * Only from the address Slate itself is served from. The server insists on
+   * it, and the password must never follow a path to another host.
+   */
+  async act(path: string, body: Record<string, unknown>): Promise<void> {
+    const { origin } = new URL(this.base, location.href)
+    const at = new URL(path, origin)
+    if (at.origin !== origin) throw new Error('The server named an address that is not its own.')
+    if (origin !== location.origin)
+      throw new Error(`This only works in the Slate that ${origin} serves. Open ${origin}/account/ to do it there.`)
+    let res: Response
+    try {
+      res = await fetch(at, {
+        method: 'POST',
+        headers: this.headers({ 'Content-Type': 'application/json', 'X-Slate-Action': '1' }),
+        body: JSON.stringify(body),
+        credentials: 'omit',
+        cache: 'no-store',
+        signal: timeoutSignal(REQUEST_TIMEOUT_MS),
+      })
+    } catch (e) {
+      throw new Error(
+        isTimeout(e)
+          ? `${this.describe()} did not answer in time. It may still have gone through; the next sync will show.`
+          : `Could not reach ${this.describe()}.`,
+      )
+    }
+    const answer = (await res.json().catch(() => undefined)) as { ok?: boolean; message?: string } | undefined
+    if (res.ok && answer?.ok) {
+      // Folders have come and gone.
+      this.ensured.clear()
+      return
+    }
+    if (res.status === 401) throw new Error('The server rejected the username or password.')
+    throw new Error(answer?.message || `The server refused (${res.status}).`)
   }
 
   private ensured = new Set<string>()

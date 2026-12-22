@@ -35,7 +35,7 @@
 
 import { signal } from '@preact/signals'
 import type { RemoteAdapter, RemoteEntry, SyncMeta, SyncSlot, SyncStatus, VaultFile } from './types'
-import { BACKSTAGE, isPreconditionFailed } from './types'
+import { BACKSTAGE, SHARED_RECORD, isPreconditionFailed } from './types'
 import { isLegacyBackstage } from './legacy'
 import { type MergeResult, merge3 } from './merge'
 import { KEYRING_PATH, type VaultKeys, mergeKeyringTexts } from './crypto/keyring'
@@ -365,6 +365,52 @@ export class SyncEngine {
       }
     })()
     return this.running
+  }
+
+  /**
+   * Run `fn` while nothing else syncs this vault with this target, in this
+   * window or another, and give it the one way to sync meanwhile.
+   *
+   * For a change made on the server itself (core/sharedactions.ts): a run that
+   * listed the files before it would go on to act on a listing that is no longer
+   * true. A run asked for in the meantime follows once this is done.
+   */
+  async exclusive<T>(fn: (syncNow: () => Promise<void>) => Promise<T>): Promise<T> {
+    while (this.running) await this.running.catch(() => undefined)
+    const work = this.withLockWaiting(() => fn(() => this.runLocked()))
+    this.running = work.then(
+      () => undefined,
+      () => undefined,
+    )
+    try {
+      return await work
+    } finally {
+      this.running = undefined
+      if (this.rerunRequested) {
+        this.rerunRequested = false
+        void this.run()
+      }
+    }
+  }
+
+  /** The sync lock, waited for: a run in another window finishes, or gives way, first. */
+  private async withLockWaiting<T>(body: () => Promise<T>): Promise<T> {
+    const locks = webLocks()
+    if (!locks) return body()
+    if (!hiddenNow()) this.talk()?.postMessage({ type: 'hand-over' })
+    const wait = new AbortController()
+    const timer = setTimeout(() => wait.abort(), 60_000)
+    try {
+      return (await locks.request(this.cfg.lock(), { signal: wait.signal }, () => {
+        clearTimeout(timer)
+        return body()
+      })) as T
+    } catch (e) {
+      if (wait.signal.aborted) throw new Error('Another window of this vault is still syncing. Try again in a moment.')
+      throw e
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   private async runOnce(): Promise<void> {
@@ -739,6 +785,8 @@ export class SyncEngine {
     const slot = this.cfg.slot
     const L = getRaw(path)
 
+    if (path === SHARED_RECORD) return this.takeRecord(L, R)
+
     // ---- remote-only: a file another device created. Pull it.
     if (!L && R) return this.pull(path, R, conflicts)
 
@@ -821,6 +869,39 @@ export class SyncEngine {
 
     // ---- both changed
     return this.resolve(path, L, R, conflicts)
+  }
+
+  /**
+   * The server's record of shared folders (core/shared.ts): taken as it is, and
+   * never sent, merged or removed. Kept off the connected folder too, where it
+   * would say nothing true.
+   */
+  private async takeRecord(L: VaultFile | undefined, R: RemoteEntry | undefined): Promise<void> {
+    if (this.cfg.slot === 'folder') return
+    if (!R) {
+      if (L) await forget(SHARED_RECORD, 'cloud')
+      return
+    }
+    if (L && !L.deleted && !pendingFor(L, 'cloud') && !this.remoteChanged(L, R)) return
+    const now = Date.now()
+    const { text, rev, mtime } = await this.remote().getText(R)
+    const hash = await hashText(text)
+    await installFromRemote([
+      {
+        path: SHARED_RECORD,
+        kind: 'note',
+        text,
+        mime: mimeForPath(SHARED_RECORD),
+        size: text.length,
+        hash,
+        mtime: mtime ?? now,
+        ctime: L?.ctime ?? now,
+        deleted: false,
+        dirty: false,
+        sync: { baseHash: hash, baseText: text, remoteRev: rev ?? R.rev, remoteMtime: mtime ?? R.mtime, lastSyncedAt: now },
+        folder: undefined,
+      },
+    ])
   }
 
   /**

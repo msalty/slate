@@ -55,6 +55,14 @@ export const IconFolder = (p: P) => (
   </Svg>
 )
 
+export const IconPeople = (p: P) => (
+  <Svg {...p}>
+    <circle cx="9" cy="8.5" r="3.2" />
+    <path d="M3.5 19c.4-3.4 2.6-5.2 5.5-5.2s5.1 1.8 5.5 5.2" />
+    <path d="M15.5 5.6a3.2 3.2 0 0 1 0 5.8M17.4 14.2c1.8.7 2.9 2.3 3.1 4.8" />
+  </Svg>
+)
+
 export const IconNotes = (p: P) => (
   <Svg {...p}>
     <path d="M4 4.5h16v15H4z" />
