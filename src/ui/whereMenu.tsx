@@ -13,8 +13,9 @@
  */
 
 import { signal } from '@preact/signals'
-import { setFolderOpen } from '../core/disclosure'
+import { setFolderOpen, setSharedOpen } from '../core/disclosure'
 import { settings, update } from '../core/settings'
+import { sharedHolding } from '../core/shared'
 import { activeVault } from '../core/vaults'
 import { IconFolder, IconNotes } from './Icons'
 import { closeDrawer, revealSidebar } from './layout'
@@ -42,10 +43,11 @@ export const revealedFolder = signal<{ path: string; flash: boolean } | undefine
 const FLASH_MS = 1600
 
 function reveal(path: string, flash: boolean) {
-  // Every folder above it opened, and the Folders group itself, or there is no
-  // row on screen to bring into view.
+  // Every folder above it opened, and the Folders group itself (or Shared, for
+  // a folder listed there), or there is no row on screen to bring into view.
   for (const p of enclosingFolders(path).slice(1)) setFolderOpen(p, true)
-  if (settings.peek().collapseFolders) update({ collapseFolders: false })
+  if (sharedHolding(path)) setSharedOpen(true)
+  else if (settings.peek().collapseFolders) update({ collapseFolders: false })
   const r = { path, flash }
   revealedFolder.value = r
   setTimeout(() => {

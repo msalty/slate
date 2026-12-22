@@ -491,6 +491,14 @@ textarea {
 .disclose[data-open='true'] {
   transform: rotate(90deg);
 }
+/* After the name rather than before the icon: see SharedRows. */
+.side-name .disclose {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  margin: -3px 0 -3px 3px;
+  vertical-align: middle;
+}
 
 .tag-cloud {
   display: flex;
@@ -524,27 +532,6 @@ textarea {
 .list-pane {
   background: var(--list-bg);
   border-right: 1px solid var(--border);
-}
-
-.sort-select {
-  appearance: none;
-  border: none;
-  background: transparent;
-  color: var(--text-faint);
-  font-size: 11.5px;
-  padding: 3px 16px 3px 7px;
-  border-radius: 6px;
-  cursor: pointer;
-  /* A hand-drawn chevron; the native one is unstyleable and clashes badly. */
-  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
-    linear-gradient(135deg, currentColor 50%, transparent 50%);
-  background-position: right 7px top 12px, right 3px top 12px;
-  background-size: 4px 4px, 4px 4px;
-  background-repeat: no-repeat;
-}
-.sort-select:hover {
-  background-color: var(--row-hover);
-  color: var(--text);
 }
 
 .search-wrap {

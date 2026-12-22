@@ -12,6 +12,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { computed, signal } from '@preact/signals'
 import { folderNode, type FolderNode } from '../core/folders'
+import { setSharedOpen } from '../core/disclosure'
 import { sharedFolders, sharedWith, sharing, type SharedFolder, type SharedInvite } from '../core/shared'
 import {
   acceptInvite,
@@ -37,6 +38,12 @@ const open = signal<Open | null>(null)
 
 export const openNewShared = () => void (open.value = { kind: 'new' })
 export const openPeople = (f: SharedFolder) => void (open.value = { kind: 'people', id: f.id })
+
+/** Go to a folder that has just arrived, with its row on screen in the sidebar. */
+function goToNew(path: string) {
+  setSharedOpen(true)
+  setScope({ kind: 'folder', path })
+}
 
 const failed = (e: unknown) => notify((e as Error).message, 'error')
 
@@ -96,7 +103,7 @@ function InviteRow({ invite }: { invite: SharedInvite }) {
       if (yes) {
         const path = await acceptInvite(invite)
         notify(`“${invite.name}” is now in your vault`)
-        if (path) setScope({ kind: 'folder', path })
+        if (path) goToNew(path)
       } else {
         await declineInvite(invite)
         notify(`Declined “${invite.name}”`)
@@ -301,7 +308,7 @@ function NewShared() {
     try {
       const path = await createShared(want, users)
       open.value = null
-      if (path) setScope({ kind: 'folder', path })
+      if (path) goToNew(path)
       notify(
         users.length
           ? `Created “${want}”. ${users.length === 1 ? users[0] : `${users.length} people`} will see the invitation in Shared`

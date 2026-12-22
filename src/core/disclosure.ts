@@ -27,6 +27,8 @@ const KEY = 'sidebar.open'
 /** Prefixed so a folder path and a Tag Folder id can share one set. */
 const folderKey = (path: string) => `folder:${path}`
 const tagKey = (id: string) => `tag:${id}`
+/** The Shared row, of which there is one. */
+const SHARED_KEY = 'shared'
 
 const open = signal<ReadonlySet<string>>(new Set())
 
@@ -75,6 +77,14 @@ export function setTagFolderOpen(id: string, want: boolean): void {
 
 export function toggleTagFolder(id: string): void {
   setTagFolderOpen(id, !isTagFolderOpen(id))
+}
+
+export function isSharedOpen(): boolean {
+  return open.value.has(SHARED_KEY)
+}
+
+export function setSharedOpen(want: boolean): void {
+  setKey(SHARED_KEY, want)
 }
 
 /**

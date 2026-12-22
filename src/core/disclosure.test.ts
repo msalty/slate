@@ -100,6 +100,26 @@ describe('tag folders', () => {
   })
 })
 
+describe('Shared', () => {
+  it('starts folded and is remembered across a reload', async () => {
+    const name = `slate-disclosure-${++seq}`
+    const first = await boot(name)
+    expect(first.d.isSharedOpen()).toBe(false)
+    first.d.setSharedOpen(true)
+    await vi.waitFor(async () => expect(await stored(first.db)).toEqual(['shared']))
+
+    expect((await boot(name)).d.isSharedOpen()).toBe(true)
+  })
+
+  it('is not the folder called Shared', async () => {
+    const { d } = await fresh()
+    d.setSharedOpen(true)
+    expect(d.isFolderOpen('Shared')).toBe(false)
+    d.forgetFolder('Shared')
+    expect(d.isSharedOpen()).toBe(true)
+  })
+})
+
 describe('a renamed folder', () => {
   it('keeps its own shape and its subtree’s', async () => {
     const { d } = await fresh()

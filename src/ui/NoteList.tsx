@@ -19,9 +19,6 @@ import { dailyNoteFor } from '../core/daily'
 import { excerptOf, externalSource, parseFrontmatter, setFrontmatterKey } from '../core/markdown'
 import { editNote, getRaw, isExternal } from '../core/vault'
 import type { AppSettings, NoteIndexEntry, VaultFile } from '../core/types'
-
-/** The three orders the list can take, named once for the menu below. */
-type SortBy = AppSettings['sortBy']
 import { basename, formatBytes, mediaClass, relativeTime, startOfDay, ymd } from '../core/util'
 import { familyName, fileFamily, fileIconSvg } from '../core/filetypes'
 import {
@@ -75,6 +72,14 @@ import { settings, update } from '../core/settings'
 import { newNoteInFolder } from './EditorPane'
 import { canShareFiles, shareNote } from './shareNote'
 import { printNote } from './printNote'
+
+/** The orders the list can take, named once for the menu below. */
+const SORTS: Array<[AppSettings['sortBy'], string]> = [
+  ['mtime', 'Sort by date edited'],
+  ['ctime', 'Sort by date created'],
+  ['title', 'Sort by title'],
+  ['size', 'Sort by size'],
+]
 
 /** First image embed in a note, used as the row thumbnail. */
 function thumbFor(entry: NoteIndexEntry): string | undefined {
@@ -199,20 +204,26 @@ function openMoveMenu(entry: NoteIndexEntry) {
 /**
  * The ⋯ menu on the list header: things that act on the list as a whole.
  *
- * Sort lives here on a phone only, where there is no room for the dropdown that
- * sits beside this button on a desktop. Everything else is offered at every
- * size, because the point of this menu is that the actions in it are *findable*
- * — an action reachable only by knowing its name in a palette is an action most
- * people never discover exists, which is the mistake this menu is fixing.
+ * Sort comes first, being what it is opened for most. It had a dropdown of its
+ * own beside this button, which left a narrow list no room for its title. The
+ * rest is here because the point of this menu is that the actions in it are
+ * *findable* — an action reachable only by knowing its name in a palette is an
+ * action most people never discover exists.
  */
-function listMenu(compact: boolean): MenuItem[] {
-  const items: MenuItem[] = []
+function listMenu(): MenuItem[] {
+  const items: MenuItem[] = SORTS.map(([id, label]) => ({
+    label,
+    checked: settings.value.sortBy === id,
+    onSelect: () => update({ sortBy: id }),
+  }))
+  const sorts = items.length
 
   if (canSummarise()) {
     const n = visibleNotes.value.length
     items.push({
       label:
         n === 0 ? 'Summarise these notes…' : n === 1 ? 'Summarise this note…' : `Summarise these ${n} notes…`,
+      separated: true,
       onSelect: openSummary,
     })
   }
@@ -220,13 +231,14 @@ function listMenu(compact: boolean): MenuItem[] {
   if (canAsk()) {
     items.push({
       label: 'Ask these notes…',
+      separated: items.length === sorts,
       onSelect: () => openAsk(),
     })
   }
 
   items.push({
     label: 'All commands… (⌘K)',
-    separated: items.length > 0,
+    separated: true,
     /*
      * Seeded with `>`, because this row says *all* of them. Opening the plain
      * palette showed the four commands it leads with and a dozen recent notes,
@@ -234,23 +246,6 @@ function listMenu(compact: boolean): MenuItem[] {
      */
     onSelect: () => openPalette('>'),
   })
-
-  if (compact) {
-    const sorts: Array<[SortBy, string]> = [
-      ['mtime', 'Sort by date edited'],
-      ['ctime', 'Sort by date created'],
-      ['title', 'Sort by title'],
-      ['size', 'Sort by size'],
-    ]
-    items.push(
-      ...sorts.map(([id, label], i) => ({
-        label,
-        separated: i === 0,
-        checked: settings.value.sortBy === id,
-        onSelect: () => update({ sortBy: id }),
-      })),
-    )
-  }
 
   return items
 }
@@ -484,34 +479,18 @@ export function NoteList({ children }: { children?: preact.ComponentChildren }) 
         </span>
         <span class="spacer" />
         {/*
-          * The ⋯ used to be the phone's alone, because sort was the only thing
-          * in it and a desktop has room for the dropdown beside it. It is here
-          * on every size now: things that act on *the list you are looking at*
-          * need somewhere to live, and a command palette is not that somewhere
-          * — it is where you go when you already know what a thing is called.
+          * Things that act on *the list you are looking at* need somewhere to
+          * live, and a command palette is not that somewhere — it is where you
+          * go when you already know what a thing is called.
           */}
         <button
           class="icon-btn"
           aria-label="List actions"
-          title="More"
-          onClick={(e) => openMenu(e, listMenu(compact), compact ? 'Notes' : title)}
+          title="Sort and more"
+          onClick={(e) => openMenu(e, listMenu(), compact ? 'Notes' : title)}
         >
           <IconDots size={19} />
         </button>
-        {!compact && (
-        <select
-          class="sort-select"
-          value={settings.value.sortBy}
-          onChange={(e) => update({ sortBy: (e.target as HTMLSelectElement).value as never })}
-          title="Sort order"
-          aria-label="Sort order"
-        >
-          <option value="mtime">Edited</option>
-          <option value="ctime">Created</option>
-          <option value="title">Title</option>
-          <option value="size">Size</option>
-        </select>
-        )}
         <button class="icon-btn" onClick={newNote} title="New note (⌘N)">
           <IconNewNote />
         </button>

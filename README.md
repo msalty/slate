@@ -786,7 +786,8 @@ The PDF is named after the note.
 **Pinned notes** sit in their own section at the top of the list — sorted the
 same way everything else is, by date edited, date created, title or size — and
 stay there while the rest of the list re-sorts around them. Pin from the note's
-context menu, or by putting `pinned: true` in its frontmatter.
+context menu, or by putting `pinned: true` in its frontmatter. The order is
+chosen from the **⋯** menu above the list.
 
 **Sorting by size** puts the largest first and shows each note's size where the
 date usually is, so you can see what is taking the room. A size is what the
@@ -2449,7 +2450,9 @@ sidebar, or *More → Shared* on a phone, which is there only with that server.
 and notes go in the way they go into any folder: drag them, or use *Move to…*.
 Whoever is invited gets a badge on **Shared** at their next sync, with *Accept*
 and *Decline* inside. The folder is `Shared/<name>` in each vault, listed under
-**Shared** and not among your own folders; its menu says who is in it and, if
+**Shared** and not among your own folders. The chevron beside **Shared** shows or
+hides that list, which starts folded, with the number of folders beside it. A
+shared folder's menu says who is in it and, if
 you own it, invites and removes people.
 
 A note's pictures and files are copied in with it, and back out if you take it
