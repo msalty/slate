@@ -4,7 +4,7 @@
 #   docker build -f docker/Dockerfile -t slate:test .
 #   docker/test/integration.sh slate:test
 #
-# Needs docker, curl and python3. Uses ports 18390-18392 and temporary folders,
+# Needs docker, curl and python3. Uses ports 18390-18392 and 18395, and temporary folders,
 # and removes its containers when it ends.
 set -uo pipefail
 
@@ -15,6 +15,7 @@ FAILED=0
 PASSED=0
 
 cleanup() {
+  [ -n "${SHARED:-}" ] && kill "$SHARED" 2>/dev/null
   for n in "${NAMES[@]}"; do docker rm -f "$n" >/dev/null 2>&1; done
   # The container wrote these as uid 1000; remove them from inside one.
   docker run --rm --entrypoint sh -v "$WORK:/w" "$IMAGE" -c 'rm -rf /w/*' >/dev/null 2>&1
@@ -46,6 +47,11 @@ run() {
   echo "container $name did not answer:"; docker logs "$name" 2>&1 | tail -20
   return 1
 }
+
+# The shared folders have a container and a script of their own, run beside
+# these checks and reported after them.
+"$(dirname "$0")/shared.sh" "$IMAGE" >"$WORK/shared.log" 2>&1 &
+SHARED=$!
 
 U=http://127.0.0.1:18390
 mkdir -p "$WORK/main/vault" "$WORK/main/config"
@@ -299,5 +305,10 @@ expect "a bad line in the password file stops the container" exited "$(docker in
 expect "with a message naming the line" 1 "$(docker logs slate-it-bad 2>&1 | grep -c 'line 1')"
 
 echo
-echo "$PASSED passed, $FAILED failed"
+echo "Shared folders"
+wait "$SHARED" || FAILED=$((FAILED + 1))
+cat "$WORK/shared.log"
+
+echo
+echo "$PASSED passed, $FAILED failed, not counting the shared folders' own total above"
 [ "$FAILED" = 0 ]

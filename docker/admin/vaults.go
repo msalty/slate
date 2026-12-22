@@ -81,6 +81,8 @@ type Overview struct {
 	Archived    []ArchivedRow
 	Total       Stats
 	FolderCount int
+	Shared      []SharedRow
+	SignIns     []string // everyone who can be a member of one
 }
 
 func (a *Admin) Overview() (Overview, error) {
@@ -125,6 +127,15 @@ func (a *Admin) Overview() (Overview, error) {
 		o.Total.add(s)
 	}
 	sort.Slice(o.Users, func(i, j int) bool { return o.Users[i].Name < o.Users[j].Name })
+
+	if o.Shared, err = a.SharedList(); err != nil {
+		return o, err
+	}
+	for _, s := range o.Shared {
+		o.Total.add(s.Stats)
+	}
+	o.SignIns = names(users)
+	sort.Strings(o.SignIns)
 
 	archived, err := os.ReadDir(a.env.deletedDir())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {

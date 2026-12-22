@@ -266,7 +266,7 @@ func TestConcurrentChanges(t *testing.T) {
 }
 
 func TestUsersConfRefusesBadNames(t *testing.T) {
-	if _, err := renderUsersConf(Env{}, []string{"alice", `x">`}, nil); err == nil {
+	if _, err := renderUsersConf(Env{}, []string{"alice", `x">`}, nil, nil); err == nil {
 		t.Fatal("a bad name reached the Apache config")
 	}
 }

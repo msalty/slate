@@ -1,7 +1,7 @@
 // slate-admin is the small program inside Slate's container image. It is the
-// container's entrypoint (start), the admin page (Apache runs it over CGI at
-// /admin), a CLI for the same changes (user …, folder …), and the healthcheck
-// (health).
+// container's entrypoint (start), the admin page and each user's own page
+// (Apache runs it over CGI at /admin and /account), a CLI for the same changes
+// (user …, folder …, shared …), and the healthcheck (health).
 // See docs/hosting.md.
 package main
 
@@ -24,7 +24,7 @@ func main() {
 	env := loadEnv()
 	if os.Getenv("GATEWAY_INTERFACE") != "" {
 		log.SetPrefix("")
-		if err := cgi.Serve(newWeb(env, newAdmin(env, true))); err != nil {
+		if err := cgi.Serve(byScript(newWeb(env, newAdmin(env, true)))); err != nil {
 			log.Printf("slate-admin: %v", err)
 		}
 		return
@@ -58,6 +58,11 @@ const usage = `usage:
   slate-admin folder list
   slate-admin folder add <user> <folder>
   slate-admin folder remove <user> <folder>
+  slate-admin shared list
+  slate-admin shared add <name> <user> [<user>…]        the first one owns it
+  slate-admin shared remove <id>
+  slate-admin shared member-add <id> <user> [<path>]    default Shared/<name>
+  slate-admin shared member-remove <id> <user>
   slate-admin version
   slate-admin start     the container's entrypoint
   slate-admin health    the container's healthcheck
@@ -76,7 +81,7 @@ func run(env Env, args []string, stdin io.Reader, stdout io.Writer) error {
 	case "version":
 		fmt.Fprintln(stdout, version)
 		return nil
-	case "user", "folder":
+	case "user", "folder", "shared":
 		if err := setApacheEnv(); err != nil {
 			return err
 		}
@@ -94,6 +99,9 @@ func run(env Env, args []string, stdin io.Reader, stdout io.Writer) error {
 			if err := dropTo(uid, gid); err != nil {
 				return err
 			}
+		}
+		if args[0] == "shared" {
+			return sharedCommand(newAdmin(env, true), args[1:], stdout)
 		}
 		if args[0] == "folder" {
 			return folderCommand(newAdmin(env, true), args[1:], stdout)
@@ -236,6 +244,60 @@ func folderCommand(a *Admin, args []string, stdout io.Writer) error {
 		} else {
 			fmt.Fprintf(stdout, "Removed %s from %s's vault.\n", args[2], args[1])
 		}
+		return nil
+	}
+	return userError{usage}
+}
+
+func sharedCommand(a *Admin, args []string, stdout io.Writer) error {
+	if len(args) == 0 {
+		return userError{usage}
+	}
+	switch cmd, rest := args[0], args[1:]; {
+	case cmd == "list" && len(rest) == 0:
+		rows, err := a.SharedList()
+		if err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "ID\tNAME\tOWNER\tMEMBERS\tFILES\tSIZE")
+		for _, r := range rows {
+			var members []string
+			for _, m := range r.Members {
+				members = append(members, m.User)
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\n", r.ID, r.Name, r.Owner, strings.Join(members, ","), r.Stats.Files, humanBytes(r.Stats.Bytes))
+		}
+		return tw.Flush()
+	case cmd == "add" && len(rest) >= 2:
+		id, err := a.CreateShared(rest[0], "", rest[1:])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "Shared %s with %s. Its id is %s.\n", rest[0], strings.Join(rest[1:], ", "), id)
+		return nil
+	case cmd == "remove" && len(rest) == 1:
+		archived, err := a.RemoveShared(rest[0])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "Removed %s from every vault. Its files are now in .deleted/%s.\n", rest[0], archived)
+		return nil
+	case cmd == "member-add" && (len(rest) == 2 || len(rest) == 3):
+		path := ""
+		if len(rest) == 3 {
+			path = rest[2]
+		}
+		if err := a.JoinShared(rest[0], rest[1], path); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "Added %s to %s.\n", rest[1], rest[0])
+		return nil
+	case cmd == "member-remove" && len(rest) == 2:
+		if err := a.LeaveShared(rest[0], rest[1]); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "Removed %s from %s.\n", rest[1], rest[0])
 		return nil
 	}
 	return userError{usage}

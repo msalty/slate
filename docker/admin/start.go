@@ -157,6 +157,10 @@ func start(env Env) error {
 		}
 	}
 
+	if err := newAdmin(env, false).RepairShared(); err != nil {
+		return err
+	}
+
 	argv := []string{"httpd", "-f", env.HttpdConf, "-DFOREGROUND"}
 	return syscall.Exec(env.HttpdBin, argv, os.Environ())
 }
