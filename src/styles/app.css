@@ -4226,3 +4226,95 @@ p.install-row {
 .sealed-card {
   margin-top: 10vh;
 }
+
+/* ==========================================================================
+   Shared folders (ui/SharedView.tsx)
+   ========================================================================== */
+
+/* Something waiting for an answer, not a count of what is there. */
+.invite-badge {
+  flex: 0 0 auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--text-on-accent);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+.shared-invite {
+  margin: 4px 6px 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+}
+.shared-invite p {
+  margin: 4px 0 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+.shared-invite-actions {
+  display: flex;
+  gap: 8px;
+}
+.shared-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.shared-row .note-row {
+  flex: 1;
+  min-width: 0;
+}
+.shared-row .note-row[data-drop='1'] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.shared-new {
+  padding: 12px 10px;
+}
+.shared-new .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.shared-people {
+  max-height: 220px;
+  overflow-y: auto;
+}
+.shared-members {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+.shared-members li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+}
+.shared-members li > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shared-members small {
+  color: var(--text-faint);
+  font-size: 12px;
+}
+.shared-members .status-btn {
+  margin-left: auto;
+}
+.shared-invite-go {
+  margin-top: 10px;
+}
+.shared-error {
+  margin: 12px 0 0;
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 1.5;
+}

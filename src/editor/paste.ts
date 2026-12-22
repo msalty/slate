@@ -15,13 +15,17 @@ import { EditorView } from '@codemirror/view'
 import { addAttachment } from '../core/vault'
 import { attachmentPath, imagesFromDataTransfer, optimizeImage } from '../core/images'
 import { settings } from '../core/settings'
+import { attachmentsIn, isWithin, nameWithin, sharedHolding } from '../core/shared'
+import { fileForNote } from '../core/sharedfiles'
+import { noteContext } from './context'
 import { uid } from '../core/util'
 import { expandToMarkup } from './format'
 import { previewMode } from './livePreview'
 import { cellText, currentTable, renderTable, tableRowsInSelection } from './table'
 import { gridToHtml, looksLikeGrid, parseDelimited, tableFromGrid } from './tsv'
 
-async function ingest(file: File): Promise<string> {
+/** Store a file for the note at `notePath`, and answer the name to embed it by. */
+async function ingest(file: File, notePath: string): Promise<string> {
   const s = settings.value
   const isImage = file.type.startsWith('image/')
   let blob: Blob = file
@@ -37,8 +41,10 @@ async function ingest(file: File): Promise<string> {
     mime = out.blob.type || file.type
   }
 
-  const path = attachmentPath(s.attachmentFolder, file.name || 'pasted', mime)
-  return addAttachment(blob, path)
+  const shared = sharedHolding(notePath)
+  const home = shared ? attachmentsIn(shared) : s.attachmentFolder
+  const at = await addAttachment(blob, attachmentPath(home, file.name || 'pasted', mime))
+  return shared && isWithin(at, shared.path) ? nameWithin(shared, at) : at
 }
 
 /**
@@ -58,6 +64,16 @@ export function insertFiles(view: EditorView, files: File[]): boolean {
    * note, or an imported one the importer would then write over.
    */
   if (view.state.readOnly) return false
+  const notePath = view.state.facet(noteContext).path
+  insertPending(
+    view,
+    files.map((f) => ({ name: f.name || 'pasted file', store: () => ingest(f, notePath) })),
+  )
+  return true
+}
+
+/** Put a placeholder in for each, and the embed in its place once it is stored. */
+function insertPending(view: EditorView, files: Array<{ name: string; store: () => Promise<string> }>): void {
   const tokens = files.map(() => `<!--slate-uploading:${uid(6)}-->`)
   const head = view.state.selection.main
   view.dispatch({
@@ -70,11 +86,11 @@ export function insertFiles(view: EditorView, files: File[]): boolean {
     const token = tokens[i]
     let replacement: string
     try {
-      const path = await ingest(file)
+      const path = await file.store()
       replacement = formatWikiLink({ target: path, embed: true })
     } catch (e) {
       console.error('[slate] attachment failed', e)
-      replacement = `> Could not attach **${file.name || 'pasted file'}** — ${(e as Error).message}`
+      replacement = `> Could not attach **${file.name}** — ${(e as Error).message}`
     }
     // Re-find the token: the user has very likely kept typing.
     const text = view.state.doc.toString()
@@ -84,7 +100,6 @@ export function insertFiles(view: EditorView, files: File[]): boolean {
       changes: { from: at, to: at + token.length, insert: replacement },
     })
   })
-  return true
 }
 
 /**
@@ -99,6 +114,15 @@ export function insertFiles(view: EditorView, files: File[]): boolean {
 export function insertVaultFiles(view: EditorView, paths: string[]): boolean {
   // As above: Insert → File in Slate is a dispatch too.
   if (!paths.length || view.state.readOnly) return false
+  // In a shared folder the file has to be in there too, which may mean a copy.
+  const notePath = view.state.facet(noteContext).path
+  if (sharedHolding(notePath)) {
+    insertPending(
+      view,
+      paths.map((p) => ({ name: p, store: () => fileForNote(p, notePath) })),
+    )
+    return true
+  }
   const text = `${paths.map((p) => formatWikiLink({ target: p, embed: true })).join('\n')}\n`
   const head = view.state.selection.main
   view.dispatch({

@@ -49,6 +49,8 @@ import {
   type Place,
 } from './places'
 import { folderTree, smartFolders } from '../core/folders'
+import { canShare, sharing } from '../core/shared'
+import { openNewShared } from './SharedView'
 import { matchesAll, relativeTime, searchTerms, startOfDay } from '../core/util'
 import { newNoteInFolder } from './EditorPane'
 import { canShareFiles, shareNote } from './shareNote'
@@ -451,12 +453,17 @@ export function CommandPalette() {
       { id: 'tasks', label: 'Show Tasks', run: () => goToScope({ kind: 'tasks' }) },
       { id: 'trash', label: 'Show Deleted', run: () => goToScope({ kind: 'trash' }) },
       { id: 'files', label: 'Show all files', run: () => goToScope({ kind: 'files' }) },
+      ...(canShare.value ? [{ id: 'shared', label: 'Show Shared', run: () => goToScope({ kind: 'shared' }) }] : []),
+      ...(sharing.value.actions
+        ? [{ id: 'new-shared', label: 'New shared folder…', run: () => void openNewShared() }]
+        : []),
     ],
     [
       settings.value,
       day,
       notes.value,
       scope.value,
+      sharing.value,
       // Read at build time, not inside a `run` — the list has to change when
       // the open note does, or "Ask about this note" names the last one.
       activePath.value,

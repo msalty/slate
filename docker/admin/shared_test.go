@@ -98,12 +98,12 @@ func TestCreateShared(t *testing.T) {
 			}
 		}
 		r := f.record(t, u, "")
-		want := recordFolder{id, "Our Family", "Shared/Our Family", "alice", []string{"alice", "bob"}, leaveAction, moveAction}
+		want := recordFolder{id, "Our Family", "Shared/Our Family", "alice", []string{"alice", "bob"}, nil, leaveAction, moveAction}
 		if len(r.Folders) != 1 || !reflect.DeepEqual(r.Folders[0], want) || r.User != u {
 			t.Errorf("%s's record = %+v", u, r)
 		}
 	}
-	if strings.Contains(conf, `Alias "/dav/carol`) || isDir(filepath.Join(f.env.vaultOf("carol"), ".backstage")) {
+	if strings.Contains(conf, `Alias "/dav/carol`) || len(f.record(t, "carol", "").Folders) != 0 {
 		t.Error("carol, who is not a member, got something")
 	}
 	if !strings.Contains(conf, `<Location "/dav/carol/Shared/Our Family">`) {
@@ -463,6 +463,63 @@ func TestAccountInviteAndAccept(t *testing.T) {
 	}
 }
 
+func TestAccountVaultFolders(t *testing.T) {
+	f := sharedFixture(t, "alice", "bob")
+	page := func(u string) string { h, _ := f.as(u); return get(h, "/account/").Body.String() }
+	if strings.Contains(page("alice"), `name="vault"`) {
+		t.Fatal("a vault is asked for with no vault folders")
+	}
+	for _, v := range []string{"Personal", "Work"} {
+		if _, err := f.admin.AddFolder("alice", v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := func(id, user string) string { return f.shared(t).find(id).member(user).Path }
+
+	if rec := f.act("alice", "create", url.Values{"folder": {"Family"}, "vault": {"Personal"}}); rec.Code != 303 || at("family", "alice") != "Personal/Shared/Family" {
+		t.Fatalf("create in a vault folder: %d %s", rec.Code, rec.Body)
+	}
+	if r := f.record(t, "alice", "Personal"); len(r.Folders) != 1 || r.Folders[0].Path != "Shared/Family" {
+		t.Errorf("Personal's record: %+v", r)
+	}
+	if b := page("alice"); strings.Contains(b, "none of your vault folders") || !strings.Contains(b, `<option value="Personal" selected>`) || !strings.Contains(b, `value="Shared/Family" aria-label`) {
+		t.Error("the page does not show it inside Personal")
+	}
+	for _, c := range []struct{ vault, path, want string }{
+		{"Work", "Family", "Work/Family"},
+		{"Personal", "/Personal/Family/", "Personal/Family"}, // typed as well as chosen
+		{".", "Shared/Family", "Shared/Family"},
+	} {
+		if rec := f.act("alice", "move", url.Values{"id": {"family"}, "vault": {c.vault}, "path": {c.path}}); rec.Code != 303 || at("family", "alice") != c.want {
+			t.Errorf("move to %q in %q: %d, at %s", c.path, c.vault, rec.Code, at("family", "alice"))
+		}
+	}
+	if b := page("alice"); !strings.Contains(b, "none of your vault folders") || !strings.Contains(b, `<option value="" selected disabled>`) {
+		t.Error("no warning for a folder outside every vault folder, or no choice asked for a new one")
+	}
+	if rec := f.act("alice", "move", url.Values{"id": {"family"}, "vault": {"Work"}, "path": {""}}); rec.Code != 400 {
+		t.Errorf("a move to nowhere: %d", rec.Code)
+	}
+	f.act("alice", "invite", url.Values{"id": {"family"}, "user": {"bob"}})
+	// Alice's vault folder is no vault folder of bob's.
+	if rec := f.act("bob", "accept", url.Values{"id": {"family"}, "vault": {"Personal"}, "path": {"Shared/Family"}}); rec.Code != 400 {
+		t.Errorf("accept into another user's vault folder: %d", rec.Code)
+	}
+	if strings.Contains(page("bob"), "Personal") {
+		t.Error("bob sees alice's vault folders")
+	}
+	// The only one is the one offered; between several nothing is guessed.
+	if _, err := f.admin.AddFolder("bob", "Notes"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(page("bob"), `<option value="Notes" selected>`) {
+		t.Error("bob's one vault folder is not chosen for them")
+	}
+	if rec := f.act("bob", "accept", url.Values{"id": {"family"}, "vault": {"Notes"}, "path": {"Shared/Family"}}); rec.Code != 303 || at("family", "bob") != "Notes/Shared/Family" {
+		t.Errorf("accept into a vault folder: %d", rec.Code)
+	}
+}
+
 func TestAccountRefusesForeignPosts(t *testing.T) {
 	f := sharedFixture(t, "alice", "bob")
 	h, tok := f.as("alice")
@@ -533,6 +590,133 @@ func TestAccountActionsForSlate(t *testing.T) {
 	}
 	if code, _ := call("alice", leaveAction, `{"id":"family"}`, testOrigin, "1"); code != 200 || f.shared(t).find(id).member("alice") != nil {
 		t.Errorf("leave: %d", code)
+	}
+}
+
+func TestSharingFromSlate(t *testing.T) {
+	f := sharedFixture(t, "alice", "bob", "carol")
+	if _, err := f.admin.AddFolder("bob", "Notes"); err != nil {
+		t.Fatal(err)
+	}
+	hide := false
+	call := func(who, action, body string) (int, map[string]any) {
+		h := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			w := &web{env: f.env, admin: f.admin, user: func(*http.Request) string { return who }, public: testOrigin, now: f.admin.now, hideUsers: hide}
+			w.serveAccount(rw, r)
+		})
+		r := httptest.NewRequest("POST", testOrigin+actionBase+action, strings.NewReader(body))
+		r.Header.Set("Origin", testOrigin)
+		r.Header.Set(actionHeader, "1")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		var got map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("not JSON: %s", rec.Body)
+		}
+		return rec.Code, got
+	}
+	ok := func(who, action, body string) map[string]any {
+		t.Helper()
+		code, got := call(who, action, body)
+		if code != 200 {
+			t.Fatalf("%s %s %s: %d %v", who, action, body, code, got)
+		}
+		return got
+	}
+
+	// Every vault says that this server can share, before anything is shared.
+	for _, at := range [][2]string{{"alice", ""}, {"bob", ""}, {"bob", "Notes"}} {
+		if r := f.record(t, at[0], at[1]); r.Actions != actionBase || r.Root != at[1] || len(r.Folders)+len(r.Invites) != 0 {
+			t.Errorf("record of %v: %+v", at, r)
+		}
+	}
+	if s, _ := vaultStats(f.env.vaultOf("alice")); s.Files != 0 {
+		t.Errorf("an unused vault counts %d files", s.Files)
+	}
+
+	if got := ok("alice", "people", `{}`); fmt.Sprint(got["users"]) != "[bob carol]" || got["listed"] != true {
+		t.Errorf("people: %v", got)
+	}
+	hide = true
+	if got := ok("alice", "people", `{}`); fmt.Sprint(got["users"]) != "[]" || got["listed"] != false {
+		t.Errorf("people, hidden: %v", got)
+	}
+	hide = false
+
+	if code, _ := call("alice", "create", `{"name":"Family","users":["nobody"]}`); code != 400 || len(f.shared(t).Folders) != 0 {
+		t.Errorf("create with an unknown user: %d", code)
+	}
+	if code, got := call("alice", "create", `{"name":"a/b"}`); code != 400 || got["error"] != "invalid" {
+		t.Errorf("a bad name: %d %v", code, got)
+	}
+	if code, _ := call("alice", "create", `{"name":"Family","root":"../bob"}`); code != 400 {
+		t.Errorf("a bad root: %d", code)
+	}
+	if got := ok("alice", "create", `{"name":"Family","users":["bob","carol"]}`); got["path"] != "Shared/Family" || got["id"] != "family" {
+		t.Errorf("create: %v", got)
+	}
+	if r := f.record(t, "alice", ""); fmt.Sprint(r.Folders[0].Invited) != "[bob carol]" || len(r.Invites) != 0 {
+		t.Errorf("alice's record: %+v", r)
+	}
+	for _, root := range []string{"", "Notes"} {
+		if r := f.record(t, "bob", root); len(r.Folders) != 0 || len(r.Invites) != 1 || r.Invites[0] != (recordInvite{"family", "Family", "alice"}) {
+			t.Errorf("bob's record in %q: %+v", root, r)
+		}
+	}
+
+	// A name that is taken, on the server or only in Slate, is stepped over.
+	os.MkdirAll(filepath.Join(f.env.vaultOf("bob"), "Notes/Shared/Family/x"), 0o755)
+	if got := ok("bob", "accept", `{"id":"family","root":"Notes","avoid":["family 2"]}`); got["path"] != "Shared/Family 3" {
+		t.Errorf("accept: %v", got)
+	}
+	if r := f.record(t, "bob", "Notes"); len(r.Invites) != 0 || len(r.Folders) != 1 || r.Folders[0].Path != "Shared/Family 3" || r.Folders[0].Invited != nil {
+		t.Errorf("bob's record after: %+v", r)
+	}
+	if code, _ := call("bob", "accept", `{"id":"family"}`); code != 404 {
+		t.Errorf("accepting twice: %d", code)
+	}
+
+	// Only the owner decides who is in it.
+	for _, a := range []string{"invite", "uninvite", "member-remove"} {
+		if code, _ := call("bob", a, `{"id":"family","user":"carol","users":["carol"]}`); code != 400 {
+			t.Errorf("bob %s: %d", a, code)
+		}
+		if code, _ := call("carol", a, `{"id":"family","user":"bob","users":["bob"]}`); code != 404 {
+			t.Errorf("carol, only invited, %s: %d", a, code)
+		}
+	}
+	ok("carol", "decline", `{"id":"family"}`)
+	if r := f.record(t, "carol", ""); len(r.Invites) != 0 {
+		t.Errorf("carol after declining: %+v", r)
+	}
+	if code, _ := call("carol", "accept", `{"id":"family"}`); code != 404 {
+		t.Errorf("accepting what was declined: %d", code)
+	}
+	ok("alice", "invite", `{"id":"family","users":["carol"]}`)
+	ok("alice", "uninvite", `{"id":"family","user":"carol"}`)
+	if code, _ := call("alice", "invite", `{"id":"family"}`); code != 400 {
+		t.Errorf("inviting nobody: %d", code)
+	}
+	if code, _ := call("alice", "member-remove", `{"id":"family","user":"alice"}`); code != 400 {
+		t.Errorf("removing oneself: %d", code)
+	}
+	ok("alice", "member-remove", `{"id":"family","user":"bob"}`)
+	if m := f.shared(t).find("family"); len(m.Members) != 1 || len(m.Invites) != 0 {
+		t.Errorf("at the end: %+v", m)
+	}
+
+	// Written again only when it says something else.
+	file := filepath.Join(f.env.vaultOf("alice"), ".backstage", recordName)
+	long := time.Now().Add(-time.Hour)
+	os.Chtimes(file, long, long)
+	must(t, f.admin.RepairShared())
+	if fi, _ := os.Stat(file); fi.ModTime().After(long.Add(time.Minute)) {
+		t.Error("an unchanged record was written again")
+	}
+	os.RemoveAll(filepath.Join(f.env.vaultOf("alice"), ".backstage"))
+	must(t, f.admin.RepairShared())
+	if r := f.record(t, "alice", ""); len(r.Folders) != 1 {
+		t.Errorf("the record put back: %+v", r)
 	}
 }
 

@@ -1,6 +1,9 @@
 /**
- * Leaving a shared folder, and moving one: see core/shared.ts for what they are.
+ * What Slate asks the server to do about shared folders: see core/shared.ts for
+ * what they are.
  *
+ * Making one, answering an invitation and saying who is in it take nothing out
+ * of anybody's vault here; they are at the end. Leaving one and moving one do.
  * Both are one request to the server, never a file at a time. Deleting the
  * notes would delete them for every member, and moving them would take them out
  * of everybody else's vault. So:
@@ -19,8 +22,8 @@
  *    deleted elsewhere.
  */
 
-import { isWithin, sharedHolding, type SharedFolder } from './shared'
-import { currentAdapter, exclusive, recentFailures, status } from './sync'
+import { isWithin, sharedHolding, sharing, type SharedFolder, type SharedInvite } from './shared'
+import { currentAdapter, exclusive, recentFailures, status, sync } from './sync'
 import { freezeFolder, listAll, pendingFor, relocate } from './vault'
 import { isIgnoredPath } from './ignore'
 import { isProvisional } from './provisional'
@@ -63,7 +66,7 @@ async function withServer(
           `Some changes in ${names(folders)} haven’t synced yet. Try again once they have. Nothing was changed.`,
         )
       try {
-        await ask((at, f, extra) => adapter.act!(at, { id: f.id, root: f.root, ...extra }))
+        await ask(async (at, f, extra) => void (await adapter.act!(at, { id: f.id, root: f.root, ...extra })))
       } finally {
         // Also after a failure: an answer lost on the way may still have been a yes.
         await syncNow()
@@ -123,4 +126,68 @@ export async function moveShared(moves: ReadonlyArray<{ folder: SharedFolder; to
       console.warn('[slate] could not re-file a moved shared folder', e),
     )
   })
+}
+
+/* --------------------------------------- making, inviting, accepting */
+
+async function request(action: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  const { actions, root } = sharing.peek()
+  const adapter = currentAdapter()
+  if (!actions || !adapter?.act) throw new Error('The server this vault syncs with cannot share folders.')
+  if (!navigator.onLine) throw new Error('You’re offline. Sharing needs a connection. Nothing was changed.')
+  return adapter.act(`${actions}${action}`, { root, ...body })
+}
+
+/** What is under `Shared/` here. The server must not put a folder where notes it has not seen are waiting. */
+function underShared(): string[] {
+  const out = new Set<string>()
+  for (const f of listAll()) {
+    const [top, name, ...rest] = f.path.split('/')
+    if (!f.deleted && top === 'Shared' && name && rest.length) out.add(name)
+  }
+  return [...out]
+}
+
+/**
+ * A folder arrives. Inside the engine's own turn, like leaving one, so that no
+ * run is sending notes to the place while the server fills it.
+ */
+async function arrive(action: string, body: Record<string, unknown>): Promise<string> {
+  return exclusive(async (syncNow) => {
+    try {
+      const { path } = await request(action, { ...body, avoid: underShared() })
+      return typeof path === 'string' ? path : ''
+    } finally {
+      await syncNow()
+    }
+  })
+}
+
+/** Make a shared folder and invite these people. Answers where it is in this vault. */
+export const createShared = (name: string, users: readonly string[]): Promise<string> =>
+  arrive('create', { name, users })
+
+/** Join a folder this user was invited to. Answers where it is in this vault. */
+export const acceptInvite = (i: SharedInvite): Promise<string> => arrive('accept', { id: i.id })
+
+async function tell(action: string, body: Record<string, unknown>): Promise<void> {
+  try {
+    await request(action, body)
+  } finally {
+    // The record says who is in it, so read it again.
+    await sync()
+  }
+}
+
+export const declineInvite = (i: SharedInvite): Promise<void> => tell('decline', { id: i.id })
+export const inviteTo = (f: SharedFolder, users: readonly string[]): Promise<void> =>
+  tell('invite', { id: f.id, users })
+export const takeBackInvite = (f: SharedFolder, user: string): Promise<void> => tell('uninvite', { id: f.id, user })
+export const removeMember = (f: SharedFolder, user: string): Promise<void> =>
+  tell('member-remove', { id: f.id, user })
+
+/** Who could be invited. Nothing when the server keeps the names to itself. */
+export async function people(): Promise<string[] | undefined> {
+  const r = await request('people')
+  return r.listed === true && Array.isArray(r.users) ? r.users.filter((u) => typeof u === 'string') : undefined
 }

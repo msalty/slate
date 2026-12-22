@@ -131,6 +131,12 @@ generate one. Every change takes effect at once, with no restart.
 A shared folder is one folder that appears inside several users' vaults, by
 default at `Shared/<name>`. Everyone in it can read and write.
 
+**In Slate,** under *Shared* in the sidebar (on a phone, *More → Shared*), each
+user can make a shared folder, tick who to invite, accept or decline an
+invitation, see who is in a folder and leave it. A folder starts empty: drag
+notes in to share them. Slate puts it inside the vault it syncs, so there is no
+path to type. This needs Slate opened from the container's own address.
+
 **From the admin page,** under *Shared folders*: name it, tick the members and
 create it. It is in their vaults at the next sync. The first member owns it.
 Each folder's card adds and removes members and changes the owner.
@@ -144,8 +150,14 @@ vault. There they can:
 - leave it, or remove it for everyone if they own it;
 - change their own password. Every device then needs the new one.
 
-**In Slate** a shared folder is marked in the sidebar. *Leave shared folder…* in
-its menu leaves it, and *Rename…* moves it in your vault only.
+**With vault folders,** and when you don't use Slate's own *Shared*, a shared folder has to be inside the one your Slate syncs
+(Settings → Sync, "Vault folder on the server"), or Slate doesn't see it. Choose
+it at `/account/` when you create or accept. A folder shared from the admin page
+starts outside them: open `/account/`, choose the vault and press **Move in my
+vault**.
+
+In Slate, *Leave shared folder…* in a shared folder's menu leaves it, and
+*Rename…* renames it in your vault only.
 
 When the last member leaves, or it is removed, its files move to
 `/vault/.deleted/space.<id>-<date>/`. Nothing is erased.

@@ -141,7 +141,8 @@ echo two | curl -s --noproxy '*' "${A[@]}" -T - "$U/dav/alice/Two.md" >/dev/null
 expect "a COPY over an existing file" 204 "$(code "${A[@]}" -X COPY -H 'Host: notes.example.com' -H 'Destination: https://notes.example.com/dav/alice/Two.md' "$U/dav/alice/Moved.md")"
 expect "copies the content" n "$(cat "$WORK/main/vault/alice/Two.md")"
 # Slate keeps its own files in .backstage/: a dot-folder must be as ordinary as any other.
-expect "MKCOL of .backstage" 201 "$(code "${A[@]}" -X MKCOL "$U/dav/alice/.backstage")"
+# It is there from the start, with the record of what is shared (docs/hosting.md).
+expect "MKCOL of .backstage, already there" 405 "$(code "${A[@]}" -X MKCOL "$U/dav/alice/.backstage")"
 expect "a PUT into .backstage" 201 "$(code "${A[@]}" -X PUT --data-binary '{}' "$U/dav/alice/.backstage/config.json")"
 expect "and a GET back" '{}' "$(curl -s --noproxy '*' "${A[@]}" "$U/dav/alice/.backstage/config.json")"
 expect "listed by PROPFIND" 1 "$(curl -s --noproxy '*' "${A[@]}" -X PROPFIND -H 'Depth: 1' "$U/dav/alice/.backstage/" | grep -c '/dav/alice/.backstage/config.json<')"
@@ -254,7 +255,7 @@ expect "a typed password that is too short is refused" 400 "$(code "${ADMIN[@]}"
 NEW='bob typed this one'
 OVERVIEW=$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/")
 if echo "$OVERVIEW" | grep -q 'Moved.md\|Two.md\|big.bin'; then bad "the admin page shows no file names" "it does"; else ok "the admin page shows no file names"; fi
-WANT=$(find "$WORK/main/vault/alice" -type f ! -name '.davfs.tmp*' | wc -l | xargs)
+WANT=$(find "$WORK/main/vault/alice" -type f ! -name '.davfs.tmp*' ! -name shared-folders.json | wc -l | xargs)
 expect "the admin page counts alice's files" 1 "$(echo "$OVERVIEW" | tr -d '\n' | grep -o 'id="user-alice".\{0,800\}' | grep -c "<p class=\"meta\">$WANT files")"
 expect "removing alice" 200 "$(code "${ADMIN[@]}" -H "Origin: $U" --data-urlencode "token=$TOKEN" --data-urlencode name=alice --data-urlencode confirm=alice "$U/admin/remove")"
 expect "her URL then answers 403, never 404" 403 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 1' "$U/dav/alice/")"

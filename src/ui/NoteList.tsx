@@ -67,6 +67,7 @@ import { Highlight } from './Highlight'
 import { openPrompt } from './PromptDialog'
 import { movedNotice, noteDragProps } from './dragNote'
 import { confirmDelete, confirmMove } from './sharedUi'
+import { SharedView } from './SharedView'
 import { layoutMode, toggleSidebar } from './layout'
 import { MobileScopeBar } from './Mobile'
 import { IconImage, IconLock, IconNewNote, IconPin, IconPlus, IconSearch, IconSidebar, IconClose, IconDots } from './Icons'
@@ -549,6 +550,8 @@ export function NoteList({ children }: { children?: preact.ComponentChildren }) 
           <FilesView />
         ) : s.kind === 'unlinked' ? (
           <UnlinkedView />
+        ) : s.kind === 'shared' && !query.value ? (
+          <SharedView />
         ) : s.kind === 'tasks' ? (
           /*
            * The Tasks row lists tasks, not the notes that happen to contain

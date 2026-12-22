@@ -1286,10 +1286,16 @@ export function hiddenFolderMissing(
 ): ((where: string) => string) | undefined {
   const prefix = `${BACKSTAGE}/`
   for (const path of remote.keys()) {
+    // The server's own record is in every vault, an emptied one included.
+    if (path === SHARED_RECORD) continue
     if (path.startsWith(prefix) || isLegacyBackstage(path)) return undefined
   }
   const agreed = listAll().some(
-    (f) => !f.deleted && f.path.startsWith(prefix) && metaFor(f, slot).baseHash !== undefined,
+    (f) =>
+      !f.deleted &&
+      f.path !== SHARED_RECORD &&
+      f.path.startsWith(prefix) &&
+      metaFor(f, slot).baseHash !== undefined,
   )
   if (!agreed) return undefined
   return (where) =>

@@ -26,19 +26,50 @@ export function confirmDelete(path: string, title: string, ask = false): boolean
   return !ask || confirm(`Move "${title}" to Deleted?`)
 }
 
-/** Before moving a note into `folder`: true to go ahead. */
+/** The folders whose "everyone can read this" has been read, on this device. */
+const TOLD = 'slate-shared-told'
+const told = (): string[] => {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(TOLD) ?? '[]')
+    return Array.isArray(ids) ? ids : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Before moving a note into `folder`: true to go ahead.
+ *
+ * Into a shared folder, asked once for each on this device, and every time for
+ * an encrypted note. Out of one, always: to everybody else that is a delete.
+ */
 export function confirmMove(path: string, folder: string): boolean {
   const why = frozenReason(path)
   if (why) {
     notify(why, 'error')
     return false
   }
-  const shared = sharedHolding(folder)
+  const from = sharedHolding(path)
+  const to = sharedHolding(folder)
+  if (from?.id === to?.id) return true
   const entry = getEntry(path)
-  if (!shared || !entry?.encrypted || isWithin(path, shared.path)) return true
-  return confirm(
-    `Move "${entry.title}" into the shared folder “${shared.name}”?\n\nIt is encrypted, so the other members will see it but can’t open it.`,
-  )
+  const title = entry?.title ?? path
+  const lines: string[] = []
+  if (from) lines.push(`It leaves the shared folder “${from.name}”, and the vault of everyone else in it.`)
+  if (to && entry?.encrypted) lines.push('It is encrypted, so the other members will see it but can’t open it.')
+  else if (to && (from || !told().includes(to.id)))
+    lines.push(`Everyone in “${to.name}” will be able to read, change and delete it.`)
+  if (!lines.length) return true
+  if (!confirm(`Move "${title}" ${to ? `into the shared folder “${to.name}”` : 'out'}?\n\n${lines.join('\n\n')}`))
+    return false
+  if (to && !told().includes(to.id)) {
+    try {
+      localStorage.setItem(TOLD, JSON.stringify([...told(), to.id]))
+    } catch {
+      // Asked again next time.
+    }
+  }
+  return true
 }
 
 /** Unlike a delete, leaving puts nothing in Deleted. */

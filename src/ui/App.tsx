@@ -19,6 +19,7 @@ import { EncryptionDialog } from './EncryptionDialog'
 import { VaultLock } from './VaultLock'
 import { lastLock } from '../core/encryption'
 import { ConfirmDialog } from './ConfirmDialog'
+import { SharedDialogs } from './SharedView'
 import { escapeClaimed, modalOpen } from './modal'
 import { NewEventDialog } from './NewEventDialog'
 import { TranscribeDialog } from './TranscribeDialog'
@@ -699,6 +700,7 @@ export function App() {
       <FilePicker />
       <NotePicker />
       <PromptDialog />
+      <SharedDialogs />
       <EncryptionDialog />
       <ConfirmDialog />
       <NewEventDialog />

@@ -13,7 +13,8 @@ import {
   createFolder,
   deleteSmartFolder,
   deleteSmartFolderTree,
-  folderTree,
+  ownFolderTree,
+  folderNode,
   isGroupFolder,
   moveSmartFolder,
   nudgeSmartFolder,
@@ -36,7 +37,8 @@ import { openPrompt } from './PromptDialog'
 import { folderDropProps } from './dragNote'
 import { closeDrawer } from './layout'
 import { removeFolderFlow } from './sharedUi'
-import { sharedAt, sharedWith } from '../core/shared'
+import { canShare, sharedAt, sharedFolders, sharedWith, sharing } from '../core/shared'
+import { inviteCount, openNewShared, openPeople } from './SharedView'
 import { revealedFolder } from './whereMenu'
 import {
   IconCheck,
@@ -81,6 +83,7 @@ function Row({
   name,
   shared,
   count,
+  badge,
   indent = 0,
   drop,
   onContextMenu,
@@ -94,6 +97,8 @@ function Row({
   /** Who a shared folder is shared with. Marks the row. */
   shared?: string
   count?: number
+  /** How many things here wait for an answer. */
+  badge?: number
   indent?: number
   /** Folder path a dragged note lands in, for the rows that take one. */
   drop?: string
@@ -127,6 +132,11 @@ function Row({
       {shared && (
         <span class="side-shared" title={shared} role="img" aria-label={shared}>
           <IconPeople size={13} />
+        </span>
+      )}
+      {!!badge && (
+        <span class="invite-badge" role="img" aria-label={`${badge} invitation${badge === 1 ? '' : 's'}`}>
+          {badge}
         </span>
       )}
       {count !== undefined && count > 0 && <span class="side-count">{count}</span>}
@@ -172,6 +182,9 @@ function folderTitle(node: FolderNode): string {
 function folderMenu(node: FolderNode): MenuItem[] {
   const shared = sharedAt(node.path)
   return [
+    ...(shared
+      ? [{ label: shared.mine ? 'Invite people…' : 'See who is in it…', onSelect: () => openPeople(shared) }]
+      : []),
     {
       label: 'New note here',
       onSelect: async () => {
@@ -549,8 +562,35 @@ function SideGroup({
   )
 }
 
+/** Shared, with its folders under it: they are listed here and not among your own. */
+function SharedRows() {
+  const items = (): MenuItem[] => [
+    { label: 'New shared folder…', disabled: !sharing.value.actions, onSelect: openNewShared },
+  ]
+  const longPress = useLongPress(items, () => 'Shared')
+  return (
+    <>
+      <Row
+        target={{ kind: 'shared' }}
+        icon={<IconPeople size={15} />}
+        name="Shared"
+        badge={inviteCount.value}
+        longPress={longPress}
+        onContextMenu={(e) => {
+          e.preventDefault()
+          openMenu(e, items(), 'Shared')
+        }}
+      />
+      {sharedFolders.value.map((f) => {
+        const node = folderNode(f.path)
+        return node && <FolderRow key={f.id} node={node} depth={1} />
+      })}
+    </>
+  )
+}
+
 export function Sidebar() {
-  const tree = folderTree.value
+  const tree = ownFolderTree.value
   const openTasks = tasks.value.filter((t) => !t.done).length
   const trash = trashItems().length
   const unlinked = unresolvedLinks.value.size
@@ -587,6 +627,7 @@ export function Sidebar() {
           name="Deleted"
           count={trash}
         />
+        {canShare.value && <SharedRows />}
       </div>
 
       <SideGroup

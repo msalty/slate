@@ -2442,12 +2442,19 @@ through those once every device has synced and keep the right one.
 **Shared folders.** Slate's [container](docs/hosting.md#shared-folders) can put
 one folder inside several people's vaults: *Family*, say, beside your own notes,
 where everyone in it can read and write. No other server has them, and a vault
-without one works exactly as this page describes. People make them, invite each
-other and accept at `/account/` on the server's address, signing in as for
-their vault.
+without one works exactly as this page describes. They are under **Shared** in the
+sidebar, or *More → Shared* on a phone, which is there only with that server.
 
-In the sidebar a shared folder carries a small mark, and its menu says who else
-is in it. Three things differ from a folder of your own:
+*New shared folder* asks for a name and who to invite. The folder starts empty,
+and notes go in the way they go into any folder: drag them, or use *Move to…*.
+Whoever is invited gets a badge on **Shared** at their next sync, with *Accept*
+and *Decline* inside. The folder is `Shared/<name>` in each vault, listed under
+**Shared** and not among your own folders; its menu says who is in it and, if
+you own it, invites and removes people.
+
+A note's pictures and files are copied in with it, and back out if you take it
+out, so everyone has them. Slate asks before a note goes out, since the others
+lose it, and the first time you move one in. Three things differ from a folder of your own:
 
 - **You leave it, rather than delete it.** *Leave shared folder…* asks the
   server to take you out. The other members keep everything, and the notes go
@@ -2458,7 +2465,7 @@ is in it. Three things differ from a folder of your own:
 - **Deleting a note in it deletes it for everyone,** and it lands in your
   Deleted, not theirs. Slate asks first.
 
-Leaving and renaming need a connection, and need Slate to be opened from the
+Sharing, leaving and renaming need a connection, and need Slate to be opened from the
 container's own address; otherwise use `/account/`. Slate won't encrypt a note
 in a shared folder, since the others couldn't open it, and warns before you
 move an encrypted one in. Everyone in a shared folder should run a current

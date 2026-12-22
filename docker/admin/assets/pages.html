@@ -139,7 +139,7 @@
 <button class="btn primary">Share</button>
 </div>
 <fieldset class="ticks"><legend class="k">Members</legend>{{range .O.SignIns}}<label class="tick"><input type="checkbox" name="member" value="{{.}}">{{.}}</label>{{end}}</fieldset>
-<p class="hint">It appears in each member's vault as <code>Shared/&lt;name&gt;</code> on their next sync, with nothing to set up. The first one ticked owns it.</p>
+<p class="hint">It appears in each member's vault as <code>Shared/&lt;name&gt;</code> on their next sync, with nothing to set up. The first one ticked owns it. Someone whose Slate syncs a vault folder moves it in there at <code>/account/</code>.</p>
 </form>{{else}}<div class="card empty">{{template "icon-users"}}<p>Add a user first, then share a folder between them.</p></div>{{end}}
 
 <div class="section-title">Server</div>
@@ -310,7 +310,8 @@
 <p class="hint">If you accept, its notes appear in your vault on your next sync, and yours in it are seen, changed and deleted by every member.</p>
 <form method="post" action="/account/accept" class="form-row spaced" autocomplete="off">
 {{template "shared-hidden" (dict "Token" $.Token "ID" .ID "User" "")}}
-<label><span>Where in your vault</span><input name="path" required maxlength="255" value="{{.Path}}" spellcheck="false"></label>
+{{if $.Vaults}}<label><span>Vault</span>{{template "vault-select" (dict "Vaults" $.Vaults "In" "" "New" true "Label" "Vault")}}</label>
+{{end}}<label><span>Where in {{if $.Vaults}}it{{else}}your vault{{end}}</span><input name="path" required maxlength="255" value="{{.Path}}" spellcheck="false"></label>
 <button class="btn primary">Accept</button>
 <button class="btn" formaction="/account/decline" formnovalidate>Decline</button>
 </form>
@@ -345,9 +346,11 @@
 <input name="folder" required maxlength="64" value="{{$f.Name}}" aria-label="Name of {{$f.Name}}" spellcheck="false">
 <button class="btn">Rename</button>
 </form>{{end}}
-<form method="post" action="/account/move" class="add-folder" autocomplete="off">
+{{if $f.Outside}}<p class="outside">{{template "icon-alert"}}<span>This is in none of your vault folders ({{range $i, $v := $.Vaults}}{{if $i}}, {{end}}{{$v}}{{end}}). If your Slate syncs one of those, it doesn't show this folder: choose that vault below and press <b>Move in my vault</b>.</span></p>
+{{end}}<form method="post" action="/account/move" class="add-folder" autocomplete="off">
 {{template "shared-hidden" (dict "Token" $.Token "ID" $f.ID "User" "")}}
-<input name="path" required maxlength="255" value="{{$f.Path}}" aria-label="Where {{$f.Name}} is in your vault" spellcheck="false">
+{{if $.Vaults}}{{template "vault-select" (dict "Vaults" $.Vaults "In" $f.In "New" false "Label" (printf "Vault that %s is in" $f.Name))}}
+{{end}}<input name="path" required maxlength="255" value="{{$f.Within}}" aria-label="Where {{$f.Name}} is in your vault" spellcheck="false">
 <button class="btn">Move in my vault</button>
 </form>
 <p class="hint">Moving it changes only your own vault.{{if $f.Mine}} Renaming changes what it is called here and in invitations, not where anyone keeps it.{{end}}</p>
@@ -360,10 +363,11 @@
 <input type="hidden" name="token" value="{{.Token}}">
 <div class="form-row">
 <label><span>New shared folder</span><input name="folder" required maxlength="64" pattern="[A-Za-z0-9]([A-Za-z0-9 ._\-]{0,62}[A-Za-z0-9_\-])?" placeholder="Family" spellcheck="false"></label>
-<label><span>Where in your vault <small>· optional</small></span><input name="path" maxlength="255" placeholder="Shared/Family" spellcheck="false"></label>
+{{if .Vaults}}<label><span>Vault</span>{{template "vault-select" (dict "Vaults" $.Vaults "In" "" "New" true "Label" "Vault")}}</label>
+{{end}}<label><span>Where in {{if .Vaults}}it{{else}}your vault{{end}} <small>· optional</small></span><input name="path" maxlength="255" placeholder="Shared/Family" spellcheck="false"></label>
 <button class="btn primary">Create</button>
 </div>
-<p class="hint">You own it, and can then invite people. Move notes into it in Slate to share them.</p>
+<p class="hint">You own it, and can then invite people. Move notes into it in Slate to share them.{{if .Vaults}} Choose the vault your Slate syncs: it is in Settings → Sync, under "Vault folder on the server".{{end}}</p>
 </form>
 
 <div class="section-title">Password</div>
@@ -377,6 +381,8 @@
 <p class="hint">Every device stops syncing until it is given the new one, in Slate's Settings → Sync.</p>
 </form>
 {{template "foot"}}{{end}}
+
+{{define "vault-select"}}<select name="vault" required aria-label="{{.Label}}">{{$in := .In}}{{$first := and .New (eq (len .Vaults) 1)}}{{if and .New (not $first)}}<option value="" selected disabled>Choose…</option>{{end}}{{range .Vaults}}<option value="{{.}}"{{if or $first (eq . $in)}} selected{{end}}>{{.}}</option>{{end}}<option value="."{{if and (not .New) (eq $in "")}} selected{{end}}>None (whole vault)</option></select>{{end}}
 
 {{define "copy-link"}}<button type="button" class="btn small quiet" data-copy="{{.}}" hidden>{{template "icon-copy"}}<span>Copy link</span></button>{{end}}
 

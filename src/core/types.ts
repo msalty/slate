@@ -299,12 +299,12 @@ export interface RemoteAdapter {
   /** Ensure a directory exists (no-op for flat stores). */
   ensureDir(path: string): Promise<void>
   /**
-   * Ask the server for something that is not about one file: leaving a shared
-   * folder, or moving it (core/sharedactions.ts). `path` is on the store's own
-   * server. Throws with the server's reason if it says no. Only for a store
+   * Ask the server for something that is not about one file: making, leaving or
+   * moving a shared folder, or inviting to it (core/sharedactions.ts). `path` is on the store's own
+   * server. Answers what the server did, and throws with its reason if it says no. Only for a store
    * whose server can have shared folders.
    */
-  act?(path: string, body: Record<string, unknown>): Promise<void>
+  act?(path: string, body: Record<string, unknown>): Promise<Record<string, unknown>>
 }
 
 export class PreconditionFailed extends Error {

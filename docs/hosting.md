@@ -435,6 +435,11 @@ move, leave, and change their own password. A new password stops every device
 until it is entered there. The page has the admin page's protections: a token
 bound to the user, a matching `Origin`, a strict Content-Security-Policy.
 
+If the user has vault folders, the forms ask which one a shared folder goes in. A
+Slate that syncs `Personal` sees nothing outside it, so a folder at the top of
+the user's vault would never show up there. The page also warns about one that
+is in none of them, as one shared from the admin page is at first.
+
 Inviting needs the names of the other users, so the page lists them to anyone
 signed in. `SLATE_ACCOUNT_USER_LIST=off` turns that into a field to type in. A
 wrong name is still refused as unknown, so somebody signed in can guess at names
@@ -449,16 +454,25 @@ app. It leaves `/admin/` and `/account/` alone (`vite.config.ts`).
 
 #### What Slate does
 
-The server writes `.backstage/shared-folders.json` into each member's vault, and
-into any vault folder, or other folder with a `.backstage/`, that holds the
-shared folder:
+The server writes `.backstage/shared-folders.json` into every user's vault, and
+into any folder Slate may be syncing as a vault of its own: each vault folder,
+any top-level folder with a `.backstage/`, and whatever holds a shared folder.
 
 ```json
-{"version":1,"user":"alice","root":"","folders":[
+{"version":1,"user":"alice","root":"","actions":"/account/api/","folders":[
   {"id":"family","name":"Family","path":"Shared/Family","owner":"alice",
-   "members":["alice","bob"],
-   "leave":"/account/api/leave","rename":"/account/api/move"}]}
+   "members":["alice","bob"],"invited":["carol"],
+   "leave":"/account/api/leave","rename":"/account/api/move"}],
+ "invites":[{"id":"trips","name":"Trips","owner":"bob"}]}
 ```
+
+`actions` is how Slate knows, offline too, that this server can share, and so
+whether to show *Shared* at all. That is why a vault with nothing shared has a
+record. `invited` is only in the owner's. Records are brought up to date at
+start, with every change to users, vault folders or sharing, and when the admin
+page is opened; one that already says the right thing is not written again. A
+folder Slate starts to sync that is not a vault folder has no record until the
+next of those.
 
 Paths are relative to the folder the record is in, and `root` says which that
 is. Slate only reads it (`src/core/shared.ts`). The sync engine takes it from
@@ -491,8 +505,36 @@ empty, so everything inside is deleted first, one request each, for every
 member. This is from reading the source, not from trying it on a Mac. Nobody
 should delete a shared folder in Finder: leave it in Slate or at `/account/`.
 
+**The other actions** are POSTs under `actions`, with the same header, sign-in
+and answers. Each acts as whoever is signed in:
+
+| Action | Body | Who |
+| --- | --- | --- |
+| `people` | | anyone: the names to invite, or `"listed":false` with `SLATE_ACCOUNT_USER_LIST=off` |
+| `create` | `name`, `root`, `users` to invite, `avoid` | anyone |
+| `accept` | `id`, `root`, `avoid` | who was invited |
+| `decline` | `id` | who was invited |
+| `invite` | `id`, `users` | the owner |
+| `uninvite`, `member-remove` | `id`, `user` | the owner |
+
+For `create` and `accept` the server picks the place: `Shared/<name>` inside
+`root`, or `Shared/<name> 2` and so on if there is something there. `avoid`
+names what Slate has under `Shared/` that may not have synced: put there, a
+shared folder would take in notes that were never meant to be shared.
+
+**Pictures and files** used by a note have to be in the shared folder, or the
+others would not have them. Slate stores what is pasted into a shared note in
+the folder's own `attachments/`, and when a note is moved in or out it copies
+the files the note uses to that side (`src/core/sharedfiles.ts`). The note names
+them by their path *in the shared folder*, since each member has the folder at a
+path of their own, and Slate looks there first (`candidatesFor` in
+`src/core/shared.ts`).
+
 #### Limits
 
+- **Notes shared with 0.0.12 or earlier may lack their pictures** for the other
+  members: those stayed in the vault of whoever added them. Moving such a note
+  out and in again on that person's Slate copies them.
 - **Deleting one note deletes it for everyone,** and it lands only in the
   Deleted of whoever deleted it. Slate asks first.
 - **Anything that deletes file by file empties the folder for everyone:** an
@@ -520,8 +562,6 @@ should delete a shared folder in Finder: leave it in Slate or at `/account/`.
 
 #### Next steps
 
-- **In Slate:** *Share with… → Family* in a note's menu, and a banner for an
-  invitation. Both need only what `/account/` already does.
 - **Read-only members.** Easy to refuse on the server, but Slate would send
   each refused edit again on every sync, forever. It has to learn that a folder
   is read-only first.
@@ -629,6 +669,11 @@ otherwise):
 - [x] On `/account/` a user creates, invites, accepts, moves and leaves, and
       changes their password; a non-owner cannot invite, and a stranger cannot
       accept.
+- [x] With vault folders, `/account/` puts a shared folder in the one chosen,
+      warns about one outside them all, and offers nobody another user's (unit
+      test).
+- [x] Every vault has a record. From Slate, a folder is made and joined beside
+      what is there and never over it, and only the owner invites or removes.
 - [x] The actions Slate calls are refused without their header or from another
       origin, and a preflight gets no permission.
 - [x] Concurrent changes all land, and one Apache refuses leaves no trace (unit
