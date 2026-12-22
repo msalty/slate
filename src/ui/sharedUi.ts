@@ -41,6 +41,9 @@ export function confirmMove(path: string, folder: string): boolean {
   )
 }
 
+/** Unlike a delete, leaving puts nothing in Deleted. */
+const NOT_KEPT = 'They won’t be in Deleted, so copy out any you want to keep first.'
+
 const notesIn = (n: number) => `${n} note${n === 1 ? '' : 's'}`
 
 const list = (names: string[]) =>
@@ -69,7 +72,7 @@ export function removeFolderFlow(node: FolderNode, done: () => void): void {
         self.others.length
           ? `It stays as it is for the other members: ${list(self.others)}.`
           : 'Nobody else is in it, so the server puts it in its archive.'
-      } Its notes leave this vault on every one of your devices.`,
+      } Its notes leave this vault on every one of your devices. ${NOT_KEPT}`,
       confirm: 'Leave',
       onConfirm: () => go(() => `You left “${self.name}”`),
     })
@@ -83,7 +86,7 @@ export function removeFolderFlow(node: FolderNode, done: () => void): void {
       title: `Delete “${node.name}”?`,
       body: `You leave the shared folder${shared.length === 1 ? '' : 's'} ${names}. Any other members keep ${
         shared.length === 1 ? 'it' : 'them'
-      }, and the notes leave this vault on every one of your devices. ${
+      }, and the shared notes leave this vault on every one of your devices. ${NOT_KEPT} ${
         rest ? `The other ${notesIn(rest)} in “${node.name}” move${rest === 1 ? 's' : ''} to Deleted.` : 'Nothing else is in this folder.'
       }`,
       confirm: rest ? 'Leave and delete' : 'Leave',
