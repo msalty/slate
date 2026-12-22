@@ -280,6 +280,12 @@ failures() { # failures CONTAINER URL USER PASSWORD: USER's vault must hold a.md
   expect "$on a name that is too long" 403 "$(code "${who[@]}" "$dav/Hidden-long$(printf 'g%.0s' $(seq 300)).md")"
   expect "$on a malformed address" 400 "$(code "${who[@]}" "$dav/Hidden-bad%zz.md")"
 }
+# Other ways to write /dav/, which the access log must recognise too.
+for p in /%64av/bob //dav/bob /x/../dav/bob /DAV/bob; do
+  curl -s --noproxy '*' --path-as-is -o /dev/null -u "bob:$NEW" "$U$p/Hidden-spelling.md"
+  curl -s --noproxy '*' --path-as-is -o /dev/null -u "bob:$NEW" "$U$p/Hidden-spelling%zz.md"
+done
+curl -s --noproxy '*' -o /dev/null "$U/no-such-app-file.js"
 echo n | curl -s --noproxy '*' -u "bob:$NEW" -T - "$U/dav/bob/a.md" >/dev/null
 failures slate-it-main "$U" bob "$NEW"
 mkdir -p "$WORK/info/vault" "$WORK/info/config"
@@ -295,6 +301,7 @@ done
 docker rm -f slate-it-info >/dev/null
 LOGS=$(docker logs slate-it-main 2>&1)
 if echo "$LOGS" | grep -q 'Note.md\|Moved.md\|Nested\|Two.md\|stolen\|Hidden'; then bad "the logs hold no WebDAV paths" "$(echo "$LOGS" | grep -m3 'Note.md\|Moved.md\|Nested\|Two.md\|stolen\|Hidden')"; else ok "the logs hold no WebDAV paths"; fi
+expect "app requests are logged with their path, once" 1 "$(echo "$LOGS" | grep -c '"GET /no-such-app-file.js ')"
 expect "the healthcheck is not in the access log" 0 "$(echo "$LOGS" | grep -c '127.0.0.1 - ')"
 if echo "$LOGS" | grep -q 'admin-password-for-tests'; then bad "the logs hold no admin password" "they do"; else ok "the logs hold no admin password"; fi
 expect "Apache runs as uid 1000 only" "1000" "$(docker exec slate-it-main sh -c 'for p in /proc/[0-9]*; do [ "$(cat $p/comm)" = httpd ] && stat -c %u $p; done' | sort -u | xargs)"

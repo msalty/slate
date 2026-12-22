@@ -179,14 +179,16 @@ no path has to be rewritten to `index.html`. Everything is sent with
   notes and passwords. Slate's own `fetch()` is unaffected.
 
 **Logs** go to stdout and stderr, for `docker logs`. The access log records
-`/dav/` requests without their paths (a path is a note's title) and app
-requests without query strings (Slate's share target puts the shared text in
-one). The modules whose error messages name a path are quietened by default;
+`/dav/` requests without their paths (a path is a note's title), however the
+address is spelled (`/%64av/`, `//dav/`), and app requests without query
+strings (Slate's share target puts the shared text in one). An address refused
+as malformed or too long is never decoded, so its path is left out too. The
+modules whose error messages name a path are quietened by default;
 `SLATE_LOG_LEVEL=info` shows everything while diagnosing. That includes why a
 file on disk answers 403 (unreadable by `PUID`, or a symlink), which Apache's
 `core` module reports with its path. `core` is quietened for every URL, since
-it logs a malformed address before any `<Location>` applies. `LogLevel` alone is
-not enough: `mod_dav_fs` logs a COPY that cannot open its file without the
+it logs a malformed address before any `<Location>` applies. `LogLevel` alone
+is not enough: `mod_dav_fs` logs a COPY that cannot open its file without the
 request, and Apache holds such a message only to the level given by `httpd -e`.
 So at the default level `slate-admin` starts Apache with `-e crit`. The
 healthcheck is left out of the access log.
@@ -420,8 +422,9 @@ Access:
 - [x] WebDAV responses are sandboxed.
 - [x] The logs hold no WebDAV paths, also after a COPY into a folder that does
       not exist, and requests for an unreadable file or folder, a symlink, a
-      name that is too long and a malformed address. `SLATE_LOG_LEVEL=info`
-      shows each of those paths.
+      name that is too long and a malformed address, or when `/dav/` itself is
+      spelled another way. `SLATE_LOG_LEVEL=info` shows the paths of the
+      failures.
 
 The admin page:
 
