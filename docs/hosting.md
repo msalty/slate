@@ -182,7 +182,10 @@ no path has to be rewritten to `index.html`. Everything is sent with
 `/dav/` requests without their paths (a path is a note's title) and app
 requests without query strings (Slate's share target puts the shared text in
 one). The modules whose error messages name a path are quietened by default;
-`SLATE_LOG_LEVEL=info` shows everything while diagnosing. `LogLevel` alone is
+`SLATE_LOG_LEVEL=info` shows everything while diagnosing. That includes why a
+file on disk answers 403 (unreadable by `PUID`, or a symlink), which Apache's
+`core` module reports with its path. `core` is quietened for every URL, since
+it logs a malformed address before any `<Location>` applies. `LogLevel` alone is
 not enough: `mod_dav_fs` logs a COPY that cannot open its file without the
 request, and Apache holds such a message only to the level given by `httpd -e`.
 So at the default level `slate-admin` starts Apache with `-e crit`. The
@@ -416,7 +419,9 @@ Access:
       same path.
 - [x] WebDAV responses are sandboxed.
 - [x] The logs hold no WebDAV paths, also after a COPY into a folder that does
-      not exist. `SLATE_LOG_LEVEL=info` shows that path.
+      not exist, and requests for an unreadable file or folder, a symlink, a
+      name that is too long and a malformed address. `SLATE_LOG_LEVEL=info`
+      shows each of those paths.
 
 The admin page:
 

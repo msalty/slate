@@ -14,10 +14,12 @@ import (
 )
 
 // defaultLogLevel quietens the modules whose messages name a request's path,
-// which for WebDAV is a note's title. mpm_event is quietened for one warning,
-// "long lost child came home", which follows every reload the admin page
-// triggers and means nothing. httpdArgs covers the messages LogLevel misses.
-const defaultLogLevel = "warn dav:crit dav_fs:crit authz_core:crit auth_basic:crit mpm_event:error"
+// which for WebDAV is a note's title. core is quietened everywhere, not only
+// under /dav/: it logs a malformed address before any <Location> applies.
+// mpm_event is quietened for one warning, "long lost child came home", which
+// follows every reload the admin page triggers and means nothing. httpdArgs
+// covers the messages LogLevel misses.
+const defaultLogLevel = "warn core:crit dav:crit dav_fs:crit authz_core:crit auth_basic:crit mpm_event:error"
 
 // start is the container's entrypoint. It runs as root when the container
 // does, prepares what Apache needs, and then runs Apache as PUID/PGID. When
