@@ -379,12 +379,12 @@ export class WebdavAdapter implements RemoteAdapter {
   }
 
   /**
-   * Ask Slate's container to leave or move a shared folder.
+   * Ask Slate's container to do something about shared folders.
    *
    * Only from the address Slate itself is served from. The server insists on
    * it, and the password must never follow a path to another host.
    */
-  async act(path: string, body: Record<string, unknown>): Promise<void> {
+  async act(path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
     const { origin } = new URL(this.base, location.href)
     const at = new URL(path, origin)
     if (at.origin !== origin) throw new Error('The server named an address that is not its own.')
@@ -407,11 +407,13 @@ export class WebdavAdapter implements RemoteAdapter {
           : `Could not reach ${this.describe()}.`,
       )
     }
-    const answer = (await res.json().catch(() => undefined)) as { ok?: boolean; message?: string } | undefined
+    const answer = (await res.json().catch(() => undefined)) as
+      | { ok?: boolean; message?: string; [k: string]: unknown }
+      | undefined
     if (res.ok && answer?.ok) {
       // Folders have come and gone.
       this.ensured.clear()
-      return
+      return answer
     }
     if (res.status === 401) throw new Error('The server rejected the username or password.')
     throw new Error(answer?.message || `The server refused (${res.status}).`)

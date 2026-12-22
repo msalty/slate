@@ -19,6 +19,9 @@ class SharingServer extends MemoryServer {
   /** What the other members still have, by folder id. */
   kept = new Map<string, Map<string, string>>()
   refuse = new Map<string, string>()
+  invites: Array<{ id: string; name: string; owner: string }> = []
+  /** Off for a server from before Slate could do more than leave and move. */
+  actions = true
 
   share(id: string, path: string) {
     this.paths.set(id, path)
@@ -35,7 +38,13 @@ class SharingServer extends MemoryServer {
       leave: '/account/api/leave',
       rename: '/account/api/move',
     }))
-    this.writeText(RECORD, JSON.stringify({ version: 1, user: 'alice', root: '', folders }))
+    this.writeText(RECORD, JSON.stringify({
+      version: 1,
+      user: 'alice',
+      root: '',
+      folders,
+      ...(this.actions ? { actions: '/account/api/', invites: this.invites } : {}),
+    }))
   }
 
   under(path: string) {
@@ -70,6 +79,21 @@ class SharingAdapter extends MemoryAdapter {
     await this.during?.()
     const no = this.on.refuse.get(id)
     if (no) throw new Error(no)
+    if (at.endsWith('/people')) return { ok: true, listed: true, users: ['bob', 'carol'] }
+    if (/\/(create|accept)$/.test(at)) {
+      const name = (body.name as string) ?? this.on.invites.find((i) => i.id === id)!.name
+      const avoid = body.avoid as string[]
+      let last = name
+      for (let n = 2; avoid.includes(last) || this.on.under(`Shared/${last}`).length; n++) last = `${name} ${n}`
+      this.on.invites = this.on.invites.filter((i) => i.id !== id)
+      this.on.share(id ?? name.toLowerCase(), `Shared/${last}`)
+      return { ok: true, path: `Shared/${last}` }
+    }
+    if (at.endsWith('/decline')) {
+      this.on.invites = this.on.invites.filter((i) => i.id !== id)
+      this.on.record()
+      return { ok: true }
+    }
     const from = this.on.paths.get(id)!
     const rows = this.on.under(from).map((p) => [p, this.on.files.get(p)!] as const)
     for (const [p] of rows) this.on.files.delete(p)
@@ -82,6 +106,7 @@ class SharingAdapter extends MemoryAdapter {
       this.on.paths.set(id, to)
     }
     this.on.record()
+    return { ok: true }
   }
 }
 
@@ -102,6 +127,11 @@ async function makeDevice(server: SharingServer, name: string) {
   const adapter = new SharingAdapter(server, log)
   sync.setAdapter(adapter)
   return { vault, sync, folders, shared, db, log, adapter }
+}
+
+const newNote = (a: Awaited<ReturnType<typeof makeDevice>>, path: string, text: string) => {
+  const cut = path.lastIndexOf('/')
+  return a.vault.createNote(path.slice(0, Math.max(cut, 0)), path.slice(cut + 1, -'.md'.length), text)
 }
 
 /** The requests that say anything about notes, not Slate's own files. */
@@ -417,5 +447,174 @@ describe('a vault without the record', () => {
     await a.sync.sync()
     expect(notesIn(a.log).sort()).toEqual(['DELETE Shared/Family/Trip.md', 'DELETE Work/Plan.md', 'PUT Job/Plan.md'])
     expect(a.vault.trashItems().length).toBe(1)
+  })
+})
+
+/* ------------------------------------------------ files used by shared notes */
+
+describe('pictures and files', () => {
+  const pic = (what: string) => new Blob([what], { type: 'image/png' })
+  const at = 'attachments/2026/12/a.png'
+
+  async function withPicture() {
+    const { server, a } = await family()
+    await a.vault.addAttachment(pic('mine'), at)
+    return { server, a }
+  }
+  const textAt = (a: Awaited<ReturnType<typeof makeDevice>>, p: string) => a.vault.getText(p)
+  const bytes = async (a: Awaited<ReturnType<typeof makeDevice>>, p?: string) => p && a.vault.getRaw(p)?.blob?.text()
+
+  it('go into the shared folder with the note, and stay for the notes left behind', async () => {
+    const { server, a } = await withPicture()
+    await newNote(a, 'Cake.md', `![[${at}]] ![x](${at}#w=200) [[${at}|the file]]\n`)
+    const to = await a.folders.moveNoteToFolder('Cake.md', 'Shared/Family')
+    expect(a.vault.getText(to)).toBe(`![[${at}]] ![x](${at}#w=200) [[${at}|the file]]\n`)
+    expect(a.vault.resolveEmbed(at, to)).toBe(`Shared/Family/${at}`)
+    expect(a.vault.resolveAttachment(at, to)).toBe(`Shared/Family/${at}`)
+    expect(await bytes(a, at)).toBe('mine')
+    await a.sync.sync()
+    expect(server.files.has(`Shared/Family/${at}`)).toBe(true)
+    expect(server.files.has(at)).toBe(true)
+  })
+
+  it('are found by another member, who has the folder elsewhere and a file of that name', async () => {
+    const { a } = await withPicture()
+    // What a member with the folder at Shared/Family sees when somebody else wrote it.
+    await a.vault.addAttachment(pic('theirs'), `Shared/Family/${at}`)
+    await newNote(a, 'Shared/Family/Sub/Deep.md', `![[${at}]] ![[a.png]]\n`)
+    expect(await bytes(a, a.vault.resolveEmbed(at, 'Shared/Family/Sub/Deep.md'))).toBe('theirs')
+    expect(await bytes(a, a.vault.resolveEmbed('a.png', 'Shared/Family/Sub/Deep.md'))).toBe('theirs')
+    expect(await bytes(a, a.vault.resolveAttachment('a.png', 'Shared/Family/Sub/Deep.md'))).toBe('theirs')
+    expect(await bytes(a, a.vault.resolveEmbed(at, 'Shared/Mine.md'))).toBe('mine')
+  })
+
+  it('take another name where the folder has a different file of that one', async () => {
+    const { a } = await withPicture()
+    await a.vault.addAttachment(pic('theirs'), `Shared/Family/${at}`)
+    await newNote(a, 'Cake.md', `![[${at}]]\n`)
+    const to = await a.folders.moveNoteToFolder('Cake.md', 'Shared/Family')
+    expect(textAt(a, to)).toBe('![[attachments/2026/12/a-2.png]]\n')
+    expect(await bytes(a, a.vault.resolveEmbed('attachments/2026/12/a-2.png', to))).toBe('mine')
+  })
+
+  it('come back out with the note', async () => {
+    const { a } = await family()
+    await a.vault.addAttachment(pic('theirs'), `Shared/Family/${at}`)
+    await newNote(a, 'Shared/Family/Cake.md', `![[${at}]]\n`)
+    const to = await a.folders.moveNoteToFolder('Shared/Family/Cake.md', '')
+    expect(textAt(a, to)).toBe(`![[${at}]]\n`)
+    expect(await bytes(a, a.vault.resolveEmbed(at, to))).toBe('theirs')
+    expect(a.vault.exists(at)).toBe(true)
+    // In again: the copy that is there already serves.
+    await a.folders.moveNoteToFolder(to, 'Shared/Family')
+    expect(a.vault.exists('Shared/Family/attachments/2026/12/a-2.png')).toBe(false)
+  })
+
+  it('keep their names when the note moves within the folder', async () => {
+    const { a } = await family()
+    await a.vault.addAttachment(pic('theirs'), `Shared/Family/${at}`)
+    await newNote(a, 'Shared/Family/Cake.md', `![[${at}]]\n`)
+    const to = await a.folders.moveNoteToFolder('Shared/Family/Cake.md', 'Shared/Family/Sub')
+    expect(textAt(a, to)).toBe(`![[${at}]]\n`)
+    expect(a.vault.resolveEmbed(at, to)).toBe(`Shared/Family/${at}`)
+  })
+
+  it('and are untouched when the folder is renamed', async () => {
+    const { a } = await family()
+    await a.vault.addAttachment(pic('theirs'), `Shared/Family/${at}`)
+    await newNote(a, 'Shared/Family/Cake.md', `![[${at}]]\n`)
+    await a.sync.sync()
+    await a.folders.renameFolder('Shared/Family', 'Kin')
+    expect(textAt(a, 'Shared/Kin/Cake.md')).toBe(`![[${at}]]\n`)
+    expect(a.vault.resolveEmbed(at, 'Shared/Kin/Cake.md')).toBe(`Shared/Kin/${at}`)
+  })
+
+  it('two notes moved into one place at once both arrive', async () => {
+    const { a } = await withPicture()
+    await newNote(a, 'X/Cake.md', `x ![[${at}]]\n`)
+    await newNote(a, 'Y/Cake.md', `y ![[${at}]]\n`)
+    const to = await Promise.all(['X', 'Y'].map((d) => a.folders.moveNoteToFolder(`${d}/Cake.md`, 'Shared/Family')))
+    expect(new Set(to).size).toBe(2)
+    expect(to.map((p) => textAt(a, p)![0]).sort()).toEqual(['x', 'y'])
+  })
+})
+
+/* ------------------------------------------------------ sharing from Slate */
+
+describe('sharing from Slate', () => {
+  async function empty(prepare?: (s: SharingServer) => void, name = 'mac') {
+    const server = new SharingServer()
+    prepare?.(server)
+    server.record()
+    const a = await makeDevice(server, name)
+    const actions = await import('./sharedactions')
+    await a.sync.sync()
+    a.log.length = 0
+    return { server, a, actions }
+  }
+
+  it('is offered by a server that says it can, and by no other', async () => {
+    const { a } = await empty()
+    expect(a.shared.canShare.value).toBe(true)
+    const old = await empty((s) => void (s.actions = false), 'old')
+    expect(old.a.shared.canShare.value).toBe(false)
+    await expect(old.actions.createShared('Family', [])).rejects.toThrow('cannot share')
+    const none = await makeDevice(new SharingServer(), 'none')
+    await none.sync.sync()
+    expect(none.shared.canShare.value).toBe(false)
+  })
+
+  it('makes a folder and has it at once', async () => {
+    const { a, actions } = await empty()
+    expect(await actions.createShared('Family', ['bob'])).toBe('Shared/Family')
+    expect(a.shared.sharedAt('Shared/Family')?.id).toBe('family')
+    expect(await actions.people()).toEqual(['bob', 'carol'])
+  })
+
+  it('never lands on notes the server has not been sent', async () => {
+    const { server, a, actions } = await empty((s) => s.invites.push({ id: 'family', name: 'Family', owner: 'bob' }))
+    expect(a.shared.sharing.value.invites).toEqual([{ id: 'family', name: 'Family', owner: 'bob' }])
+    await newNote(a, 'Shared/Family/Diary.md', 'private\n')
+    const to = await actions.acceptInvite(a.shared.sharing.value.invites[0])
+    expect(to).toBe('Shared/Family 2')
+    expect(a.shared.sharing.value.invites).toEqual([])
+    expect(a.shared.sharedHolding('Shared/Family/Diary.md')).toBeUndefined()
+    expect(server.files.has('Shared/Family/Diary.md')).toBe(true)
+  })
+
+  it('declines, and does nothing offline', async () => {
+    const { a, actions } = await empty((s) => s.invites.push({ id: 'family', name: 'Family', owner: 'bob' }))
+    const [i] = a.shared.sharing.value.invites
+    online(false)
+    await expect(actions.declineInvite(i)).rejects.toThrow('offline')
+    expect(a.log.filter((l) => l.startsWith('POST'))).toEqual([])
+    online(true)
+    await actions.declineInvite(i)
+    expect(a.shared.sharing.value.invites).toEqual([])
+  })
+
+  it('lists shared folders apart from your own', async () => {
+    const { a } = await family()
+    const names = (n: { path: string; count: number; children: unknown[] }): string[] => [
+      `${n.path}:${n.count}`,
+      ...(n.children as Array<typeof n>).flatMap(names),
+    ]
+    expect(names(a.folders.ownFolderTree.value)).toEqual([':1', 'Shared:1'])
+    await a.vault.deleteNote('Shared/Mine.md')
+    expect(names(a.folders.ownFolderTree.value)).toEqual([':0'])
+    expect(a.folders.folderNode('Shared/Family')?.count).toBe(3)
+    expect(a.folders.folderNode('Shared/Fam')).toBeUndefined()
+  })
+
+  it('does not take the record for the rest of .backstage/', async () => {
+    const { server, a } = await empty()
+    await a.folders.createFolder('', 'Mine')
+    await a.sync.sync()
+    expect(server.files.has('.backstage/folders.json')).toBe(true)
+    // The server stops listing the vault's own files, but still has its record.
+    for (const p of [...server.files.keys()]) if (p.startsWith('.backstage/') && p !== RECORD) server.files.delete(p)
+    await a.sync.sync()
+    expect(a.sync.status.peek().phase).toBe('error')
+    expect(a.vault.exists('.backstage/folders.json')).toBe(true)
   })
 })

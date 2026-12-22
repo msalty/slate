@@ -38,7 +38,8 @@ func vaultStats(dir string) (Stats, error) {
 		if err != nil {
 			return err
 		}
-		if !d.Type().IsRegular() || strings.HasPrefix(d.Name(), ".davfs.tmp") {
+		// The record is this program's own, and in every vault: an empty one stays empty.
+		if !d.Type().IsRegular() || strings.HasPrefix(d.Name(), ".davfs.tmp") || strings.HasSuffix(path, "/.backstage/"+recordName) {
 			return nil
 		}
 		fi, err := d.Info()

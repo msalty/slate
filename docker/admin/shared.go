@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -487,7 +488,7 @@ func (a *Admin) repairPlaceholders(s *sharedState) {
 	}
 }
 
-// RepairShared is repairPlaceholders for the times nothing else has changed:
+// RepairShared puts back missing placeholders and records when nothing else has changed:
 // at start, and when the admin page is opened.
 func (a *Admin) RepairShared() error {
 	return a.locked(func() error {
@@ -496,6 +497,7 @@ func (a *Admin) RepairShared() error {
 			return err
 		}
 		a.repairPlaceholders(s)
+		a.writeRecords(s, s)
 		return nil
 	})
 }
@@ -504,10 +506,12 @@ func (a *Admin) RepairShared() error {
 
 const recordName = "shared-folders.json"
 
-// The two actions Slate calls, on the address it was served from.
+// The actions Slate calls, on the address it was served from. Two of them were
+// there before the rest, and are named in full with every folder.
 const (
-	leaveAction = "/account/api/leave"
-	moveAction  = "/account/api/move"
+	actionBase  = "/account/api/"
+	leaveAction = actionBase + "leave"
+	moveAction  = actionBase + "move"
 )
 
 type recordFolder struct {
@@ -516,41 +520,74 @@ type recordFolder struct {
 	Path    string   `json:"path"` // in the vault this record is in
 	Owner   string   `json:"owner"`
 	Members []string `json:"members"`
+	Invited []string `json:"invited,omitempty"` // only in the owner's record
 	Leave   string   `json:"leave"`
 	Rename  string   `json:"rename"`
+}
+
+type recordInvite struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Owner string `json:"owner"`
 }
 
 type record struct {
 	Version int            `json:"version"`
 	User    string         `json:"user"`
-	Root    string         `json:"root"` // where in the user's vault this one is; "" for the whole
+	Root    string         `json:"root"`    // where in the user's vault this one is; "" for the whole
+	Actions string         `json:"actions"` // where the actions are: this server can share
 	Folders []recordFolder `json:"folders"`
+	Invites []recordInvite `json:"invites"` // to this user, not answered yet
 }
 
-// writeRecords tells Slate which folders are shared: .backstage/
-// shared-folders.json in the vault of everyone the change could have touched.
+// writeRecords tells Slate what is shared: .backstage/shared-folders.json in
+// every user's vault. A vault with nothing shared gets one too, since it is
+// how Slate knows, offline as well, that this server can share at all.
 //
-// Slate may sync a folder of the vault as a vault of its own (a vault folder),
-// so each of those that holds a shared folder gets a record as well, with its
-// paths counted from there.
+// Slate may sync a folder of the vault as a vault of its own, so each of those
+// gets a record as well, with its paths counted from there: the vault folders,
+// any top-level folder Slate has been syncing, and what holds a shared folder.
 func (a *Admin) writeRecords(old, next *sharedState) {
-	paths := map[string][]string{}
+	users, err := readUsers(a.env.usersFile())
+	if err != nil {
+		log.Printf("could not write the shared-folder records: %v", err)
+		return
+	}
+	folders, err := readFolders(a.env.foldersFile())
+	if err != nil {
+		log.Printf("could not write the shared-folder records: %v", err)
+		return
+	}
+	roots := map[string]map[string]bool{}
+	for _, u := range users {
+		roots[u.Name] = map[string]bool{"": true}
+	}
 	for _, s := range []*sharedState{old, next} {
 		for _, m := range s.mappings() {
-			paths[m.User] = append(paths[m.User], m.Path)
-		}
-	}
-	for user, all := range paths {
-		if fi, err := os.Stat(a.env.vaultOf(user)); err != nil || !fi.IsDir() {
-			continue
-		}
-		roots := map[string]bool{"": true}
-		for _, p := range all {
-			for i := strings.LastIndex(p, "/"); i > 0; i = strings.LastIndex(p[:i], "/") {
-				roots[p[:i]] = true
+			if roots[m.User] == nil {
+				roots[m.User] = map[string]bool{"": true}
+			}
+			for i := strings.LastIndex(m.Path, "/"); i > 0; i = strings.LastIndex(m.Path[:i], "/") {
+				roots[m.User][m.Path[:i]] = true
 			}
 		}
-		for root := range roots {
+	}
+	for _, f := range folders {
+		if !f.Removed && roots[f.User] != nil {
+			roots[f.User][f.Name] = true
+		}
+	}
+	for user, in := range roots {
+		top, err := os.ReadDir(a.env.vaultOf(user))
+		if err != nil {
+			continue // no vault: nothing to tell, and nothing to make
+		}
+		for _, d := range top {
+			if d.IsDir() && !strings.HasPrefix(d.Name(), ".") {
+				in[d.Name()] = true
+			}
+		}
+		for root := range in {
 			if err := a.writeRecord(next, user, root); err != nil {
 				log.Printf("could not write the shared-folder record in %s's vault: %v", user, errors.Unwrap(err))
 			}
@@ -559,12 +596,27 @@ func (a *Admin) writeRecords(old, next *sharedState) {
 }
 
 func (a *Admin) writeRecord(s *sharedState, user, root string) error {
-	dir := filepath.Join(a.env.vaultOf(user), filepath.FromSlash(root), ".backstage")
+	at := filepath.Join(a.env.vaultOf(user), filepath.FromSlash(root))
+	dir := filepath.Join(at, ".backstage")
 	file := filepath.Join(dir, recordName)
-	r := record{Version: 1, User: user, Root: root, Folders: []recordFolder{}}
+	if root != "" {
+		if _, err := os.Lstat(dir); err != nil && !a.isVaultFolder(user, root) {
+			return nil // an ordinary folder, not a vault of its own
+		}
+		if _, err := os.Stat(at); err != nil {
+			return nil // a vault folder that has gone missing stays missing
+		}
+	}
+	r := record{Version: 1, User: user, Root: root, Actions: actionBase, Folders: []recordFolder{}, Invites: []recordInvite{}}
 	for _, f := range s.Folders {
+		if f.Removed != nil {
+			continue
+		}
 		m := f.member(user)
-		if f.Removed != nil || m == nil {
+		if m == nil {
+			if f.invited(user) {
+				r.Invites = append(r.Invites, recordInvite{f.ID, f.Name, f.Owner})
+			}
 			continue
 		}
 		path := m.Path
@@ -574,23 +626,27 @@ func (a *Admin) writeRecord(s *sharedState, user, root string) error {
 			}
 			path = path[len(root)+1:]
 		}
-		r.Folders = append(r.Folders, recordFolder{f.ID, f.Name, path, f.Owner, f.memberNames(), leaveAction, moveAction})
-	}
-	_, dirErr := os.Lstat(dir)
-	if root != "" && dirErr != nil && !a.isVaultFolder(user, root) {
-		return nil // an ordinary folder, not a vault of its own
-	}
-	if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) && len(r.Folders) == 0 {
-		return nil
+		rf := recordFolder{ID: f.ID, Name: f.Name, Path: path, Owner: f.Owner, Members: f.memberNames(), Leave: leaveAction, Rename: moveAction}
+		if f.Owner == user {
+			for _, i := range f.Invites {
+				rf.Invited = append(rf.Invited, i.User)
+			}
+		}
+		r.Folders = append(r.Folders, rf)
 	}
 	raw, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
 		return err
 	}
+	raw = append(raw, '\n')
+	// Left alone when it says this already, so no device fetches it for nothing.
+	if was, err := os.ReadFile(file); err == nil && bytes.Equal(was, raw) {
+		return nil
+	}
 	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
-	return writeFileAtomic(file, append(raw, '\n'), 0o644)
+	return writeFileAtomic(file, raw, 0o644)
 }
 
 func (a *Admin) isVaultFolder(user, name string) bool {
@@ -665,6 +721,86 @@ func (a *Admin) CreateShared(name, path string, members []string) (id string, er
 		return nil
 	})
 	return id, err
+}
+
+// freePlace finds where in a user's vault a shared folder can go when Slate
+// makes or accepts it: Shared/<name> under root, or Shared/<name> 2 and so on.
+// avoid holds names Slate has there already and has not synced.
+func (a *Admin) freePlace(s *sharedState, id, user, root, name string, avoid []string) (string, error) {
+	folders, err := readFolders(a.env.foldersFile())
+	if err != nil {
+		return "", err
+	}
+	for n := 1; ; n++ {
+		last := name
+		if n > 1 {
+			last = fmt.Sprintf("%s %d", name, n)
+		}
+		path := defaultSharedPath(last)
+		if root != "" {
+			path = root + "/" + path
+		}
+		taken := false
+		for _, v := range avoid {
+			taken = taken || strings.EqualFold(v, last)
+		}
+		if !taken {
+			err := a.checkPlace(s, folders, mapping{user, path, id})
+			var ce codedError
+			if err == nil {
+				return path, nil
+			}
+			if !errors.As(err, &ce) || ce.code != "clash" || n >= 50 {
+				return "", err
+			}
+		} else if n >= 50 {
+			return "", refuseAs("clash", "There is no free place for %s in your vault.", name)
+		}
+	}
+}
+
+// CreateSharedIn is CreateShared for Slate: it finds the place itself, in the
+// vault that Slate syncs, and invites people in the same step.
+func (a *Admin) CreateSharedIn(me, root, name string, invite, avoid []string) (id, path string, err error) {
+	if err := validSharedName(name); err != nil {
+		return "", "", err
+	}
+	err = a.changeShared(func(users []entry, s *sharedState) error {
+		now := a.now().UTC()
+		f := &sharedFolder{ID: s.newSpaceID(name, a.env), Name: name, Owner: me, Created: now}
+		if path, err = a.freePlace(s, f.ID, me, root, name, avoid); err != nil {
+			return err
+		}
+		f.Members = []sharedMember{{User: me, Path: path, Joined: now}}
+		for _, u := range invite {
+			if err := requireUser(users, u); err != nil {
+				return err
+			}
+			if u != me && !f.invited(u) {
+				f.Invites = append(f.Invites, sharedInvite{User: u, At: now})
+			}
+		}
+		s.Folders = append(s.Folders, f)
+		id = f.ID
+		return nil
+	})
+	return id, path, err
+}
+
+// AcceptInviteIn is AcceptInvite for Slate, finding the place in the same way.
+func (a *Admin) AcceptInviteIn(id, me, root string, avoid []string) (path string, err error) {
+	err = a.changeShared(func(_ []entry, s *sharedState) error {
+		f := s.find(id)
+		if f == nil || !f.invited(me) {
+			return unknownShared()
+		}
+		if path, err = a.freePlace(s, id, me, root, f.Name, avoid); err != nil {
+			return err
+		}
+		f.Members = append(f.Members, sharedMember{User: me, Path: path, Joined: a.now().UTC()})
+		return nil
+	})
+	return path, err
 }
 
 // JoinShared puts the folder into a user's vault: the admin adding them.

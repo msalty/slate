@@ -249,7 +249,15 @@ func (a *Admin) AddUser(name, password string) (pw string, keptFolder bool, err 
 		if err := a.reload(names(users)); err != nil {
 			return err
 		}
-		return writeUsers(a.env.usersFile(), users)
+		if err := writeUsers(a.env.usersFile(), users); err != nil {
+			return err
+		}
+		s, err := readShared(a.env.sharedFile())
+		if err != nil {
+			return err
+		}
+		a.writeRecords(s, s)
+		return nil
 	})
 	return pw, keptFolder, err
 }

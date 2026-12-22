@@ -12,7 +12,7 @@ import {
   smartFolderById,
   smartFolderList,
   smartFolderCounts,
-  folderTree,
+  ownFolderTree,
   type FolderNode,
 } from '../core/folders'
 import { settings } from '../core/settings'
@@ -59,7 +59,10 @@ import {
   IconSync,
   IconTag,
   IconTrash,
+  IconPeople,
 } from './Icons'
+import { canShare } from '../core/shared'
+import { inviteCount } from './SharedView'
 
 const TABS: Array<{ id: MobileTab; label: string; icon: preact.ComponentChildren }> = [
   { id: 'notes', label: 'Notes', icon: <IconNotes size={21} /> },
@@ -112,6 +115,7 @@ export function MobileNav() {
       <span class="tabbar-icon">
         {t.icon}
         {t.id === 'tasks' && openTasks > 0 && <span class="tabbar-badge">{openTasks > 99 ? '99+' : openTasks}</span>}
+        {t.id === 'more' && inviteCount.value > 0 && <span class="tabbar-badge">{inviteCount.value}</span>}
       </span>
       <span class="tabbar-label">{t.label}</span>
     </button>
@@ -234,12 +238,15 @@ function MoreRow({
   icon,
   label,
   count,
+  badge,
   onClick,
   indent = 0,
 }: {
   icon: preact.ComponentChildren
   label: preact.ComponentChildren
   count?: number
+  /** How many things there wait for an answer. */
+  badge?: number
   onClick: () => void
   indent?: number
 }) {
@@ -247,6 +254,7 @@ function MoreRow({
     <button class="more-row" style={{ paddingLeft: `${16 + indent * 16}px` }} onClick={onClick}>
       <span class="more-icon">{icon}</span>
       <span class="more-label">{label}</span>
+      {!!badge && <span class="invite-badge">{badge}</span>}
       {count !== undefined && count > 0 && <span class="more-count">{count}</span>}
       <IconChevron size={13} />
     </button>
@@ -268,7 +276,7 @@ export function MobileMore() {
     mobileTab.value = 'notes'
   }
   const st = status.value
-  const folders = flattenFolders(folderTree.value)
+  const folders = flattenFolders(ownFolderTree.value)
   const counts = smartFolderCounts.value
 
   return (
@@ -331,6 +339,14 @@ export function MobileMore() {
             count={trashItems().length}
             onClick={() => go({ kind: 'trash' })}
           />
+          {canShare.value && (
+            <MoreRow
+              icon={<IconPeople size={17} />}
+              label="Shared"
+              badge={inviteCount.value}
+              onClick={() => go({ kind: 'shared' })}
+            />
+          )}
         </div>
 
         <div class="more-group">

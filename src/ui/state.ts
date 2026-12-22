@@ -43,6 +43,7 @@ export type Scope =
   | { kind: 'files' }
   | { kind: 'unlinked' }
   | { kind: 'trash' }
+  | { kind: 'shared' }
 
 export const scope = signal<Scope>({ kind: 'all' })
 export const query = signal('')
@@ -599,6 +600,8 @@ export function scopeLabel(s: Scope): string {
       return 'Unlinked mentions'
     case 'trash':
       return 'Deleted'
+    case 'shared':
+      return 'Shared'
   }
 }
 
@@ -712,6 +715,9 @@ export const visibleNotes = computed<NoteIndexEntry[]>(() => {
     case 'files':
       return []
     case 'unlinked':
+      return []
+    case 'shared':
+      // The folders themselves, and who wants to share one: ui/SharedView.tsx.
       return []
     default:
       /*

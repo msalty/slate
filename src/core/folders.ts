@@ -53,7 +53,8 @@ import {
 } from './tagquery'
 import type { NoteIndexEntry, TaskItem, VaultFile } from './types'
 import { forgetFolder, forgetTagFolders, renameOpenFolder } from './disclosure'
-import { isWithin, sharedFolders, sharedUnder } from './shared'
+import { isWithin, sharedFolders, sharedHolding, sharedUnder } from './shared'
+import { copyFilesFor } from './sharedfiles'
 import { leaveShared, moveShared } from './sharedactions'
 import { clearTemplateFolders, repointTemplateFolders } from './templates'
 import { mediaClass } from './util'
@@ -133,6 +134,35 @@ export const folderTree = computed<FolderNode>(() => {
   }
   sortRec(root)
   return root
+})
+
+/** The folder at `path` in the tree. */
+export function folderNode(path: string): FolderNode | undefined {
+  const find = (n: FolderNode): FolderNode | undefined => {
+    if (n.path === path) return n
+    const next = n.children.find((c) => isWithin(path, c.path))
+    return next && find(next)
+  }
+  return find(folderTree.value)
+}
+
+/**
+ * The tree without the shared folders, which are listed under Shared instead:
+ * and without a folder that only holds those, such as `Shared/` itself.
+ */
+export const ownFolderTree = computed<FolderNode>(() => {
+  const shared = new Set(sharedFolders.value.map((f) => f.path))
+  const tree = folderTree.value
+  if (!shared.size) return tree
+  const own = (n: FolderNode): FolderNode | undefined => {
+    if (shared.has(n.path)) return undefined
+    const children = n.children.map(own)
+    const kept = children.filter((c): c is FolderNode => !!c)
+    const count = n.count - n.children.reduce((sum, c, i) => sum + c.count - (children[i]?.count ?? 0), 0)
+    if (n.path && kept.length < children.length && !kept.length && !count) return undefined
+    return { ...n, count, children: kept }
+  }
+  return own(tree) ?? tree
 })
 
 /** Flat list of every folder path, for "move to…" pickers. */
@@ -285,7 +315,16 @@ export async function moveNoteToFolder(
    */
   for (let n = 2; dest !== notePath && !isFree(dest); n++) dest = joinPath(dir, name(n))
   if (dest === notePath) return notePath
-  await relocateNote(notePath, dest)
+  /*
+   * Into a shared folder, or out of one, its pictures and files come too. Only
+   * looked for when that is what this is, so that any other move still takes
+   * the name it chose in the same tick.
+   */
+  if (sharedHolding(notePath)?.id !== sharedHolding(dest)?.id) {
+    const copies = await copyFilesFor(notePath, dest)
+    for (let n = 1; dest !== notePath && !isFree(dest); n++) dest = joinPath(dir, name(n))
+    await relocate(new Map([[notePath, dest]]), { copies })
+  } else await relocateNote(notePath, dest)
   await persistFolders()
   return dest
 }

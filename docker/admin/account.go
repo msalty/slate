@@ -399,6 +399,18 @@ type actionRequest struct {
 	ID   string `json:"id"`
 	Root string `json:"root"` // the record's root: the folder of the vault that Slate syncs
 	Path string `json:"path"` // for a move, where to, counted from root
+
+	Name  string   `json:"name"`  // for create
+	User  string   `json:"user"`  // for uninvite and member-remove
+	Users []string `json:"users"` // for create and invite
+	Avoid []string `json:"avoid"` // for create and accept: names under Shared/ not synced yet
+}
+
+// slateActions are the names under actionBase, and whether only the owner of
+// the folder may use them.
+var slateActions = map[string]bool{
+	"leave": false, "move": false, "people": false, "create": false, "accept": false, "decline": false,
+	"invite": true, "uninvite": true, "member-remove": true,
 }
 
 func answer(rw http.ResponseWriter, status int, v any) {
@@ -412,7 +424,9 @@ func (w *web) accountAPI(rw http.ResponseWriter, r *http.Request, me, path strin
 	deny := func(status int, code, message string) {
 		answer(rw, status, map[string]string{"error": code, "message": message})
 	}
-	if path != leaveAction && path != moveAction {
+	action := strings.TrimPrefix(path, actionBase)
+	ownerOnly, known := slateActions[action]
+	if !known {
 		deny(http.StatusNotFound, "not-found", "There is no such action.")
 		return
 	}
@@ -434,9 +448,62 @@ func (w *web) accountAPI(rw http.ResponseWriter, r *http.Request, me, path strin
 		deny(http.StatusBadRequest, "invalid", "The request could not be read.")
 		return
 	}
-	if path == leaveAction {
+	done := map[string]any{"ok": true}
+	if ownerOnly {
+		_, err = w.mine(me, q.ID, true)
+	}
+	switch {
+	case err != nil:
+	case action == "people":
+		// Who could be invited, unless the names are kept to the admin.
+		done["listed"] = !w.hideUsers
+		others := []string{}
+		if !w.hideUsers {
+			var users []entry
+			users, err = readUsers(w.env.usersFile())
+			for _, u := range users {
+				if u.Name != me {
+					others = append(others, u.Name)
+				}
+			}
+		}
+		done["users"] = others
+	case action == "create":
+		if q.Root != "" {
+			err = validSharedPath(q.Root)
+		}
+		if err == nil {
+			done["id"], done["path"], err = w.admin.CreateSharedIn(me, q.Root, strings.TrimSpace(q.Name), q.Users, q.Avoid)
+		}
+	case action == "accept":
+		if q.Root != "" {
+			err = validSharedPath(q.Root)
+		}
+		if err == nil {
+			done["path"], err = w.admin.AcceptInviteIn(q.ID, me, q.Root, q.Avoid)
+		}
+	case action == "decline":
+		err = w.admin.CancelInvite(q.ID, me)
+	case action == "invite":
+		if len(q.Users) == 0 {
+			err = refuse("Choose someone to invite.")
+		}
+		for _, u := range q.Users {
+			if err == nil {
+				err = w.admin.InviteShared(q.ID, u)
+			}
+		}
+	case action == "uninvite":
+		err = w.admin.CancelInvite(q.ID, q.User)
+	case action == "member-remove":
+		if q.User == me {
+			err = refuse("To take yourself out, leave the folder.")
+		} else {
+			err = w.admin.LeaveShared(q.ID, q.User)
+		}
+	case action == "leave":
 		err = w.admin.LeaveShared(q.ID, me)
-	} else {
+	default: // move
 		to := cleanPlace(q.Path)
 		if q.Root != "" && to != "" {
 			to = q.Root + "/" + to
@@ -449,7 +516,10 @@ func (w *web) accountAPI(rw http.ResponseWriter, r *http.Request, me, path strin
 	var ue userError
 	switch {
 	case err == nil:
-		answer(rw, http.StatusOK, map[string]bool{"ok": true})
+		if p, is := done["path"].(string); is && q.Root != "" {
+			done["path"] = strings.TrimPrefix(p, q.Root+"/")
+		}
+		answer(rw, http.StatusOK, done)
 	case errors.As(err, &ce):
 		status := map[string]int{"clash": http.StatusConflict, "unknown": http.StatusNotFound}[ce.code]
 		if status == 0 {

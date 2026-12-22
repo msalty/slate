@@ -18,7 +18,7 @@
 
 import { signal, computed } from '@preact/signals'
 import { isIgnoredPath } from './ignore'
-import { cannotEncryptIn, isWithin, sharedHolding } from './shared'
+import { candidatesFor, cannotEncryptIn, isWithin, nameWithin, sharedHolding } from './shared'
 import { LEGACY_BACKSTAGE, isLegacyBackstage, legacyFor } from './legacy'
 import {
   BACKSTAGE,
@@ -1322,16 +1322,18 @@ export function resolveLink(target: string): string | undefined {
 export function resolveEmbed(ref: string, fromPath: string): string | undefined {
   const clean = decodeLinkPath(ref.trim())
   if (!clean || /^[a-z]+:/i.test(clean)) return undefined
-  const candidates = [
-    normPath(clean),
-    joinPath(dirname(fromPath), clean),
-  ]
-  for (const c of candidates) if (files.has(c) && !files.get(c)!.deleted) return c
-  // Fall back to a basename match anywhere in the vault (Obsidian's shortest-path rule).
+  for (const c of candidatesFor(clean, fromPath)) if (files.has(c) && !files.get(c)!.deleted) return c
+  // Fall back to a basename match anywhere in the vault (Obsidian's shortest-path rule),
+  // from a shared folder's note one in the folder first.
   const base = basename(clean).toLowerCase()
-  for (const f of files.values())
-    if (!f.deleted && basename(f.path).toLowerCase() === base) return f.path
-  return undefined
+  const shared = sharedHolding(fromPath)
+  let found: string | undefined
+  for (const f of files.values()) {
+    if (f.deleted || basename(f.path).toLowerCase() !== base) continue
+    if (!shared || isWithin(f.path, shared.path)) return f.path
+    found ??= f.path
+  }
+  return found
 }
 
 /** Attachments by lowercased filename, newest first, for `resolveAttachment`. */
@@ -1358,11 +1360,13 @@ const attachmentsByName = computed(() => {
 export function resolveAttachment(ref: string, fromPath: string): string | undefined {
   const clean = decodeLinkPath(ref.trim())
   if (!clean || /^[a-z]+:/i.test(clean)) return undefined
-  for (const c of [normPath(clean), joinPath(dirname(fromPath), clean)]) {
+  for (const c of candidatesFor(clean, fromPath)) {
     const f = files.get(c)
     if (f && !f.deleted) return f.kind === 'attachment' ? c : undefined
   }
-  return attachmentsByName.value.get(basename(clean).toLowerCase())?.[0]
+  const named = attachmentsByName.value.get(basename(clean).toLowerCase())
+  const shared = named && sharedHolding(fromPath)
+  return (shared && named.find((p) => isWithin(p, shared.path))) ?? named?.[0]
 }
 
 /**
@@ -2136,13 +2140,17 @@ export async function renameNote(path: string, newTitle: string): Promise<string
  */
 export async function relocate(
   moves: ReadonlyMap<string, string>,
-  /** For a move the server has already made: see `moveHeld`. `rewrite` says whose references may be rewritten. */
-  opts: { onServer?: boolean; rewrite?: (path: string) => boolean } = {},
+  /**
+   * `onServer` is for a move the server has already made: see `moveHeld`.
+   * `rewrite` says whose references may be rewritten, and `copies` which files
+   * the moving notes have a copy of where they are going, by the name to use.
+   */
+  opts: { onServer?: boolean; rewrite?: (path: string) => boolean; copies?: ReadonlyMap<string, string> } = {},
 ): Promise<void> {
   if (!moves.size) return
   checkMoves(moves)
   await openSealedNotes()
-  const plan = planReferences({ moves })
+  const plan = planReferences({ moves, copies: opts.copies })
   const landing = [...moves].filter(([from, to]) => from !== to).map(([, to]) => to)
   for (const to of landing) reservedPaths.add(to)
   try {
@@ -2380,6 +2388,8 @@ interface Change {
   moves?: ReadonlyMap<string, string>
   arrivals?: readonly Named[]
   departures?: ReadonlySet<string>
+  /** For the notes in `moves`: files they name, and what to name instead. */
+  copies?: ReadonlyMap<string, string>
 }
 
 /** The vault as it will be after `change`: what each name will mean, which paths there will be. */
@@ -2524,10 +2534,31 @@ function planReferences(change: Change, after = afterState(change)): Plan {
       ? to.replace(/\.md$/i, '')
       : titleFromPath(to)
 
+  /**
+   * A file whose name shared folders have a say in: one copied to the side the
+   * note is moving to, or one in the shared folder the note is in, which goes
+   * by its path in that folder. Nothing for any other.
+   */
+  const retargetShared = (ref: string, notePath: string): { to: string | undefined } | undefined => {
+    const shared = sharedHolding(notePath)
+    const copies = moves.has(notePath) && change.copies?.size ? change.copies : undefined
+    if (!shared && !copies) return undefined
+    const said = (name: string) => ({ to: name === ref ? undefined : name })
+    const copy = copies?.get(resolveEmbed(ref, notePath) ?? '')
+    if (copy !== undefined) return said(copy)
+    const at = shared && joinPath(shared.path, decodeLinkPath(ref))
+    if (!at || files.get(at)?.kind !== 'attachment' || files.get(at)!.deleted) return undefined
+    const to = moved(at)
+    const stays = isWithin(moved(notePath), shared.path) && isWithin(to, shared.path)
+    return said(stays ? nameWithin(shared, to) : to)
+  }
+
   /** A file named by its path, from the root or from the note, or by its name. */
   const retargetFile = (ref: string, notePath: string, newDir: string): string | undefined => {
     const bare = ref.trim()
     if (!bare) return undefined
+    const inShared = retargetShared(bare, notePath)
+    if (inShared) return inShared.to
     const fromRoot = normPath(bare)
     if (paths.has(fromRoot)) {
       const to = moved(fromRoot)
@@ -2553,6 +2584,8 @@ function planReferences(change: Change, after = afterState(change)): Plan {
     const t = l.target.trim()
     // `[[#Heading]]` is this note, wherever it goes.
     if (!t) return undefined
+    const inShared = retargetShared(t, notePath)
+    if (inShared) return inShared.to
     const at = resolveTarget(t, titles, paths)
     if (!at) return retargetFile(t, notePath, newDir)
     return retargetNote(t, at)
