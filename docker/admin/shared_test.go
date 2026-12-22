@@ -607,6 +607,15 @@ func TestByScript(t *testing.T) {
 	if b := get(byScript(w), "/admin/").Body.String(); !strings.Contains(b, "Your Slate account") || strings.Contains(b, "Add a user") {
 		t.Error("a vault user called admin reached the admin page")
 	}
+
+	// Refused before its body is read, and the body is read all the same.
+	t.Setenv("PATH_INFO", leaveAction)
+	body := strings.NewReader(`{"id":"home"}`)
+	rec := httptest.NewRecorder()
+	byScript(w).ServeHTTP(rec, httptest.NewRequest("POST", "/", body))
+	if rec.Code != http.StatusForbidden || body.Len() != 0 {
+		t.Errorf("a refused action: %d, %d bytes of its body left unread", rec.Code, body.Len())
+	}
 }
 
 func TestWebShared(t *testing.T) {

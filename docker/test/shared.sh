@@ -239,6 +239,7 @@ api() { # USER ACTION BODY [curl args]
   body -w ' %{http_code}' -u "$n:$n-password-for-tests" -H "Origin: $U" -H 'X-Slate-Action: 1' -H 'Content-Type: application/json' --data "$json" "$@" "$U/account/api/$action" | tr -d '\n'
 }
 expect "without the header it is refused" 403 "$(code "${B[@]}" -H "Origin: $U" --data '{"id":"home"}' "$U/account/api/leave")"
+expect "with its whole answer, at once" "forbidden 0" "$(body -m 4 -w ' %{exitcode}' "${B[@]}" -H "Origin: $U" --data '{"id":"home"}' "$U/account/api/leave" | tr -d '\n' | sed 's/.*"error":"\([a-z]*\)".* \([0-9]*\)$/\1 \2/')"
 expect "from another origin too" 403 "$(code "${B[@]}" -H 'Origin: https://evil.example' -H 'X-Slate-Action: 1' --data '{"id":"home"}' "$U/account/api/leave")"
 PRE=$(body -D - -o /dev/null -X OPTIONS -H 'Origin: https://evil.example' -H 'Access-Control-Request-Method: POST' -H 'Access-Control-Request-Headers: x-slate-action' "$U/account/api/leave")
 expect "a browser's preflight gets no permission" "1 0" "$(echo "$PRE" | grep -c '^HTTP/1.1 401') $(echo "$PRE" | grep -ci access-control-allow)"

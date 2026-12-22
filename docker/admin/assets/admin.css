@@ -194,7 +194,7 @@ label small { font-weight: 400; color: var(--text-faint); }
   user-select: all; -webkit-user-select: all;
 }
 .kv .v.plain { font-family: var(--font-body); font-size: 14px; user-select: auto; -webkit-user-select: auto; color: var(--text-muted); }
-.user-head + .kv { margin-top: 16px; }
+.user-head + .kv, .user-head + .folders { margin-top: 16px; }
 @media (max-width: 620px) {
   .kv { grid-template-columns: 1fr auto; row-gap: 2px; }
   .kv .k { grid-column: 1 / -1; }

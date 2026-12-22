@@ -20,6 +20,12 @@ import (
 // /admin/../account/ is not the admin page.
 func byScript(w *web) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		// Whatever is left of the body is read before this program ends. A
+		// request refused without reading it left Apache holding the rest, and
+		// it cut the connection five seconds later, before the answer was
+		// complete.
+		body := r.Body
+		defer io.Copy(io.Discard, io.LimitReader(body, 1<<20))
 		script, info := os.Getenv("SCRIPT_NAME"), os.Getenv("PATH_INFO")
 		r.URL.Path = script + info
 		switch script {
