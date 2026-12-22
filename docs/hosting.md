@@ -435,6 +435,11 @@ move, leave, and change their own password. A new password stops every device
 until it is entered there. The page has the admin page's protections: a token
 bound to the user, a matching `Origin`, a strict Content-Security-Policy.
 
+If the user has vault folders, the forms ask which one a shared folder goes in. A
+Slate that syncs `Personal` sees nothing outside it, so a folder at the top of
+the user's vault would never show up there. The page also warns about one that
+is in none of them, as one shared from the admin page is at first.
+
 Inviting needs the names of the other users, so the page lists them to anyone
 signed in. `SLATE_ACCOUNT_USER_LIST=off` turns that into a field to type in. A
 wrong name is still refused as unknown, so somebody signed in can guess at names
@@ -629,6 +634,9 @@ otherwise):
 - [x] On `/account/` a user creates, invites, accepts, moves and leaves, and
       changes their password; a non-owner cannot invite, and a stranger cannot
       accept.
+- [x] With vault folders, `/account/` puts a shared folder in the one chosen,
+      warns about one outside them all, and offers nobody another user's (unit
+      test).
 - [x] The actions Slate calls are refused without their header or from another
       origin, and a preflight gets no permission.
 - [x] Concurrent changes all land, and one Apache refuses leaves no trace (unit

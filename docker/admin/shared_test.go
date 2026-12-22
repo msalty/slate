@@ -463,6 +463,63 @@ func TestAccountInviteAndAccept(t *testing.T) {
 	}
 }
 
+func TestAccountVaultFolders(t *testing.T) {
+	f := sharedFixture(t, "alice", "bob")
+	page := func(u string) string { h, _ := f.as(u); return get(h, "/account/").Body.String() }
+	if strings.Contains(page("alice"), `name="vault"`) {
+		t.Fatal("a vault is asked for with no vault folders")
+	}
+	for _, v := range []string{"Personal", "Work"} {
+		if _, err := f.admin.AddFolder("alice", v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := func(id, user string) string { return f.shared(t).find(id).member(user).Path }
+
+	if rec := f.act("alice", "create", url.Values{"folder": {"Family"}, "vault": {"Personal"}}); rec.Code != 303 || at("family", "alice") != "Personal/Shared/Family" {
+		t.Fatalf("create in a vault folder: %d %s", rec.Code, rec.Body)
+	}
+	if r := f.record(t, "alice", "Personal"); len(r.Folders) != 1 || r.Folders[0].Path != "Shared/Family" {
+		t.Errorf("Personal's record: %+v", r)
+	}
+	if b := page("alice"); strings.Contains(b, "none of your vault folders") || !strings.Contains(b, `<option value="Personal" selected>`) || !strings.Contains(b, `value="Shared/Family" aria-label`) {
+		t.Error("the page does not show it inside Personal")
+	}
+	for _, c := range []struct{ vault, path, want string }{
+		{"Work", "Family", "Work/Family"},
+		{"Personal", "/Personal/Family/", "Personal/Family"}, // typed as well as chosen
+		{".", "Shared/Family", "Shared/Family"},
+	} {
+		if rec := f.act("alice", "move", url.Values{"id": {"family"}, "vault": {c.vault}, "path": {c.path}}); rec.Code != 303 || at("family", "alice") != c.want {
+			t.Errorf("move to %q in %q: %d, at %s", c.path, c.vault, rec.Code, at("family", "alice"))
+		}
+	}
+	if b := page("alice"); !strings.Contains(b, "none of your vault folders") || !strings.Contains(b, `<option value="" selected disabled>`) {
+		t.Error("no warning for a folder outside every vault folder, or no choice asked for a new one")
+	}
+	if rec := f.act("alice", "move", url.Values{"id": {"family"}, "vault": {"Work"}, "path": {""}}); rec.Code != 400 {
+		t.Errorf("a move to nowhere: %d", rec.Code)
+	}
+	f.act("alice", "invite", url.Values{"id": {"family"}, "user": {"bob"}})
+	// Alice's vault folder is no vault folder of bob's.
+	if rec := f.act("bob", "accept", url.Values{"id": {"family"}, "vault": {"Personal"}, "path": {"Shared/Family"}}); rec.Code != 400 {
+		t.Errorf("accept into another user's vault folder: %d", rec.Code)
+	}
+	if strings.Contains(page("bob"), "Personal") {
+		t.Error("bob sees alice's vault folders")
+	}
+	// The only one is the one offered; between several nothing is guessed.
+	if _, err := f.admin.AddFolder("bob", "Notes"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(page("bob"), `<option value="Notes" selected>`) {
+		t.Error("bob's one vault folder is not chosen for them")
+	}
+	if rec := f.act("bob", "accept", url.Values{"id": {"family"}, "vault": {"Notes"}, "path": {"Shared/Family"}}); rec.Code != 303 || at("family", "bob") != "Notes/Shared/Family" {
+		t.Errorf("accept into a vault folder: %d", rec.Code)
+	}
+}
+
 func TestAccountRefusesForeignPosts(t *testing.T) {
 	f := sharedFixture(t, "alice", "bob")
 	h, tok := f.as("alice")

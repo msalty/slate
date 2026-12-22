@@ -144,6 +144,12 @@ vault. There they can:
 - leave it, or remove it for everyone if they own it;
 - change their own password. Every device then needs the new one.
 
+**With vault folders,** a shared folder has to be inside the one your Slate syncs
+(Settings → Sync, "Vault folder on the server"), or Slate doesn't see it. Choose
+it at `/account/` when you create or accept. A folder shared from the admin page
+starts outside them: open `/account/`, choose the vault and press **Move in my
+vault**.
+
 **In Slate** a shared folder is marked in the sidebar. *Leave shared folder…* in
 its menu leaves it, and *Rename…* moves it in your vault only.
 

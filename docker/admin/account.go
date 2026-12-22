@@ -202,12 +202,45 @@ type accountFolder struct {
 	Path string
 	Mine bool
 	Link string // where to send someone who is invited
+
+	In      string // the vault folder it is in, "" for none
+	Within  string // its path inside that
+	Outside bool   // the user has vault folders, and it is in none of them
+}
+
+// vaultFoldersOf lists the vault folders a user has now.
+func (w *web) vaultFoldersOf(user string) ([]string, error) {
+	all, err := readFolders(w.env.foldersFile())
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, f := range all {
+		if f.User == user && !f.Removed {
+			out = append(out, f.Name)
+		}
+	}
+	return out, nil
+}
+
+// placeIn is a path inside the vault folder chosen beside it on the form. The
+// folder's name typed in front of the path as well is not doubled.
+func placeIn(vault, path string) string {
+	if vault == "" || path == "" || within(path, vault) {
+		return path
+	}
+	return vault + "/" + path
 }
 
 type accountInvite struct{ ID, Name, Owner, Path string }
 
 func (w *web) accountPage(rw http.ResponseWriter, r *http.Request, me string, users []entry, tok string) {
 	s, err := readShared(w.env.sharedFile())
+	if err != nil {
+		w.fail(rw, err)
+		return
+	}
+	vaults, err := w.vaultFoldersOf(me)
 	if err != nil {
 		w.fail(rw, err)
 		return
@@ -223,7 +256,15 @@ func (w *web) accountPage(rw http.ResponseWriter, r *http.Request, me string, us
 			if w.hideUsers {
 				row.Others = nil
 			}
-			folders = append(folders, accountFolder{row, m.Path, f.Owner == me, w.davBase(r) + "/account/#invite-" + f.ID})
+			af := accountFolder{SharedRow: row, Path: m.Path, Mine: f.Owner == me,
+				Link: w.davBase(r) + "/account/#invite-" + f.ID, Within: m.Path}
+			for _, v := range vaults {
+				if within(m.Path, v) {
+					af.In, af.Within = v, strings.TrimPrefix(m.Path, v+"/")
+				}
+			}
+			af.Outside = len(vaults) > 0 && af.In == ""
+			folders = append(folders, af)
 		} else if f.invited(me) {
 			invites = append(invites, accountInvite{f.ID, f.Name, f.Owner, defaultSharedPath(f.Name)})
 		}
@@ -233,6 +274,7 @@ func (w *web) accountPage(rw http.ResponseWriter, r *http.Request, me string, us
 	})
 	w.page(rw, http.StatusOK, "account", map[string]any{
 		"Me": me, "Folders": folders, "Invites": invites, "Token": tok, "Listed": !w.hideUsers,
+		"Vaults": vaults,
 	})
 }
 
@@ -240,6 +282,17 @@ func (w *web) accountForm(rw http.ResponseWriter, r *http.Request, me, action st
 	id, user := r.PostFormValue("id"), strings.TrimSpace(r.PostFormValue("user"))
 	place := cleanPlace(r.PostFormValue("path"))
 	name := strings.TrimSpace(r.PostFormValue("folder"))
+	// "." is the form's "none": the path counts from the top of the user's vault.
+	if vault := r.PostFormValue("vault"); vault != "" && vault != "." {
+		if !w.admin.isVaultFolder(me, vault) {
+			w.refused(rw, refuse("You have no vault folder called %s.", vault))
+			return
+		}
+		if place == "" && action == "create" && validSharedName(name) == nil {
+			place = defaultSharedPath(name)
+		}
+		place = placeIn(vault, place)
+	}
 	// What only the owner may do.
 	switch action {
 	case "invite", "uninvite", "member-remove", "rename", "remove":

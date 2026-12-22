@@ -320,3 +320,11 @@ select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px
 .avatar svg { width: 20px; height: 20px; }
 .tools form { display: contents; }
 .card:target { border-color: var(--accent); }
+
+.outside { display: flex; gap: 8px; align-items: flex-start; margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--danger-soft); font-size: 13px; }
+.outside svg { flex: 0 0 auto; width: 18px; height: 18px; margin-top: 1px; color: var(--danger); }
+.form-row select { height: 41px; width: 100%; font-weight: 400; }
+@media (max-width: 560px) {
+  .add-folder:has(select[name="vault"]) { flex-wrap: wrap; }
+  .add-folder select[name="vault"], .add-folder select[name="vault"] + input { flex: 1 1 100%; max-width: none; }
+}
