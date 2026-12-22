@@ -266,8 +266,18 @@ expect "the CLI lists users" 1 "$(docker exec slate-it-main /opt/slate/slate-adm
 expect "the CLI refuses a bad name" 1 "$(docker exec slate-it-main /opt/slate/slate-admin user add 'Bad Name' >/dev/null 2>&1; echo $?)"
 
 echo "Logs and secrets"
+# Apache logs this failure without the request, so LogLevel does not cover it.
+expect "a COPY into a folder that does not exist gets 409" 409 "$(code -u "bob:$NEW" -X COPY -H "Destination: $U/dav/bob/Nowhere/copy.md" "$U/dav/bob/b.md")"
+mkdir -p "$WORK/info/vault" "$WORK/info/config"
+run slate-it-info 18391 -e SLATE_LOG_LEVEL=info -v "$WORK/info/vault:/vault" -v "$WORK/info/config:/config" || exit 1
+I=(-u "dave:$(docker exec slate-it-info /opt/slate/slate-admin user add dave | grep -o '[a-z0-9-]\{24\}$')")
+for _ in $(seq 50); do [ "$(code "${I[@]}" -X PUT --data-binary n http://127.0.0.1:18391/dav/dave/a.md)" = 201 ] && break; sleep 0.2; done
+expect "the same COPY with SLATE_LOG_LEVEL=info" 409 "$(code "${I[@]}" -X COPY -H 'Destination: http://127.0.0.1:18391/dav/dave/Nowhere/copy.md' http://127.0.0.1:18391/dav/dave/a.md)"
+sleep 0.5 # for docker to collect the line
+expect "shows the path in the logs" 1 "$(docker logs slate-it-info 2>&1 | grep -c 'AH10630.*/vault/dave/Nowhere/copy.md')"
+docker rm -f slate-it-info >/dev/null
 LOGS=$(docker logs slate-it-main 2>&1)
-if echo "$LOGS" | grep -q 'Note.md\|Moved.md\|Nested\|Two.md\|stolen'; then bad "the logs hold no WebDAV paths" "$(echo "$LOGS" | grep -m3 'Note.md\|Moved.md\|Nested\|Two.md\|stolen')"; else ok "the logs hold no WebDAV paths"; fi
+if echo "$LOGS" | grep -q 'Note.md\|Moved.md\|Nested\|Two.md\|stolen\|Nowhere'; then bad "the logs hold no WebDAV paths" "$(echo "$LOGS" | grep -m3 'Note.md\|Moved.md\|Nested\|Two.md\|stolen\|Nowhere')"; else ok "the logs hold no WebDAV paths"; fi
 expect "the healthcheck is not in the access log" 0 "$(echo "$LOGS" | grep -c '127.0.0.1 - ')"
 if echo "$LOGS" | grep -q 'admin-password-for-tests'; then bad "the logs hold no admin password" "they do"; else ok "the logs hold no admin password"; fi
 expect "Apache runs as uid 1000 only" "1000" "$(docker exec slate-it-main sh -c 'for p in /proc/[0-9]*; do [ "$(cat $p/comm)" = httpd ] && stat -c %u $p; done' | sort -u | xargs)"

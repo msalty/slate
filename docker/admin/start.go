@@ -16,7 +16,7 @@ import (
 // defaultLogLevel quietens the modules whose messages name a request's path,
 // which for WebDAV is a note's title. mpm_event is quietened for one warning,
 // "long lost child came home", which follows every reload the admin page
-// triggers and means nothing.
+// triggers and means nothing. httpdArgs covers the messages LogLevel misses.
 const defaultLogLevel = "warn dav:crit dav_fs:crit authz_core:crit auth_basic:crit mpm_event:error"
 
 // start is the container's entrypoint. It runs as root when the container
@@ -157,8 +157,23 @@ func start(env Env) error {
 		}
 	}
 
+	return syscall.Exec(env.HttpdBin, httpdArgs(env, os.Getenv("SLATE_LOG_LEVEL")), os.Environ())
+}
+
+// httpdArgs is the command line Apache runs with. LogLevel does not reach
+// every message: one that mod_dav_fs logs without a request (AH10629 and
+// AH10630, a COPY that cannot open a file, with its path) is held only to
+// Apache's startup level, which is warn unless -e sets it. No directive can,
+// and it lasts as long as the process, reloads included. So the default levels
+// come with -e crit. The reasons Apache gives for not starting still show:
+// they are logged at crit or above, or printed. A SLATE_LOG_LEVEL someone
+// chose is left alone, so that it hides nothing.
+func httpdArgs(env Env, logLevel string) []string {
 	argv := []string{"httpd", "-f", env.HttpdConf, "-DFOREGROUND"}
-	return syscall.Exec(env.HttpdBin, argv, os.Environ())
+	if logLevel == defaultLogLevel {
+		argv = append(argv, "-e", "crit")
+	}
+	return argv
 }
 
 // setApacheEnv checks SLATE_URL and sets the variable slate.conf reads. start

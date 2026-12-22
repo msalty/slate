@@ -279,6 +279,18 @@ func TestReadUsersRefusesGarbage(t *testing.T) {
 	}
 }
 
+// The default levels quieten what LogLevel cannot reach; a chosen level hides
+// nothing.
+func TestHttpdArgs(t *testing.T) {
+	env := Env{HttpdConf: "/slate.conf"}
+	if got := strings.Join(httpdArgs(env, defaultLogLevel), " "); got != "httpd -f /slate.conf -DFOREGROUND -e crit" {
+		t.Errorf("at the default level: %s", got)
+	}
+	if got := strings.Join(httpdArgs(env, "info"), " "); got != "httpd -f /slate.conf -DFOREGROUND" {
+		t.Errorf("at info: %s", got)
+	}
+}
+
 func TestPublicURL(t *testing.T) {
 	for in, want := range map[string]string{
 		"":                               "",
