@@ -144,6 +144,15 @@ func (a *Admin) AddFolder(user, name string) (kept bool, err error) {
 		if i >= 0 && !folders[i].Removed {
 			return refuse("%s already has a vault folder called %s.", user, name)
 		}
+		shared, err := readShared(a.env.sharedFile())
+		if err != nil {
+			return err
+		}
+		for _, m := range shared.mappingsOf(user) {
+			if strings.EqualFold(m.Path, name) {
+				return refuse("%s is a shared folder in %s's vault, so it cannot be a vault folder.", name, user)
+			}
+		}
 		// The folder first, so its block answers as soon as Apache has it.
 		switch err := os.Mkdir(a.env.folderOf(user, name), 0o755); {
 		case errors.Is(err, os.ErrExist):
@@ -160,7 +169,11 @@ func (a *Admin) AddFolder(user, name string) (kept bool, err error) {
 		} else {
 			next = append(next, folderEntry{User: user, Name: name})
 		}
-		return a.changeFolders(users, folders, next)
+		if err := a.changeFolders(users, folders, next); err != nil {
+			return err
+		}
+		a.writeRecords(shared, shared)
+		return nil
 	})
 	return kept, err
 }
@@ -187,6 +200,15 @@ func (a *Admin) RemoveFolder(user, name string) (archived string, err error) {
 		i := findFolder(folders, user, name)
 		if i < 0 || folders[i].Removed {
 			return refuse("%s has no vault folder called %s.", user, name)
+		}
+		shared, err := readShared(a.env.sharedFile())
+		if err != nil {
+			return err
+		}
+		for _, m := range shared.mappingsOf(user) {
+			if within(m.Path, name) {
+				return refuse("The shared folder %s is inside %s. Take %s out of it first, or have them move it somewhere else in their vault.", m.Path, name, user)
+			}
 		}
 		if _, err := os.Stat(a.env.folderOf(user, name)); err == nil {
 			if archived, err = a.archiveDir(a.env.folderOf(user, name), user+"."+name); err != nil {

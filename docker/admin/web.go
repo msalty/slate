@@ -20,20 +20,23 @@ import (
 // web is the admin page. Apache runs slate-admin over CGI for each request to
 // /admin, after checking the admin password; this checks again.
 type web struct {
-	env    Env
-	admin  *Admin
-	user   func(*http.Request) string // the signed-in user, from Apache
-	public string                     // SLATE_URL, if set, for showing users their address
-	now    func() time.Time
+	env       Env
+	admin     *Admin
+	user      func(*http.Request) string // the signed-in user, from Apache
+	public    string                     // SLATE_URL, if set, for showing users their address
+	now       func() time.Time
+	account   bool // serving /account/, a user's own page (account.go), not /admin/
+	hideUsers bool // SLATE_ACCOUNT_USER_LIST=off
 }
 
 func newWeb(env Env, admin *Admin) *web {
 	return &web{
-		env:    env,
-		admin:  admin,
-		user:   func(*http.Request) string { return os.Getenv("REMOTE_USER") },
-		public: publicOrEmpty(os.Getenv("SLATE_URL")),
-		now:    time.Now,
+		env:       env,
+		admin:     admin,
+		user:      func(*http.Request) string { return os.Getenv("REMOTE_USER") },
+		public:    publicOrEmpty(os.Getenv("SLATE_URL")),
+		now:       time.Now,
+		hideUsers: strings.EqualFold(strings.TrimSpace(os.Getenv("SLATE_ACCOUNT_USER_LIST")), "off"),
 	}
 }
 
@@ -45,13 +48,15 @@ func (w *web) adminEnabled() bool {
 // token is the value every form carries. A browser sends Basic auth
 // credentials on its own, so without it another site could post a change as a
 // signed-in admin. The secret is made at each container start.
-func (w *web) token() (string, error) {
+func (w *web) token() (string, error) { return w.tokenFor("slate-admin form v1") }
+
+func (w *web) tokenFor(what string) (string, error) {
 	secret, err := os.ReadFile(w.env.secretFile())
 	if err != nil || len(secret) < 32 {
 		return "", errors.New("the form secret is missing; restart the container")
 	}
 	m := hmac.New(sha256.New, secret)
-	m.Write([]byte("slate-admin form v1"))
+	m.Write([]byte(what))
 	return hex.EncodeToString(m.Sum(nil)), nil
 }
 
@@ -98,6 +103,10 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 				http.Redirect(rw, r, "/admin/", http.StatusMovedPermanently)
 				return
 			}
+			if err := w.admin.RepairShared(); err != nil {
+				w.fail(rw, err)
+				return
+			}
 			o, err := w.admin.Overview()
 			if err != nil {
 				w.fail(rw, err)
@@ -129,6 +138,8 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 				return
 			}
 			w.page(rw, http.StatusOK, "confirm-folder", map[string]any{"Name": name, "Folder": folder, "Token": tok})
+		case "/admin/shared/remove":
+			w.confirmShared(rw, r, tok)
 		default:
 			http.NotFound(rw, r)
 		}
@@ -142,6 +153,10 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 
 	if !sameOrigin(r) || !hmac.Equal([]byte(r.PostFormValue("token")), []byte(tok)) {
 		http.Error(rw, "This form did not come from this admin page. Reload the page and try again.", http.StatusForbidden)
+		return
+	}
+	if strings.HasPrefix(path, "/admin/shared/") {
+		w.adminShared(rw, r, strings.TrimPrefix(path, "/admin/shared/"))
 		return
 	}
 	name := strings.TrimSpace(r.PostFormValue("name"))
@@ -265,6 +280,7 @@ func (w *web) page(rw http.ResponseWriter, status int, name string, data map[str
 		data = map[string]any{}
 	}
 	data["Now"] = w.now()
+	data["Account"] = w.account
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.WriteHeader(status)
 	if err := pages.ExecuteTemplate(rw, name, data); err != nil {
@@ -323,6 +339,7 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"bytes":   humanBytes,
 	"ago":     ago,
 	"utc":     func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
+	"day":     func(t time.Time) string { return t.UTC().Format("2 Jan 2006") },
 	"count":   plural,
 	"initial": func(name string) string { return strings.ToUpper(name[:1]) },
 	"setup":   setupLink,

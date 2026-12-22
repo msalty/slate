@@ -159,6 +159,10 @@ func start(env Env) error {
 		}
 	}
 
+	if err := newAdmin(env, false).RepairShared(); err != nil {
+		return err
+	}
+
 	return syscall.Exec(env.HttpdBin, httpdArgs(env, os.Getenv("SLATE_LOG_LEVEL")), os.Environ())
 }
 

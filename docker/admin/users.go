@@ -302,6 +302,10 @@ func (a *Admin) RemoveUser(name string) (archived string, err error) {
 		if i < 0 && !hasFolder {
 			return refuse("There is no user or folder called %s.", name)
 		}
+		// Out of every shared folder first, while their vault is where it was.
+		if err := a.dropFromShared(users, name); err != nil {
+			return err
+		}
 		if hasFolder {
 			if archived, err = a.archiveDir(a.env.vaultOf(name), name); err != nil {
 				return err

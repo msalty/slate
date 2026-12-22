@@ -22,6 +22,7 @@
 import { signal } from '@preact/signals'
 import { moveNoteToFolder } from '../core/folders'
 import { basename, dirname, titleFromPath } from '../core/util'
+import { confirmMove } from './sharedUi'
 import { activePath, notify } from './state'
 
 /** Our own type, so a file dragged in from the desktop is never mistaken for one. */
@@ -90,6 +91,7 @@ export function folderDropProps(folder: string, onDropped?: (dest: string) => vo
       draggingNote.value = null
       if (!path || dirname(path) === folder) return
       e.preventDefault()
+      if (!confirmMove(path, folder)) return
       const dest = await moveNoteToFolder(path, folder)
       if (dest === path) return
       // The note that moved is the one you are looking at, often enough that

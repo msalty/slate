@@ -194,7 +194,7 @@ label small { font-weight: 400; color: var(--text-faint); }
   user-select: all; -webkit-user-select: all;
 }
 .kv .v.plain { font-family: var(--font-body); font-size: 14px; user-select: auto; -webkit-user-select: auto; color: var(--text-muted); }
-.user-head + .kv { margin-top: 16px; }
+.user-head + .kv, .user-head + .folders { margin-top: 16px; }
 @media (max-width: 620px) {
   .kv { grid-template-columns: 1fr auto; row-gap: 2px; }
   .kv .k { grid-column: 1 / -1; }
@@ -305,3 +305,18 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
 progress.low::-webkit-progress-value { background: var(--danger); }
 progress.low::-moz-progress-bar { background: var(--danger); }
 .callout.top { margin: 0 0 24px; }
+
+/* Shared folders: ticking members, choosing one from a list. */
+select {
+  font: inherit; font-size: 14px; padding: 6px 10px; min-width: 160px;
+  border-radius: var(--radius); border: 1px solid var(--border-strong);
+  background: var(--surface); color: var(--text);
+}
+select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+.ticks { border: 0; margin: 14px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.ticks legend { padding: 0; margin-bottom: 6px; }
+.tick { flex-direction: row; align-items: center; gap: 7px; font-size: 14px; font-weight: 500; color: var(--text); }
+.tick input { width: auto; accent-color: var(--accent); }
+.avatar svg { width: 20px; height: 20px; }
+.tools form { display: contents; }
+.card:target { border-color: var(--accent); }

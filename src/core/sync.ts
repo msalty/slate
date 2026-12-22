@@ -62,6 +62,11 @@ export function sync(): Promise<void> {
   return cloud.run()
 }
 
+/** Run something with no sync going on, in any window of this vault. See `SyncEngine.exclusive`. */
+export function exclusive<T>(fn: (syncNow: () => Promise<void>) => Promise<T>): Promise<T> {
+  return cloud.exclusive(fn)
+}
+
 /* ---------------------------------------------------------------- scheduling */
 
 let timer: ReturnType<typeof setInterval> | undefined

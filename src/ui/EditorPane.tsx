@@ -57,6 +57,7 @@ import {
   noteNavigation,
   readingMode,
 } from './state'
+import { confirmDelete } from './sharedUi'
 import {
   bringBack,
   canFocusPopout,
@@ -1112,6 +1113,7 @@ export function EditorPane() {
                     danger: true,
                     separated: true,
                     onSelect: async () => {
+                      if (!confirmDelete(path, entry.title)) return
                       saveRef.current.flush()
                       await deleteNote(path)
                       activePath.value = undefined
@@ -1154,7 +1156,7 @@ export function EditorPane() {
                 <button
                   class="icon-btn"
                   onClick={async () => {
-                    if (!confirm(`Move "${entry.title}" to Deleted?`)) return
+                    if (!confirmDelete(path, entry.title, true)) return
                     saveRef.current.flush()
                     await deleteNote(path)
                     activePath.value = undefined

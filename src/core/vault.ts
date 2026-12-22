@@ -18,9 +18,11 @@
 
 import { signal, computed } from '@preact/signals'
 import { isIgnoredPath } from './ignore'
+import { cannotEncryptIn, isWithin, sharedHolding } from './shared'
 import { LEGACY_BACKSTAGE, isLegacyBackstage, legacyFor } from './legacy'
 import {
   BACKSTAGE,
+  SHARED_RECORD,
   TRASH,
   type NoteIndexEntry,
   type SyncMeta,
@@ -176,7 +178,7 @@ let folderPendingFiles = 0
  * found its way into the vault is never going anywhere, and counting it would
  * leave "1 pending" in the status bar for good.
  */
-const counted = (path: string) => !isIgnoredPath(path)
+const counted = (path: string) => !isIgnoredPath(path) && path !== SHARED_RECORD
 
 function setFile(path: string, f: VaultFile): void {
   mustHold(path)
@@ -1754,6 +1756,8 @@ export async function setNoteEncrypted(
   on: boolean,
   opts: { dropPlainVersions?: boolean } = {},
 ): Promise<boolean> {
+  const shared = on ? sharedHolding(path) : undefined
+  if (shared) throw new Error(cannotEncryptIn(shared))
   const changed = await withPathLock(path, async () => {
     const f = files.get(path)
     if (!f || f.deleted || f.kind !== 'note') return false
@@ -2130,7 +2134,11 @@ export async function renameNote(path: string, newTitle: string): Promise<string
  * old name, on this device and every other. Moved with its text untouched, the
  * tombstone matches that save and it does nothing.
  */
-export async function relocate(moves: ReadonlyMap<string, string>): Promise<void> {
+export async function relocate(
+  moves: ReadonlyMap<string, string>,
+  /** For a move the server has already made: see `moveHeld`. `rewrite` says whose references may be rewritten. */
+  opts: { onServer?: boolean; rewrite?: (path: string) => boolean } = {},
+): Promise<void> {
   if (!moves.size) return
   checkMoves(moves)
   await openSealedNotes()
@@ -2142,17 +2150,36 @@ export async function relocate(moves: ReadonlyMap<string, string>): Promise<void
     try {
       // Deepest first, so a parent's move cannot take a child's source out from under it.
       for (const [from, to] of [...moves].sort((a, b) => b[0].length - a[0].length)) {
-        await movePath(from, to)
+        await movePath(from, to, opts.onServer)
         made.push([from, to])
       }
     } catch (e) {
-      for (const [from, to] of made.reverse()) await movePath(to, from).catch(() => undefined)
+      for (const [from, to] of made.reverse()) await movePath(to, from, opts.onServer).catch(() => undefined)
       throw e
     }
   } finally {
     for (const to of landing) reservedPaths.delete(to)
   }
-  await writePlanned(plan, () => true, (path) => moves.get(path) ?? path)
+  await writePlanned(plan, opts.rewrite ?? (() => true), (path) => moves.get(path) ?? path)
+}
+
+/** Folders nothing may be deleted or moved out of just now, and why: see core/sharedactions.ts. */
+const frozen = new Map<string, string>()
+
+export function freezeFolder(dir: string, why: string): () => void {
+  frozen.set(dir, why)
+  return () => void frozen.delete(dir)
+}
+
+/** Why this file cannot be deleted or moved just now, if it can't. */
+export function frozenReason(path: string): string | undefined {
+  for (const [dir, why] of frozen) if (isWithin(path, dir)) return why
+  return undefined
+}
+
+function refuseFrozen(path: string): void {
+  const why = frozenReason(path)
+  if (why) throw new Error(why)
 }
 
 /**
@@ -2253,14 +2280,15 @@ function carryId(from: string, to: string): void {
 }
 
 /** Move a file to a new path, preserving history and sync bookkeeping. */
-export async function movePath(from: string, to: string): Promise<void> {
+export async function movePath(from: string, to: string, onServer = false): Promise<void> {
   if (from === to) return
+  if (!onServer) refuseFrozen(from)
   /*
    * Both paths locked, in one order, and the source read under them: read
    * before, a save still being made to it finished after the copy was taken,
    * so the note arrived without it and the edited source was then deleted.
    */
-  const moved = await withPathLocks([from, to].sort(), () => moveHeld(from, to))
+  const moved = await withPathLocks([from, to].sort(), () => moveHeld(from, to, onServer))
   if (!moved) return
   indexMap.delete(from)
   dropFromSearchIndex(from)
@@ -2270,7 +2298,13 @@ export async function movePath(from: string, to: string): Promise<void> {
   for (const fn of moveListeners) await fn(from, to)
 }
 
-async function moveHeld(from: string, to: string): Promise<boolean> {
+/**
+ * `onServer`: the server has made this move already, so the file is not owed to
+ * it at the new path and its going from the old one is not a delete to send. The
+ * mark left at the old path says so: no record of what the server held there,
+ * so a file found there is somebody's new one and is pulled, never removed.
+ */
+async function moveHeld(from: string, to: string, onServer: boolean): Promise<boolean> {
   const f = files.get(from)
   if (!f) return false
   /*
@@ -2288,13 +2322,15 @@ async function moveHeld(from: string, to: string): Promise<boolean> {
   // path gets a tombstone and the new one is owed to both — starting from the
   // record of whatever was last at that path, if anything was.
   const now = Date.now()
-  const moved: VaultFile = {
-    ...f,
-    path: to,
-    mtime: now,
-    dirty: true,
-    ...inheritedSync(to),
-  }
+  const moved: VaultFile = onServer
+    ? { ...f, path: to, folder: inheritedSync(to).folder }
+    : {
+        ...f,
+        path: to,
+        mtime: now,
+        dirty: true,
+        ...inheritedSync(to),
+      }
   /*
    * Everything durable first, and only then believed — see `writeFile`. The
    * destination was once adopted before it was written, so a write that failed
@@ -2302,7 +2338,7 @@ async function moveHeld(from: string, to: string): Promise<boolean> {
    * Should a later step fail, what was written is put back as it was.
    */
   const was = files.get(to)
-  const gone = tombstoneOf(f)
+  const gone = onServer ? { ...tombstoneOf(f), dirty: false, sync: {} } : tombstoneOf(f)
   await putFile(moved)
   // Told before the source's tombstone is, so another window moves the note's
   // identity to the new path rather than dropping it with the old one.
@@ -2863,6 +2899,7 @@ export async function emptyTrash(): Promise<number> {
  * remote has dropped it too, which is what stops a delete from bouncing back.
  */
 export async function tombstone(path: string): Promise<void> {
+  refuseFrozen(path)
   const done = await withPathLock(path, () => tombstoneHeld(path))
   if (!done) return
   indexMap.delete(path)
@@ -2888,6 +2925,7 @@ export async function tombstone(path: string): Promise<void> {
  * went.
  */
 export async function discardUntouched(path: string, hash: string): Promise<boolean> {
+  if (frozenReason(path)) return false
   // Its name goes back to whatever else may carry it, as it would on a delete.
   const plan = planChange({ departures: [path] })
   const done = await withPathLock(path, async () => {

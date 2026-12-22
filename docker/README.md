@@ -27,13 +27,14 @@ Settings → Sync → WebDAV: `https://<your address>/dav/<name>/`.
 | `SLATE_URL` | Optional. The public HTTPS address, e.g. `https://notes.example.com`, shown to new users on the admin page. Without it the page shows the address it was opened at |
 | `ADMIN_PASSWORD_FILE` | A file, usually a Docker secret, holding the admin password |
 | `ADMIN_PASSWORD` | The admin password itself, for hosts without secrets. With neither, the admin page is off |
+| `SLATE_ACCOUNT_USER_LIST` | `off` keeps the other users' names off `/account/`, so inviting somebody means typing their name |
 | `PUID`, `PGID` | Who the files belong to, default `1000`. Must match Slate Bridge's when it runs too |
 | `SLATE_LOG_LEVEL` | Apache's `LogLevel`. Leave unset; `info` shows more while diagnosing, such as why a file answers 403, including paths |
 
 | Volume | Holds |
 | --- | --- |
-| `/vault` | One folder per user, and `.deleted/` for removed users' vaults |
-| `/config` | `users.htpasswd`, the users' password hashes. Back it up with the vaults |
+| `/vault` | One folder per user, `.spaces/` for the files in shared folders, and `.deleted/` for what was removed |
+| `/config` | `users.htpasswd`, the users' password hashes, and the lists of vault folders and shared folders. Back it up with the vaults |
 
 The container starts as root only long enough to hand those two folders to
 `PUID`/`PGID`, then runs Apache as that user. It can also be started as that
@@ -102,8 +103,65 @@ docker exec slate /opt/slate/slate-admin folder remove alice Work
 docker exec slate /opt/slate/slate-admin version
 ```
 
+```bash
+docker exec slate /opt/slate/slate-admin shared list
+```
+
+```bash
+docker exec slate /opt/slate/slate-admin shared add Family alice bob
+```
+
+```bash
+docker exec slate /opt/slate/slate-admin shared member-add family carol
+```
+
+```bash
+docker exec slate /opt/slate/slate-admin shared member-remove family carol
+```
+
+```bash
+docker exec slate /opt/slate/slate-admin shared remove family
+```
+
 Add `--password-stdin` to `add` or `reset` to give a password rather than
 generate one. Every change takes effect at once, with no restart.
+
+## Shared folders
+
+A shared folder is one folder that appears inside several users' vaults, by
+default at `Shared/<name>`. Everyone in it can read and write.
+
+**From the admin page,** under *Shared folders*: name it, tick the members and
+create it. It is in their vaults at the next sync. The first member owns it.
+Each folder's card adds and removes members and changes the owner.
+
+**From `/account/`,** each user signs in with the name and password of their
+vault. There they can:
+
+- make a shared folder, and invite others to it;
+- accept an invitation, and choose where the folder goes in their vault;
+- move it in their own vault, which changes nobody else's;
+- leave it, or remove it for everyone if they own it;
+- change their own password. Every device then needs the new one.
+
+**In Slate** a shared folder is marked in the sidebar. *Leave shared folder…* in
+its menu leaves it, and *Rename…* moves it in your vault only.
+
+When the last member leaves, or it is removed, its files move to
+`/vault/.deleted/space.<id>-<date>/`. Nothing is erased.
+
+Tell your users:
+
+- **Leave a shared folder in Slate or at `/account/`. Never delete it in Finder**
+  or another WebDAV app: those delete the files inside one by one, for everyone.
+- Deleting a note in it deletes it for everyone. Only the person who deleted it
+  finds it in Deleted.
+- Keep Slate up to date on every device. A version from before shared folders
+  deletes them note by note too.
+- Leaving doesn't put the notes in Deleted. Copy out what you want to keep.
+- Someone who leaves or is removed keeps whatever their devices already hold.
+
+The other limits are in [`docs/hosting.md`](../docs/hosting.md#limits).
 
 ## Behind a reverse proxy
 
@@ -137,7 +195,8 @@ For the proxy host:
   ```
 
   The admin password still applies; this keeps the page that can add users
-  off the internet.
+  off the internet. Leave `/account/` open: people reach it from wherever they
+  sync.
 
 ## Umbrel
 

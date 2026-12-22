@@ -1,0 +1,412 @@
+package main
+
+import (
+	"crypto/hmac"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"sort"
+	"strings"
+)
+
+// byScript sends a request to the page Apache ran this program for. Apache
+// has checked the password for that address and no other, so the choice is made
+// on what Apache matched (SCRIPT_NAME and PATH_INFO), never on the address as
+// the client wrote it: a vault user may be called "admin", and
+// /admin/../account/ is not the admin page.
+func byScript(w *web) http.Handler {
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		// Whatever is left of the body is read before this program ends. A
+		// request refused without reading it left Apache holding the rest, and
+		// it cut the connection five seconds later, before the answer was
+		// complete.
+		body := r.Body
+		defer io.Copy(io.Discard, io.LimitReader(body, 1<<20))
+		script, info := os.Getenv("SCRIPT_NAME"), os.Getenv("PATH_INFO")
+		r.URL.Path = script + info
+		switch script {
+		case "/admin":
+			w.ServeHTTP(rw, r)
+		case "/account":
+			w.serveAccount(rw, r)
+		default:
+			http.NotFound(rw, r)
+		}
+	})
+}
+
+// Slate and the page may read a request of this size and no more.
+const maxBody = 64 << 10
+
+/* ------------------------------------------------ shared folders, for admins */
+
+func seeOther(rw http.ResponseWriter, r *http.Request, where string) {
+	http.Redirect(rw, r, where, http.StatusSeeOther)
+}
+
+func (w *web) confirmShared(rw http.ResponseWriter, r *http.Request, tok string) {
+	rows, err := w.admin.SharedList()
+	if err != nil {
+		w.fail(rw, err)
+		return
+	}
+	for _, s := range rows {
+		if s.ID == r.URL.Query().Get("id") {
+			w.page(rw, http.StatusOK, "confirm-shared", map[string]any{"F": s, "Token": tok})
+			return
+		}
+	}
+	w.refused(rw, unknownShared())
+}
+
+func (w *web) adminShared(rw http.ResponseWriter, r *http.Request, action string) {
+	id, user := r.PostFormValue("id"), strings.TrimSpace(r.PostFormValue("user"))
+	var err error
+	switch action {
+	case "create":
+		id, err = w.admin.CreateShared(strings.TrimSpace(r.PostFormValue("folder")), "", r.PostForm["member"])
+	case "member-add":
+		err = w.admin.JoinShared(id, user, "")
+	case "member-remove":
+		err = w.admin.LeaveShared(id, user)
+	case "owner":
+		err = w.admin.SetSharedOwner(id, user)
+	case "remove":
+		if err = w.confirmed(r, id); err != nil {
+			break
+		}
+		var archived string
+		if archived, err = w.admin.RemoveShared(id); err == nil {
+			w.page(rw, http.StatusOK, "removed-shared", map[string]any{"Name": r.PostFormValue("confirm"), "Archived": archived})
+			return
+		}
+	default:
+		http.NotFound(rw, r)
+		return
+	}
+	if err != nil {
+		w.refused(rw, err)
+		return
+	}
+	seeOther(rw, r, "/admin/#shared-"+id)
+}
+
+// confirmed: the shared folder's name was typed.
+func (w *web) confirmed(r *http.Request, id string) error {
+	s, err := readShared(w.env.sharedFile())
+	if err != nil {
+		return err
+	}
+	f := s.find(id)
+	if f == nil {
+		return unknownShared()
+	}
+	if r.PostFormValue("confirm") != f.Name {
+		return refuse("To remove %s, type its name exactly.", f.Name)
+	}
+	return nil
+}
+
+/* ----------------------------------------------------------- a user's page */
+
+// serveAccount is /account/: what a user does for themselves, signed in with
+// the password of their own vault. Apache has checked it, and passes the name.
+// Everything below acts as that user, and on nobody else's behalf.
+func (w *web) serveAccount(rw http.ResponseWriter, r *http.Request) {
+	w.account = true
+	rw.Header().Set("Cache-Control", "no-store")
+	r.Body = http.MaxBytesReader(rw, r.Body, maxBody)
+	me := w.user(r)
+	users, err := readUsers(w.env.usersFile())
+	if err != nil {
+		w.fail(rw, err)
+		return
+	}
+	if validName(me) != nil || find(users, me) < 0 {
+		http.Error(rw, "Forbidden", http.StatusForbidden)
+		return
+	}
+	path := strings.TrimSuffix(r.URL.Path, "/")
+	switch {
+	case strings.HasPrefix(path, "/account/dav-leave/"):
+		w.davLeave(rw, r, me, strings.TrimPrefix(path, "/account/dav-leave/"))
+		return
+	case strings.HasPrefix(path, "/account/api/"):
+		w.accountAPI(rw, r, me, path)
+		return
+	}
+	tok, err := w.tokenFor("slate account form v1 " + me)
+	if err != nil {
+		w.fail(rw, err)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+		switch path {
+		case "/account/account.css":
+			asset(rw, "text/css; charset=utf-8", adminCSS)
+		case "/account/account.js":
+			asset(rw, "text/javascript; charset=utf-8", adminJS)
+		case "/account":
+			if !strings.HasSuffix(r.URL.Path, "/") {
+				http.Redirect(rw, r, "/account/", http.StatusMovedPermanently)
+				return
+			}
+			w.accountPage(rw, r, me, users, tok)
+		case "/account/remove", "/account/leave":
+			f, err := w.mine(me, r.URL.Query().Get("id"), path == "/account/remove")
+			if err != nil {
+				w.refused(rw, err)
+				return
+			}
+			w.page(rw, http.StatusOK, "account-"+strings.TrimPrefix(path, "/account/"), map[string]any{
+				"F": w.admin.sharedRow(f, nil), "Me": me, "Path": f.member(me).Path, "Token": tok})
+		default:
+			http.NotFound(rw, r)
+		}
+	case http.MethodPost:
+		if !sameOrigin(r) || !hmac.Equal([]byte(r.PostFormValue("token")), []byte(tok)) {
+			http.Error(rw, "This form did not come from this page. Reload the page and try again.", http.StatusForbidden)
+			return
+		}
+		w.accountForm(rw, r, me, strings.TrimPrefix(path, "/account/"))
+	default:
+		rw.Header().Set("Allow", "GET, HEAD, POST")
+		http.Error(rw, "Method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+// mine gives a shared folder this user is in, or owns. To anyone else it does
+// not exist.
+func (w *web) mine(me, id string, own bool) (*sharedFolder, error) {
+	s, err := readShared(w.env.sharedFile())
+	if err != nil {
+		return nil, err
+	}
+	f := s.find(id)
+	if f == nil || f.member(me) == nil {
+		return nil, unknownShared()
+	}
+	if own && f.Owner != me {
+		return nil, refuse("Only %s, who owns %s, can do that.", f.Owner, f.Name)
+	}
+	return f, nil
+}
+
+type accountFolder struct {
+	SharedRow
+	Path string
+	Mine bool
+	Link string // where to send someone who is invited
+}
+
+type accountInvite struct{ ID, Name, Owner, Path string }
+
+func (w *web) accountPage(rw http.ResponseWriter, r *http.Request, me string, users []entry, tok string) {
+	s, err := readShared(w.env.sharedFile())
+	if err != nil {
+		w.fail(rw, err)
+		return
+	}
+	var folders []accountFolder
+	var invites []accountInvite
+	for _, f := range s.Folders {
+		if f.Removed != nil {
+			continue
+		}
+		if m := f.member(me); m != nil {
+			row := w.admin.sharedRow(f, users)
+			if w.hideUsers {
+				row.Others = nil
+			}
+			folders = append(folders, accountFolder{row, m.Path, f.Owner == me, w.davBase(r) + "/account/#invite-" + f.ID})
+		} else if f.invited(me) {
+			invites = append(invites, accountInvite{f.ID, f.Name, f.Owner, defaultSharedPath(f.Name)})
+		}
+	}
+	sort.SliceStable(folders, func(i, j int) bool {
+		return strings.ToLower(folders[i].Name) < strings.ToLower(folders[j].Name)
+	})
+	w.page(rw, http.StatusOK, "account", map[string]any{
+		"Me": me, "Folders": folders, "Invites": invites, "Token": tok, "Listed": !w.hideUsers,
+	})
+}
+
+func (w *web) accountForm(rw http.ResponseWriter, r *http.Request, me, action string) {
+	id, user := r.PostFormValue("id"), strings.TrimSpace(r.PostFormValue("user"))
+	place := cleanPlace(r.PostFormValue("path"))
+	name := strings.TrimSpace(r.PostFormValue("folder"))
+	// What only the owner may do.
+	switch action {
+	case "invite", "uninvite", "member-remove", "rename", "remove":
+		if _, err := w.mine(me, id, true); err != nil {
+			w.refused(rw, err)
+			return
+		}
+	}
+	var err error
+	where := "/account/#shared-" + url.PathEscape(id)
+	switch action {
+	case "create":
+		if id, err = w.admin.CreateShared(name, place, []string{me}); err == nil {
+			where = "/account/#shared-" + id
+		}
+	case "invite":
+		err = w.admin.InviteShared(id, user)
+	case "uninvite":
+		err = w.admin.CancelInvite(id, user)
+	case "member-remove":
+		err = w.admin.LeaveShared(id, user)
+	case "rename":
+		err = w.admin.RenameShared(id, name)
+	case "remove":
+		if err = w.confirmed(r, id); err == nil {
+			_, err = w.admin.RemoveShared(id)
+			where = "/account/"
+		}
+	case "leave":
+		err = w.admin.LeaveShared(id, me)
+		where = "/account/"
+	case "move":
+		if err = validSharedPath(place); err == nil {
+			err = w.admin.MoveShared(id, me, place)
+		}
+	case "accept":
+		err = w.admin.AcceptInvite(id, me, place)
+	case "decline":
+		err = w.admin.CancelInvite(id, me)
+		where = "/account/"
+	case "password":
+		if r.PostFormValue("password") == "" {
+			err = refuse("Type the new password.")
+		} else if r.PostFormValue("password") != r.PostFormValue("again") {
+			err = refuse("The two passwords are not the same.")
+		} else if _, err = w.admin.ResetPassword(me, r.PostFormValue("password")); err == nil {
+			w.page(rw, http.StatusOK, "account-password", map[string]any{"Me": me})
+			return
+		}
+	default:
+		http.NotFound(rw, r)
+		return
+	}
+	if err != nil {
+		w.refused(rw, err)
+		return
+	}
+	seeOther(rw, r, where)
+}
+
+// cleanPlace takes the slashes and spaces people put around a path.
+func cleanPlace(p string) string { return strings.Trim(strings.TrimSpace(p), "/") }
+
+// davLeave answers a WebDAV DELETE of the shared folder itself, sent here by
+// the rewrite in users.conf as <member>/<id>. Deleting it means leaving it.
+func (w *web) davLeave(rw http.ResponseWriter, r *http.Request, me, rest string) {
+	owner, id, _ := strings.Cut(rest, "/")
+	// The rewrite comes before the check that this is the user's own address,
+	// so it is made here as well as by the block for it in users.conf.
+	if owner != me {
+		http.Error(rw, "Forbidden", http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodDelete {
+		rw.Header().Set("Allow", "DELETE")
+		http.Error(rw, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	err := w.admin.LeaveShared(id, me)
+	var ue userError
+	switch {
+	case errors.As(err, &ue): // left already
+		http.Error(rw, "Forbidden", http.StatusForbidden)
+	case err != nil:
+		log.Printf("slate-admin: %v", err)
+		http.Error(rw, "Something went wrong on the server.", http.StatusInternalServerError)
+	default:
+		rw.WriteHeader(http.StatusNoContent)
+	}
+}
+
+/* ------------------------------------------------------ the actions for Slate */
+
+// actionHeader must be on every request to /account/api/, with any value. It
+// stands in for the form token. A page on another site can make a browser post
+// a form here with the user's saved Basic auth, but it cannot add a header of
+// its own without the browser first asking this server for permission (a CORS
+// preflight), which nothing here ever gives. The Origin check is the second
+// lock on the same door. A token would add nothing to that, and Slate, which
+// has the password and no page to read one from, would have to fetch it first.
+const actionHeader = "X-Slate-Action"
+
+type actionRequest struct {
+	ID   string `json:"id"`
+	Root string `json:"root"` // the record's root: the folder of the vault that Slate syncs
+	Path string `json:"path"` // for a move, where to, counted from root
+}
+
+func answer(rw http.ResponseWriter, status int, v any) {
+	rw.Header().Set("Content-Type", "application/json")
+	rw.Header().Set("X-Content-Type-Options", "nosniff")
+	rw.WriteHeader(status)
+	_ = json.NewEncoder(rw).Encode(v)
+}
+
+func (w *web) accountAPI(rw http.ResponseWriter, r *http.Request, me, path string) {
+	deny := func(status int, code, message string) {
+		answer(rw, status, map[string]string{"error": code, "message": message})
+	}
+	if path != leaveAction && path != moveAction {
+		deny(http.StatusNotFound, "not-found", "There is no such action.")
+		return
+	}
+	if r.Method != http.MethodPost {
+		rw.Header().Set("Allow", "POST")
+		deny(http.StatusMethodNotAllowed, "method", "This action is a POST.")
+		return
+	}
+	if r.Header.Get(actionHeader) == "" || !sameOrigin(r) {
+		deny(http.StatusForbidden, "forbidden", "This request did not come from Slate at this address.")
+		return
+	}
+	var q actionRequest
+	raw, err := io.ReadAll(r.Body)
+	if err == nil {
+		err = json.Unmarshal(raw, &q)
+	}
+	if err != nil {
+		deny(http.StatusBadRequest, "invalid", "The request could not be read.")
+		return
+	}
+	if path == leaveAction {
+		err = w.admin.LeaveShared(q.ID, me)
+	} else {
+		to := cleanPlace(q.Path)
+		if q.Root != "" && to != "" {
+			to = q.Root + "/" + to
+		}
+		if err = validSharedPath(to); err == nil {
+			err = w.admin.MoveShared(q.ID, me, to)
+		}
+	}
+	var ce codedError
+	var ue userError
+	switch {
+	case err == nil:
+		answer(rw, http.StatusOK, map[string]bool{"ok": true})
+	case errors.As(err, &ce):
+		status := map[string]int{"clash": http.StatusConflict, "unknown": http.StatusNotFound}[ce.code]
+		if status == 0 {
+			status = http.StatusBadRequest
+		}
+		deny(status, ce.code, ce.Error())
+	case errors.As(err, &ue):
+		deny(http.StatusBadRequest, "refused", ue.msg)
+	default:
+		log.Printf("slate-admin: %v", err)
+		deny(http.StatusInternalServerError, "failed", "Something went wrong on the server. The container's log has the details.")
+	}
+}

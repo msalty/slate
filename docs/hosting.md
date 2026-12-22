@@ -85,14 +85,16 @@ docker/
   slate.conf         Apache's whole config
   admin/             Go source of slate-admin: the container's entrypoint,
                      the admin page, a CLI and the healthcheck
-  test/integration.sh  starts real containers and runs the checks below
+  test/integration.sh  starts real containers and runs the checks below,
+                     with test/shared.sh for shared folders
   compose.yaml       example
   README.md          running it
 .github/workflows/docker.yml   tests on pull requests, publishes on release tags
 ```
 
 1. `docker/` never requires a change in `src/`. If Slate ever needs something
-   new from its server, the change goes in `slate.conf`, with a note here.
+   new from its server, the change goes in `slate.conf`, with a note here. What
+   Slate knows about shared folders does nothing on a host without them.
 2. The image ships `dist/` as tracked in the repo, the same build every other
    host gets. It does not run its own `npm run build`.
 3. Slate keeps working on every other host (any WebDAV server, Google Drive, a
@@ -113,6 +115,8 @@ port on Umbrel).
 | `/` | `dist/`, static, as on any host | None: the app holds no data until it connects |
 | `/dav/` | Nothing. 403 for everyone, so no listing shows user names | None |
 | `/dav/<name>/` | `/vault/<name>` over WebDAV | Basic auth as `<name>` |
+| `/dav/<name>/<path>/` | `/vault/.spaces/<id>`, where that user has a shared folder | Basic auth as `<name>`, a member |
+| `/account/` | Each user's own page: shared folders and their password (`slate-admin`) | Basic auth as that user |
 | `/admin/` | The admin page (`slate-admin`, over CGI) | Basic auth as `admin` |
 
 **Starting.** `slate-admin start` is the entrypoint. As root, it hands the top
@@ -254,13 +258,14 @@ password file, create correctly owned folders and reload Apache without root.
 - **Changes cannot interleave.** Every change holds a lock, and the password
   file is replaced in one rename, so Apache never reads half of it.
 - **The same binary is a CLI:** `docker exec slate /opt/slate/slate-admin user
-  add|reset|remove|list`, `folder add|remove|list` and `version`. Run as root
+  add|reset|remove|list`, `folder add|remove|list`, `shared
+  add|remove|list|member-add|member-remove` and `version`. Run as root
   by `docker exec`, it changes to `PUID`/`PGID` first.
 - **The version** is set at build time: CI passes the release's version as the
   `SLATE_VERSION` build argument, and a local build says `dev`.
 
 Not in version one: renaming a user (it changes their URL, so every device has
-to reconnect), users changing their own password, and quotas.
+to reconnect) and quotas.
 
 ### Running it
 
@@ -288,9 +293,11 @@ unchanged. Slate itself never moves or copies.
 
 **Volumes.**
 
-- `/vault`: one folder per user, plus `.deleted/`. The bridge, when it runs,
+- `/vault`: one folder per user, plus `.spaces/` (shared folders' files) and
+  `.deleted/`. The bridge, when it runs,
   mounts the same volume and writes into one user's folder.
-- `/config`: `users.htpasswd`. Back it up with the vaults; without it, every
+- `/config`: `users.htpasswd`, `vault-folders` and `shared-folders.json` (who is
+  in which shared folder, and where). Back it up with the vaults; without it, every
   user needs a new password.
 
 **Environment.**
@@ -300,6 +307,7 @@ unchanged. Slate itself never moves or copies.
 | `SLATE_URL` | Optional: the public HTTPS address, shown to new users on the admin page. Without it the page uses the address it was opened at, with the proxy's `X-Forwarded-Proto` |
 | `ADMIN_PASSWORD_FILE` | Path of a Docker secret holding the admin password |
 | `ADMIN_PASSWORD` | The admin password itself, for hosts without secrets; `ADMIN_PASSWORD_FILE` wins if both are set |
+| `SLATE_ACCOUNT_USER_LIST` | `off` keeps the other users' names off `/account/` |
 | `PUID`, `PGID` | Who files are written as, default 1000; must match the bridge's when both run |
 | `SLATE_LOG_LEVEL` | Apache's `LogLevel`, for diagnosing |
 
@@ -339,7 +347,8 @@ gives it a domain and a certificate.
   - Cache Assets off, so `sw.js` is never served stale;
   - a custom location for `/admin` whose advanced settings allow only the LAN
     (`allow 192.168.0.0/16; deny all;`). The admin password still applies. This
-    keeps the page that can add users off the internet.
+    keeps the page that can add users off the internet. `/account/` needs no
+    location of its own.
 - **Password guessing.** Apache has no rate limit on Basic auth. Generated
   passwords make guessing hopeless. If the domain is reachable from the
   internet, rate limiting in NPM or fail2ban on its logs adds a second line.
@@ -360,22 +369,164 @@ gives it a domain and a certificate.
   that person's folder (`/vault/<name>`). One bridge per person who wants it.
   That is the bridge's plan to carry; this image stays unaware of it.
 
-### Shared spaces (later, not in version one)
+### Shared folders
 
-Apache grants access by path, so a shared space is one more path:
+One folder that appears inside several people's vaults, at a path of each
+person's own: `Shared/Family` for one, `Home/Family` for another. A shared
+folder is part of each member's ordinary vault, so it syncs with the rest, works
+offline, and needs no second Slate vault.
 
-- A space gets its own URL and its own folder, both outside every user's vault,
-  and a list of members: one more `<Location>` block, like a user's. A
-  read-only member is allowed only GET, HEAD, OPTIONS and PROPFIND. Spaces
-  would be managed on the admin page, like users.
-- In Slate a space is a separate vault pointed at that URL. Slate already keeps
-  vaults apart, each with its own backend, so this needs nothing new in Slate.
-- Limits: there is no authorship, since every file is written by the same
-  `PUID`. The README treats a shared vault's content as untrusted input.
-  Sharing one note or folder from inside a personal vault isn't something a
-  server can express well: it would take symlinks, which WebDAV handles badly.
-  That would be work in Slate. A public read-only link is easy to serve; the
-  work there is in Slate too, deciding what to publish.
+**Stored once.** The files are in `/vault/.spaces/<id>/`, which has no address
+of its own. For each member `slate-admin` writes into `users.conf`:
+
+- an `Alias` from the member's path onto those files, before the general
+  `AliasMatch` (the first that matches wins);
+- a `<Location>` block for that path, requiring that member and that the files
+  exist. Each member's address of the folder is a section of its own, so a MOVE
+  or COPY from outside is checked, as between users;
+- a block that refuses to move, delete or overwrite the folder itself or any
+  folder above it. Apache would otherwise work on the real folder underneath.
+
+Both addresses give a file the same ETag, so conditional writes hold between
+members as they do between one person's devices. So do locks.
+
+**Why not a symlink.** One in each vault looks simpler, and Apache refuses to
+follow it: `/vault` has `Options None` (tested: 403). Allowing it would make
+every link on the volume, whoever or whatever put it there, a way out of a
+vault, on the one part of the server where separation rests on paths. It would
+not work well either: a DELETE of the folder above one got a 207 with an error in
+it rather than a clean answer (tested; the shared files survived). An `Alias` is
+config, which only `slate-admin` writes, and the files on disk stay ordinary.
+
+**The placeholder.** A listing of `Shared/` is made from what is on disk there,
+so an empty folder stands at each member's path. Without it the shared folder
+would be missing from the listing, and Slate would read that as every note in it
+deleted elsewhere. So a member's whole vault answers 403 while one of its
+placeholders is missing, and sync stops with nothing changed. `slate-admin` puts
+it back at the next start, at any change to shared folders, and whenever the
+admin page is opened.
+
+**A place somebody left** answers 403, never 404, until they put something there
+themselves. So does `Shared/<name>` for a user who is not in a folder of that
+name; the cost is that somebody signed in can tell that such a folder exists.
+
+**State** is `/config/shared-folders.json`. Every change holds the same lock as
+the other admin changes, tests the new config before using it, and is undone if
+any step fails. It answers only once Apache is running the new config, so a sync
+right after it sees the result.
+
+**Members.** The first member owns the folder. The owner invites, removes,
+renames it (its name on the pages, not where anybody keeps it) and can remove it
+for everyone. Anybody can leave. When the owner leaves, the member who joined
+first owns it. When the last leaves, or it is removed, the files move to
+`.deleted/space.<id>-<date>/`. Nothing is erased. Removing a user takes them out
+of their shared folders first.
+
+**Where it can go.** Path segments allow letters, digits, spaces, `.`, `_` and
+`-`, up to 8 deep. A folder that has something in it is never covered up, and
+one shared folder cannot be inside another. A vault folder with a shared folder
+in it can only be removed once that has been moved out.
+
+#### The account page
+
+`/account/` is `slate-admin` too, for each user: Basic auth with the name and
+password of their vault. There they make shared folders, invite people, accept,
+move, leave, and change their own password. A new password stops every device
+until it is entered there. The page has the admin page's protections: a token
+bound to the user, a matching `Origin`, a strict Content-Security-Policy.
+
+Inviting needs the names of the other users, so the page lists them to anyone
+signed in. `SLATE_ACCOUNT_USER_LIST=off` turns that into a field to type in. A
+wrong name is still refused as unknown, so somebody signed in can guess at names
+one at a time.
+
+Unlike `/admin/` it is meant to be reached from wherever people sync. It needs
+no rule of its own in a proxy, as long as the rule that limits `/admin` does not
+cover it.
+
+An installed Slate's service worker answers page loads on its origin with the
+app. It leaves `/admin/` and `/account/` alone (`vite.config.ts`).
+
+#### What Slate does
+
+The server writes `.backstage/shared-folders.json` into each member's vault, and
+into any vault folder, or other folder with a `.backstage/`, that holds the
+shared folder:
+
+```json
+{"version":1,"user":"alice","root":"","folders":[
+  {"id":"family","name":"Family","path":"Shared/Family","owner":"alice",
+   "members":["alice","bob"],
+   "leave":"/account/api/leave","rename":"/account/api/move"}]}
+```
+
+Paths are relative to the folder the record is in, and `root` says which that
+is. Slate only reads it (`src/core/shared.ts`). The sync engine takes it from
+the server and never sends, merges or deletes it, so a vault moved to another
+server does not take it along.
+
+**Leaving needs Slate's help** because Slate, like most apps, deletes a folder
+one file at a time. The server cannot tell that from somebody clearing out
+notes, and every file would go for everyone. So Slate asks instead: a POST of
+`{"id","root"}` to `leave`, or `{"id","root","path"}` to `rename`, on the
+WebDAV server's own origin, with the vault's Basic auth, the header
+`X-Slate-Action: 1` and a matching `Origin`. The answer is `{"ok":true}`, or
+`{"error","message"}` with 400, 403, 404, 409 or 500. No CORS preflight is
+answered, so no other site can send one.
+
+Slate syncs first, holds off every other sync and every delete in that folder
+while it asks, changes nothing until the server says yes, and syncs again
+(`src/core/sharedactions.ts`). That sync finds the files gone and treats them as
+any deleted elsewhere. After a rename it re-files its own copies, so history and
+the user's own links follow without a request per note.
+
+**One DELETE leaves too.** A DELETE of the shared folder's own address takes that
+user out and touches no file, for a client that deletes a folder with one
+request (`curl -X DELETE`, rclone's purge).
+
+**Finder is not such a client.** It was expected to be, and Apple's published
+WebDAV client says otherwise: `network_rmdir` (webdavfs 403, in
+`mount.tproj/webdav_network.c`) sends a folder's DELETE only once the folder is
+empty, so everything inside is deleted first, one request each, for every
+member. This is from reading the source, not from trying it on a Mac. Nobody
+should delete a shared folder in Finder: leave it in Slate or at `/account/`.
+
+#### Limits
+
+- **Deleting one note deletes it for everyone,** and it lands only in the
+  Deleted of whoever deleted it. Slate asks first.
+- **Anything that deletes file by file empties the folder for everyone:** an
+  older Slate, Finder, another WebDAV app, or a folder on a computer connected
+  to Slate when the shared folder is deleted there. Members should keep Slate
+  up to date.
+- **Leaving puts nothing in Deleted.** A note that goes because the server no
+  longer has it never went there. Anyone who wants to keep some copies them out
+  first.
+- **An edit that had not synced from another of your devices when you left** is
+  kept: that device sends the note back to the same path, now a folder of your
+  own.
+- **Encrypted notes can't be shared.** Other members have no key, so Slate
+  refuses to encrypt in a shared folder and warns before moving an encrypted
+  note into one.
+- **Other members' edits are credited to no device** in version history: each
+  vault's device list is its own.
+- **A `[[link]]` to a note outside the folder is broken for the others.** So is
+  one that spells out a path, for anyone who keeps the folder elsewhere. Links
+  by name work.
+- **Leaving or removing someone can't take back** what their devices already
+  hold.
+- There is no authorship on the server: every file is written by the same
+  `PUID`. Treat what others put in a shared folder as input you did not write.
+
+#### Next steps
+
+- **In Slate:** *Share with… → Family* in a note's menu, and a banner for an
+  invitation. Both need only what `/account/` already does.
+- **Read-only members.** Easy to refuse on the server, but Slate would send
+  each refused edit again on every sync, forever. It has to learn that a folder
+  is read-only first.
+- **A public read-only link** is easy to serve. The work is in Slate: deciding
+  what to publish.
 
 ## Checks
 
@@ -456,6 +607,40 @@ The admin page:
 - [x] A vault's setup code is a PNG for the admin, refused without the admin
       password, and 404 for a user or vault folder that does not exist or was
       removed (unit test). It encodes a link the app reads as same-origin.
+
+Shared folders (`docker/test/shared.sh`, run by `integration.sh`, unless it says
+otherwise):
+
+- [x] One file, stored once, is listed, read and written by each member at their
+      own address, and is owned by `PUID`/`PGID`.
+- [x] Conditional writes and locks hold between members.
+- [x] Moves and copies work into, out of and within one. No MOVE or COPY gets in
+      from another vault, or out into one, and a non-member gets 403.
+- [x] The folder itself, and any folder above it, cannot be moved, deleted or
+      overwritten, with or without a trailing slash.
+- [x] A missing placeholder makes that vault answer 403, not a short listing;
+      opening the admin page or restarting puts it back.
+- [x] One DELETE of the folder leaves it, and only its own user can. The others
+      keep every file. The next member becomes the owner, and the last one
+      leaving archives it.
+- [x] A left place answers 403, and its user can make a folder there.
+- [x] Members come and go on the admin page and the CLI with no restart. The
+      user's record follows. A folder with something in it is never covered.
+- [x] On `/account/` a user creates, invites, accepts, moves and leaves, and
+      changes their password; a non-owner cannot invite, and a stranger cannot
+      accept.
+- [x] The actions Slate calls are refused without their header or from another
+      origin, and a preflight gets no permission.
+- [x] Concurrent changes all land, and one Apache refuses leaves no trace (unit
+      tests).
+- [x] No shared folder's paths appear in the access log.
+- [x] In Slate (`src/core/shared.test.ts`): leaving and renaming are one request
+      and send no DELETE or move of a note, on either of two devices; offline
+      or refused, nothing changes; the record is never sent.
+- [x] In a browser against the real container, by hand: Slate marks the folder,
+      renames and leaves it with a note open, does nothing offline, and the
+      other member keeps every file.
+- [ ] Deleting a shared folder in Finder does what *What Slate does* says.
 
 The image:
 

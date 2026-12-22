@@ -11,7 +11,6 @@ import {
 import {
   canNudgeSmartFolder,
   createFolder,
-  deleteFolder,
   deleteSmartFolder,
   deleteSmartFolderTree,
   folderTree,
@@ -36,6 +35,8 @@ import { openTagFolderDialog } from './TagFolderDialog'
 import { openPrompt } from './PromptDialog'
 import { folderDropProps } from './dragNote'
 import { closeDrawer } from './layout'
+import { removeFolderFlow } from './sharedUi'
+import { sharedAt, sharedWith } from '../core/shared'
 import { revealedFolder } from './whereMenu'
 import {
   IconCheck,
@@ -44,6 +45,7 @@ import {
   IconLink,
   IconNotes,
   IconPaperclip,
+  IconPeople,
   IconPlus,
   IconTag,
   IconTrash,
@@ -77,6 +79,7 @@ function Row({
   target,
   icon,
   name,
+  shared,
   count,
   indent = 0,
   drop,
@@ -88,6 +91,8 @@ function Row({
   target: Scope
   icon: preact.ComponentChildren
   name: preact.ComponentChildren
+  /** Who a shared folder is shared with. Marks the row. */
+  shared?: string
   count?: number
   indent?: number
   /** Folder path a dragged note lands in, for the rows that take one. */
@@ -119,6 +124,11 @@ function Row({
       {children}
       <span class="side-icon">{icon}</span>
       <span class="side-name">{name}</span>
+      {shared && (
+        <span class="side-shared" title={shared} role="img" aria-label={shared}>
+          <IconPeople size={13} />
+        </span>
+      )}
       {count !== undefined && count > 0 && <span class="side-count">{count}</span>}
     </button>
   )
@@ -153,7 +163,14 @@ function templateMenu(node: FolderNode) {
   return items
 }
 
+/** A folder's menu is headed by its name, and by who else is in it. */
+function folderTitle(node: FolderNode): string {
+  const shared = sharedAt(node.path)
+  return shared ? `${node.name} · shared ${sharedWith(shared)}` : node.name
+}
+
 function folderMenu(node: FolderNode): MenuItem[] {
+  const shared = sharedAt(node.path)
   return [
     {
       label: 'New note here',
@@ -206,7 +223,9 @@ function folderMenu(node: FolderNode): MenuItem[] {
           label: 'Name',
           value: node.name,
           confirm: 'Rename',
-          hint: 'Every note inside moves with it, and links to them follow.',
+          hint: shared
+            ? 'Only in your vault. The other members keep their own name for it.'
+            : 'Every note inside moves with it, and links to them follow.',
           onSubmit: async (name) => {
             if (name === node.name) return
             try {
@@ -220,18 +239,9 @@ function folderMenu(node: FolderNode): MenuItem[] {
         }),
     },
     {
-      label: 'Delete folder',
+      label: shared ? 'Leave shared folder…' : 'Delete folder',
       danger: true,
-      onSelect: async () => {
-        const n = node.count
-        const msg = n
-          ? `Move "${node.name}" and its ${n} note${n === 1 ? '' : 's'} to Deleted?`
-          : `Delete the empty folder "${node.name}"?`
-        if (!confirm(msg)) return
-        await deleteFolder(node.path)
-        select({ kind: 'all' })
-        notify(n ? `${n} note${n === 1 ? '' : 's'} moved to Deleted` : 'Folder deleted')
-      },
+      onSelect: () => removeFolderFlow(node, () => select({ kind: 'all' })),
     },
   ]
 }
@@ -246,7 +256,8 @@ function FolderRow({ node, depth }: { node: FolderNode; depth: number }) {
   const open = isFolderOpen(node.path)
   const setOpen = (want: boolean) => setFolderOpen(node.path, want)
   const hasKids = node.children.length > 0
-  const longPress = useLongPress(() => folderMenu(node), () => node.name)
+  const longPress = useLongPress(() => folderMenu(node), () => folderTitle(node))
+  const shared = sharedAt(node.path)
   const revealed = revealedFolder.value
 
   return (
@@ -255,6 +266,7 @@ function FolderRow({ node, depth }: { node: FolderNode; depth: number }) {
         target={{ kind: 'folder', path: node.path }}
         icon={<IconFolder size={15} />}
         name={node.name}
+        shared={shared && `Shared ${sharedWith(shared)}`}
         count={node.count}
         indent={depth}
         drop={node.path}
@@ -262,7 +274,7 @@ function FolderRow({ node, depth }: { node: FolderNode; depth: number }) {
         reveal={revealed?.path === node.path ? revealed : undefined}
         onContextMenu={(e) => {
           e.preventDefault()
-          openMenu(e, folderMenu(node), node.name)
+          openMenu(e, folderMenu(node), folderTitle(node))
         }}
       >
         {hasKids ? (

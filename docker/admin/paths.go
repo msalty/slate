@@ -8,8 +8,8 @@ import (
 // Env is where everything lives. The defaults are the container's layout; the
 // tests point it at temporary folders.
 type Env struct {
-	VaultDir  string // one folder per user, plus .deleted/
-	ConfigDir string // users.htpasswd
+	VaultDir  string // one folder per user, plus .spaces/ and .deleted/
+	ConfigDir string // users.htpasswd, vault-folders, shared-folders.json
 	RunDir    string // files that live only as long as the container
 	HttpdBin  string
 	HttpdConf string
@@ -41,8 +41,13 @@ func (e Env) vaultOf(name string) string {
 	return filepath.Join(e.VaultDir, name)
 }
 func (e Env) foldersFile() string { return filepath.Join(e.ConfigDir, "vault-folders") }
-func (e Env) usersConf() string   { return filepath.Join(e.RunDir, "users.conf") }
-func (e Env) adminConf() string   { return filepath.Join(e.RunDir, "admin.conf") }
-func (e Env) adminFile() string   { return filepath.Join(e.RunDir, "admin.htpasswd") }
-func (e Env) secretFile() string  { return filepath.Join(e.RunDir, "secret") }
-func (e Env) pidFile() string     { return filepath.Join(e.RunDir, "httpd.pid") }
+func (e Env) sharedFile() string  { return filepath.Join(e.ConfigDir, "shared-folders.json") }
+func (e Env) spacesDir() string   { return filepath.Join(e.VaultDir, ".spaces") }
+func (e Env) spaceOf(id string) string {
+	return filepath.Join(e.spacesDir(), id)
+}
+func (e Env) usersConf() string  { return filepath.Join(e.RunDir, "users.conf") }
+func (e Env) adminConf() string  { return filepath.Join(e.RunDir, "admin.conf") }
+func (e Env) adminFile() string  { return filepath.Join(e.RunDir, "admin.htpasswd") }
+func (e Env) secretFile() string { return filepath.Join(e.RunDir, "secret") }
+func (e Env) pidFile() string    { return filepath.Join(e.RunDir, "httpd.pid") }

@@ -277,7 +277,8 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         navigateFallback: 'index.html',
         // Never cache remote sync endpoints — the sync engine owns that freshness.
-        navigateFallbackDenylist: [/^\/api/],
+        // Nor stand in for the container's own pages (docs/hosting.md).
+        navigateFallbackDenylist: [/^\/api/, /^\/(admin|account)(\/|$)/],
         runtimeCaching: [],
       },
       devOptions: { enabled: false },

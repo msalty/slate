@@ -66,6 +66,7 @@ import { SwipeRow, type SwipeAction } from './SwipeRow'
 import { Highlight } from './Highlight'
 import { openPrompt } from './PromptDialog'
 import { movedNotice, noteDragProps } from './dragNote'
+import { confirmDelete, confirmMove } from './sharedUi'
 import { layoutMode, toggleSidebar } from './layout'
 import { MobileScopeBar } from './Mobile'
 import { IconImage, IconLock, IconNewNote, IconPin, IconPlus, IconSearch, IconSidebar, IconClose, IconDots } from './Icons'
@@ -156,6 +157,7 @@ function NoteRow({ entry }: { entry: NoteIndexEntry }) {
           label: 'Delete',
           danger: true,
           onSelect: async () => {
+            if (!confirmDelete(entry.path, entry.title)) return
             await deleteNote(entry.path)
             if (activePath.value === entry.path) activePath.value = undefined
             notify(`Moved "${entry.title}" to Deleted`)
@@ -183,6 +185,7 @@ function openMoveMenu(entry: NoteIndexEntry) {
     folders.map((path) => ({
       label: path || 'Vault root',
       onSelect: async () => {
+        if (!confirmMove(entry.path, path)) return
         const dest = await moveNoteToFolder(entry.path, path)
         activePath.value = dest
         notify(movedNotice(entry.path, dest, path))
@@ -345,6 +348,7 @@ export function noteMenu(entry: NoteIndexEntry): MenuItem[] {
       danger: true,
       separated: true,
       onSelect: async () => {
+        if (!confirmDelete(entry.path, entry.title)) return
         await deleteNote(entry.path)
         if (activePath.value === entry.path) activePath.value = undefined
         notify(`Moved "${entry.title}" to Deleted`)
@@ -787,6 +791,7 @@ function fileMenu(f: { path: string }): MenuItem[] {
       danger: true,
       separated: true,
       onSelect: async () => {
+        if (!confirmDelete(f.path, basename(f.path))) return
         await deleteFile(f.path)
         notify(`Moved ${name} to Deleted`)
       },
@@ -807,6 +812,7 @@ function FileRow({ f, orphan }: { f: VaultFile; orphan: boolean }) {
       label: 'Delete',
       danger: true,
       onSelect: async () => {
+        if (!confirmDelete(f.path, basename(f.path))) return
         await deleteFile(f.path)
         notify(`Moved ${basename(f.path)} to Deleted`)
       },
