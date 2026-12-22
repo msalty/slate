@@ -182,8 +182,11 @@ no path has to be rewritten to `index.html`. Everything is sent with
 `/dav/` requests without their paths (a path is a note's title) and app
 requests without query strings (Slate's share target puts the shared text in
 one). The modules whose error messages name a path are quietened by default;
-`SLATE_LOG_LEVEL=info` shows everything while diagnosing. The healthcheck is
-left out of the access log.
+`SLATE_LOG_LEVEL=info` shows everything while diagnosing. `LogLevel` alone is
+not enough: `mod_dav_fs` logs a COPY that cannot open its file without the
+request, and Apache holds such a message only to the level given by `httpd -e`.
+So at the default level `slate-admin` starts Apache with `-e crit`. The
+healthcheck is left out of the access log.
 
 **Users.** Names match `[a-z0-9][a-z0-9_-]{0,31}`. A name is a folder name, part
 of a URL and part of Apache's config, so nothing else can appear in one, and a
@@ -412,7 +415,8 @@ Access:
 - [x] A `LOCK` taken by one user does not block another user's file at the
       same path.
 - [x] WebDAV responses are sandboxed.
-- [x] The access log holds no WebDAV paths.
+- [x] The logs hold no WebDAV paths, also after a COPY into a folder that does
+      not exist. `SLATE_LOG_LEVEL=info` shows that path.
 
 The admin page:
 
