@@ -508,6 +508,11 @@ export interface AppSettings {
    * for the password. Off unless somebody turns it on.
    */
   stayUnlocked: boolean
+  /**
+   * Sites, beyond the ones Slate knows, whose embedded pages load without
+   * asking. Per device: what this one contacts is not for a synced file to say.
+   */
+  embedHosts: string[]
 }
 
 /**

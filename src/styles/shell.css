@@ -1226,6 +1226,7 @@
   /* Keep the things that stop making sense when cut in half whole, and a
      heading on the same page as what it heads. */
   .print-sheet .cm-fence,
+  .print-sheet .cm-frame,
   .print-sheet .cm-table-wrap tr,
   .print-sheet img,
   .print-sheet svg {

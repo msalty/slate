@@ -906,7 +906,9 @@ export function excerptOf(
   bodyStart = 0,
   vars?: Record<string, FrontmatterValue>,
 ): string {
-  const body = text.slice(bodyStart)
+  let body = text.slice(bodyStart)
+  // An embedded page's markup is no more the note's first words than an image's.
+  if (/<iframe\b/i.test(body)) body = body.replace(/^.*<iframe\b[\s\S]*?<\/iframe\s*>.*$/gim, '')
   for (const raw of body.split('\n')) {
     const line = raw.trim()
     if (!line) continue

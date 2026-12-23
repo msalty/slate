@@ -31,6 +31,7 @@ import { StateEffect } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { livePreview } from '../editor/livePreview'
 import { createEditorState } from '../editor/setup'
+import { staticFrames } from '../editor/frameWidget'
 import { settings } from '../core/settings'
 import { getEntry, getRaw, getText } from '../core/vault'
 import { titleFromPath } from '../core/util'
@@ -198,7 +199,10 @@ async function renderSheet(frame: HTMLIFrameElement, path: string, text: string)
     root: doc,
     parent: holder,
     state: base.update({
-      effects: StateEffect.appendConfig.of(EditorView.exceptionSink.of((e) => errors.push(e))),
+      effects: StateEffect.appendConfig.of([
+        EditorView.exceptionSink.of((e) => errors.push(e)),
+        staticFrames.of(true),
+      ]),
     }).state,
   })
 

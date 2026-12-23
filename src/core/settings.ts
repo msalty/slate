@@ -101,6 +101,7 @@ function defaults(): AppSettings {
     deviceName: guessDeviceName(),
     autoLockMinutes: 15,
     stayUnlocked: false,
+    embedHosts: [],
   }
 }
 

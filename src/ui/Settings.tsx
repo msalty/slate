@@ -713,6 +713,27 @@ export function Settings() {
                   </>
                 )}
               </div>
+              {s.embedHosts.length > 0 && (
+                <div class="field">
+                  <span>Embedded sites</span>
+                  <small>
+                    Pages from these sites load in a note without asking, on this device. YouTube,
+                    Vimeo, Google Maps, OpenStreetMap and Spotify always do.
+                  </small>
+                  {s.embedHosts.map((h) => (
+                    <div key={h} style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <code style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{h}</code>
+                      <button
+                        class="btn"
+                        aria-label={`Ask again for ${h}`}
+                        onClick={() => update({ embedHosts: s.embedHosts.filter((x) => x !== h) })}
+                      >
+                        Ask again
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
               <label class="check">
                 <input
                   type="checkbox"
