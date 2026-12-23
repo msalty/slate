@@ -20,7 +20,7 @@ npm run dev            # http://localhost:5173
 npm run build          # typecheck + production build into dist/
 npm run preview        # serve the production build
 npm test               # 1757 unit, two-device sync and folder round-trip tests
-node scripts/smoke.mjs # 901-check browser smoke test against dist/
+node scripts/smoke.mjs # 908-check browser smoke test against dist/
 node scripts/encryption-smoke.mjs # encryption, end to end, in the browser
 ```
 
@@ -480,6 +480,12 @@ reference was written in: a bare `![[logo.png]]` stays bare, a path relative to
 the note stays relative, a full vault path stays full. Right-click a file (or
 swipe it on a phone) to rename or delete it; deleted files go to Recently
 Deleted like anything else.
+
+**A file knows where it is used.** *Used in 3 notes…* in the same menu, and the
+link button in the image viewer, list the notes that embed or link the file, and
+each one opens from there. Deleting a file that notes still use asks first, and
+says how many. While the vault is locked, what an encrypted note uses can't be
+known, and the list says how many notes it could not check.
 
 **Files that nothing points at are flagged.** The Files browser marks every
 attachment no note references — embedded or plainly linked, by path, relative
@@ -1476,18 +1482,19 @@ than your own backend. With no provider configured in Settings → **AI**, none 
 this exists: no buttons, no commands, no requests, nothing different about the
 app at all.
 
-Three things, and one rule they all keep: **you start it, and you see the result
+A few things, and one rule they all keep: **you start it, and you see the result
 before anything is written.**
 
 | | Where to find it | What leaves the device |
 | --- | --- | --- |
 | **Transcribe** | the ⧉ button in the image viewer | one picture |
+| **Suggest a name** | the menu of a file in **Files** (right-click, or a long press) | one picture, or the first 4,000 characters of the file's text, and the file's name |
 | **Change this passage** | the ✦ in the note's header, or on the formatting bar — or ⌘⇧U | the text you selected |
 | **Summarise these notes** | the **⋯** above the note list | the notes in the list, after you confirm the count |
 | **Ask your notes** | the same **⋯** | up to 6 notes per question: the ones you pinned, then the ones the search matched |
 | **Ask about this note** | the same ✦ | the note itself, every question, plus what the search finds among the notes linked to it |
 
-All of them are in the command palette too (**⌘K**), but none of them is *only*
+The ones about notes and passages are in the command palette too (**⌘K**), but none of them is *only*
 there — a feature you can reach only by knowing its name is one most people
 never find.
 
@@ -1505,6 +1512,21 @@ year for the note to make sense.
 The write goes through the same path as every other edit, so it takes a
 version-history snapshot and is undone from the same dialog — and a note with
 `lock: true` refuses it, the same as it refuses quick capture.
+
+### Naming a file after what is in it
+
+`IMG_0421.webp` and `scan0003.pdf` say nothing in a list. **Suggest a name…**, in
+a file's menu in **Files**, reads the file and proposes one, in a field you can
+edit; *Rename* is an ordinary rename, so every note that uses the file is updated.
+*Cancel* changes nothing. It never runs by itself, on an upload or otherwise.
+
+A picture is sent as it is for *Transcribe*. For a text file or a PDF, only the
+beginning of its text goes: the first 4,000 characters, from the first three pages
+of a PDF. A PDF with no text in it is a scan, so a picture of its first page is
+sent, which takes a vision model. The current name goes along too, since it may
+hold a date. The dialog says what was sent. The extension always stays the file's
+own, and files that can't be read this way, such as Word documents, archives and
+videos, don't have the item.
 
 ### Changing a passage
 
@@ -1732,14 +1754,20 @@ and every turn writes down exactly what it read.
 Pick one, press **Test connection** — it lists what the server can run, which is
 also how the model fields get filled in — and put a model in **either** field.
 
-**Text model** is the one most of this uses: rewriting, summarising and asking
-questions are all text. **Vision model** is only for *Transcribe*, and it has to
-be a model that can actually see — a text-only one will take the picture, ignore
-it, and answer about nothing. The list cannot tell you which is which, so that
-is the one part you have to know. Either field falls back to the other, so one
-model is enough; leaving Vision blank costs you transcription and nothing else.
+If you sync with [Slate's own container](docker/README.md), whoever runs it may have
+set this up already. Slate then says **This server offers AI**, after you connect
+and in Settings → AI, and **Use it** is the whole of the setup. It says whether
+what you send passes through that server or goes straight to the provider. You can
+still set up your own instead.
 
-Under them, the panel says which of the four features your settings switch on
+**Text model** is the one most of this uses: rewriting, summarising and asking
+questions are all text. **Vision model** is only for *Transcribe*, and for naming a
+picture or a scanned PDF, and it has to be a model that can actually see — a
+text-only one will take the picture, ignore it, and answer about nothing. The list
+cannot tell you which is which, so that is the one part you have to know. Either field falls back to the other, so one
+model is enough; leaving Vision blank costs you those and nothing else.
+
+Under them, the panel says which of the features your settings switch on
 right now, and why any of them is off.
 
 **Context budget** is how much the model can read at once, in tokens. There is
@@ -2995,6 +3023,8 @@ src/
 │  │                  mostly — why a browser could not reach it
 │  ├─ ocr.ts         the transcription prompt, and where the text it produces
 │  │                  lands in the note
+│  ├─ suggestname.ts what is asked to name a file, and what is made of the
+│  │                  answer before it is offered
 │  ├─ transform.ts   rewriting a selection: what is asked, and the check that
 │  │                  the range is still the range it was made from
 │  ├─ summary.ts     how many passes a set of notes takes, what goes in each,
@@ -3371,7 +3401,7 @@ and that is a better argument for the rail than the outline ever was.
 
 ```bash
 npm test                # 1757 unit + two-device sync + folder round-trip tests
-node scripts/smoke.mjs  # 901 checks in headless Chromium against dist/
+node scripts/smoke.mjs  # 908 checks in headless Chromium against dist/
 node scripts/encryption-smoke.mjs  # encryption, end to end, from an empty vault
 node scripts/shots.mjs  # regenerate screenshots/
 ```

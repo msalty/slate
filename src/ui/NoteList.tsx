@@ -7,7 +7,6 @@ import {
   deleteFile,
   deleteNote,
   orphanFiles,
-  renameAttachment,
   resolveEmbed,
   restoreFromTrash,
   emptyTrash,
@@ -57,13 +56,16 @@ import { TasksPanel } from './RightRail'
 import { canSummarise, openSummary } from './SummaryDialog'
 import { openAsk } from './AskDialog'
 import { canAsk } from '../app/ask'
-import { beforeRename, decryptNoteFlow, encryptNoteFlow } from './encryptionUi'
+import { decryptNoteFlow, encryptNoteFlow } from './encryptionUi'
 import { openMenu, useLongPress, type MenuItem } from './Menu'
 import { SwipeRow, type SwipeAction } from './SwipeRow'
 import { Highlight } from './Highlight'
-import { openPrompt } from './PromptDialog'
 import { movedNotice, noteDragProps } from './dragNote'
-import { confirmDelete, confirmMove } from './sharedUi'
+import { confirmDelete, confirmDeleteFile, confirmMove } from './sharedUi'
+import { openFileUses, unreadableNotice, usesLabel } from './FileUsesDialog'
+import { renameFilePrompt } from './renameFile'
+import { openSuggestName } from './SuggestNameDialog'
+import { canSuggestName } from '../app/suggestname'
 import { SharedView } from './SharedView'
 import { layoutMode, toggleSidebar } from './layout'
 import { MobileScopeBar } from './Mobile'
@@ -735,28 +737,16 @@ function TrashView() {
   )
 }
 
-/** Rename a file, and with it every reference to the file. */
-function renameFilePrompt(path: string) {
-  openPrompt({
-    title: 'Rename file',
-    label: 'Name',
-    value: basename(path),
-    confirm: 'Rename',
-    hint: 'Every note that uses this file is updated to point at the new name.',
-    onSubmit: (next) =>
-      beforeRename(basename(path), async () => {
-        const dest = await renameAttachment(path, next)
-        if (dest !== path) notify(`Renamed to ${basename(dest)}`)
-      }),
-  })
-}
-
 /** Actions on a file, shared by right-click, long-press and the swipe. */
 function fileMenu(f: { path: string }): MenuItem[] {
   const name = basename(f.path)
   return [
     { label: 'Open', onSelect: () => (lightboxPath.value = f.path) },
+    { label: `${usesLabel(f.path)}…`, onSelect: () => openFileUses(f.path) },
     { label: 'Rename…', onSelect: () => renameFilePrompt(f.path) },
+    ...(canSuggestName(f.path)
+      ? [{ label: 'Suggest a name…', onSelect: () => openSuggestName(f.path) }]
+      : []),
     {
       label: 'Copy path',
       onSelect: async () => {
@@ -773,7 +763,7 @@ function fileMenu(f: { path: string }): MenuItem[] {
       danger: true,
       separated: true,
       onSelect: async () => {
-        if (!confirmDelete(f.path, basename(f.path))) return
+        if (!confirmDeleteFile(f.path)) return
         await deleteFile(f.path)
         notify(`Moved ${name} to Deleted`)
       },
@@ -794,7 +784,7 @@ function FileRow({ f, orphan }: { f: VaultFile; orphan: boolean }) {
       label: 'Delete',
       danger: true,
       onSelect: async () => {
-        if (!confirmDelete(f.path, basename(f.path))) return
+        if (!confirmDeleteFile(f.path)) return
         await deleteFile(f.path)
         notify(`Moved ${basename(f.path)} to Deleted`)
       },
@@ -825,7 +815,7 @@ function FileRow({ f, orphan }: { f: VaultFile; orphan: boolean }) {
               */}
             <span class="note-row-date">{relativeTime(f.mtime)}</span>
             {orphan && (
-              <span class="orphan-tag" title="No note references this file">
+              <span class="orphan-tag" title={['No note references this file.', unreadableNotice()].filter(Boolean).join(' ')}>
                 Orphaned
               </span>
             )}
@@ -886,7 +876,7 @@ function FilesView() {
             title={
               only
                 ? 'Show every file again'
-                : 'Show only files that no note references — safe to delete, or worth linking somewhere'
+                : `Show only files that no note references. ${unreadableNotice() ?? 'They are safe to delete, or worth linking somewhere.'}`
             }
             onClick={() => (orphansOnly.value = !only)}
           >

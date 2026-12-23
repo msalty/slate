@@ -202,6 +202,24 @@ describe('locked and unlocked views', () => {
     expect(found(d, 'accountant')).toEqual([path])
   })
 
+  it('knows a file is used in an encrypted note while unlocked, and says it cannot while locked', async () => {
+    const d = await makeDevice('a')
+    await setUp(d)
+    const file = await d.vault.addAttachment(new Blob(['x'], { type: 'image/png' }), 'attachments/scan.png')
+    const path = await encryptedNote(d, `# Taxes\n\n![](${file})\n`)
+    expect([...d.vault.orphanFiles.value]).toEqual([])
+    expect(d.vault.fileUses.value.get(file)).toEqual([path])
+    expect(d.vault.unreadableNotes.value).toBe(0)
+
+    await d.enc.lockVault()
+    expect(d.vault.fileUses.value.has(file)).toBe(false)
+    expect(d.vault.unreadableNotes.value).toBe(1)
+
+    await d.enc.unlockVault({ password: 'pw' })
+    await vi.waitFor(() => expect(d.vault.fileUses.value.get(file)).toEqual([path]))
+    expect(d.vault.unreadableNotes.value).toBe(0)
+  })
+
   it('keeps a damaged note in its locked view, and says why', async () => {
     const d = await makeDevice('a')
     await setUp(d)

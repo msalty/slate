@@ -14,12 +14,12 @@
  * and a button that has to be pressed. The estimate is labelled as one.
  */
 
+import { activeAi } from '../app/serverai'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { signal } from '@preact/signals'
 import { planFor, runSummary, writeSummaryNote, type SummaryPlan } from '../app/summarise'
-import { isConfigured, modelFor, presetFor } from '../core/llm'
+import { isConfigured, modelFor, providerLabel } from '../core/llm'
 import { MAX_BATCHES } from '../core/summary'
-import { settings } from '../core/settings'
 import type { NoteIndexEntry } from '../core/types'
 import { notify, openNote, scopeLabel, scope, visibleNotes } from './state'
 import { IconClose } from './Icons'
@@ -43,7 +43,7 @@ const target = signal<Target | undefined>(undefined)
  * handled where it is actually known, by `openSummary` below, which says so.
  */
 export function canSummarise(): boolean {
-  return isConfigured(settings.value.ai)
+  return isConfigured(activeAi.value)
 }
 
 export function openSummary() {
@@ -89,8 +89,8 @@ export function SummaryDialog() {
 
   if (!t || !plan) return null
 
-  const ai = settings.value.ai
-  const provider = presetFor(ai.provider)?.label ?? 'your provider'
+  const ai = activeAi.value
+  const provider = providerLabel(ai) ?? 'your provider'
   const sending = plan.batches.flat().length
   const tooBig = plan.batches.length > MAX_BATCHES
 

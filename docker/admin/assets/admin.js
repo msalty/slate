@@ -125,3 +125,12 @@ for (const form of document.querySelectorAll('form[data-photo]')) {
     form.submit()
   })
 }
+
+// Choosing a provider fills in its address, unless one was typed.
+for (const select of document.querySelectorAll('select[data-ai-provider]')) {
+  const url = select.form.elements.url
+  const known = [...select.options].map((o) => o.dataset.url).filter(Boolean)
+  select.addEventListener('change', () => {
+    if (!url.value || known.includes(url.value)) url.value = select.selectedOptions[0].dataset.url
+  })
+}

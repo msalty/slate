@@ -11,6 +11,7 @@ import { ContextMenu } from './Menu'
 import { TagFolderDialog } from './TagFolderDialog'
 import { LinkDialog } from './LinkDialog'
 import { FilePicker } from './FilePicker'
+import { FileUsesDialog } from './FileUsesDialog'
 import { NotePicker } from './NotePicker'
 import { PromptDialog } from './PromptDialog'
 import { openSecretMenu } from './encryptionUi'
@@ -22,6 +23,7 @@ import { ConfirmDialog } from './ConfirmDialog'
 import { SharedDialogs } from './SharedView'
 import { escapeClaimed, modalOpen } from './modal'
 import { NewEventDialog } from './NewEventDialog'
+import { SuggestNameDialog } from './SuggestNameDialog'
 import { TranscribeDialog } from './TranscribeDialog'
 import { TransformDialog, canTransform, openTransform } from './TransformDialog'
 import { SummaryDialog } from './SummaryDialog'
@@ -37,6 +39,7 @@ import { clearedSearch, parseLaunchIntent } from '../core/capture'
 import { parseConnectLink, withoutConnectLink } from '../core/connectlink'
 import { settings, update } from '../core/settings'
 import { connectBackend } from '../app/backend'
+import { askServerAi } from '../app/serverai'
 import { reconnectFromUi } from './folderReconnect'
 import { printNote } from './printNote'
 import { recentConflicts, recentFailures, status, sync } from '../core/sync'
@@ -218,7 +221,10 @@ export function App() {
 
   /* ---- backend ----------------------------------------------------- */
   useEffect(() => {
-    void connectBackend()
+    // With AI from the server in use, a change made there arrives by itself.
+    void connectBackend().then(() => {
+      if (settings.peek().ai.provider === 'server') void askServerAi()
+    })
   }, [
     s.backend,
     s.webdav.url,
@@ -705,6 +711,8 @@ export function App() {
       <ConfirmDialog />
       <NewEventDialog />
       <Lightbox />
+      <FileUsesDialog />
+      <SuggestNameDialog />
       <TranscribeDialog />
       <TransformDialog />
       <SummaryDialog />

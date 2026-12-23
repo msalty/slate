@@ -749,6 +749,16 @@ try {
     check('lightbox opens on image click', lb)
     if (lb) await page.screenshot({ path: join(SHOTS, '02-lightbox.png') })
 
+    /* ---- where the file is used ---------------------------------------- */
+    await page.locator('.lightbox-bar .icon-btn[title^="Used in"]').click()
+    const uses = page.locator('[data-id="file-uses"]')
+    await uses.waitFor()
+    check('the viewer lists the notes a file is used in', (await uses.locator('.mention-row').count()) > 0)
+    await page.screenshot({ path: join(SHOTS, '02-file-uses.png') })
+    await page.keyboard.press('Escape')
+    await uses.waitFor({ state: 'detached' })
+    check('and Escape closes that list, not the picture', await page.locator('.lightbox').isVisible())
+
     /* ---- pinching a picture ---------------------------------------------
      * Zoom buttons are a poor substitute for fingers on a phone, so the
      * viewer takes the gesture itself. Touch is dispatched through CDP
@@ -962,6 +972,41 @@ try {
     )
     await page.keyboard.press('Escape')
     await page.waitForTimeout(250)
+
+    /* ---- naming a file after what is in it ------------------------------- */
+    await page.locator('.side-row:has-text("Files")').first().click()
+    const pic = page.locator('.note-row', { hasText: '.webp' }).first()
+    await pic.waitFor()
+    const picName = (await pic.locator('.note-row-title').innerText()).trim()
+    llm.reply = '"Acme invoice 4821.png"\n\nThis describes the image.'
+    await pic.click({ button: 'right' })
+    await page.locator('.menu-item:has-text("Suggest a name…")').click()
+    const naming = page.locator('[data-id="suggest-name"]')
+    await naming.locator('input').waitFor()
+    check(
+      'a file can be given a name after its contents, keeping its own extension',
+      (await naming.locator('input').inputValue()) === 'Acme invoice 4821.webp',
+      await naming.locator('input').inputValue(),
+    )
+    const asked = llm.requests.at(-1)?.messages?.[0]?.content
+    check('the picture and its current name are what is sent', !!asked?.[1]?.image_url && asked[0].text.includes(picName))
+    check('and the dialog says so', /Sent to your provider: one image/.test(await naming.innerText()))
+    await page.screenshot({ path: join(SHOTS, '03-suggest-name.png') })
+    await page.keyboard.press('Escape')
+    await naming.waitFor({ state: 'detached' })
+    check('cancelling renames nothing', (await pic.locator('.note-row-title').innerText()).trim() === picName)
+    llm.reply = '(no name)'
+    await pic.click({ button: 'right' })
+    await page.locator('.menu-item:has-text("Suggest a name…")').click()
+    await naming.locator('.callout').waitFor()
+    check(
+      'with no name to offer it says so, and there is nothing to press',
+      (await naming.locator('input').inputValue()) === picName && (await naming.locator('.btn-primary').isDisabled()),
+    )
+    await page.keyboard.press('Escape')
+    await naming.waitFor({ state: 'detached' })
+    await page.locator('.side-row:has-text("All Notes")').first().click()
+    await page.waitForTimeout(300)
     llm.reply = '```\nINVOICE 4821\nTOTAL 12.40\n```'
 
     /* ---- changing a passage ---------------------------------------------

@@ -119,27 +119,34 @@ func (a *Admin) dropPhoto(name string) error {
 
 /* --------------------------------------------------------------- the pages */
 
-// photoURLs are the photos this page may show, by user. On /account/ those are
+// maySee says whose photo and name this page may show. On /account/ those are
 // the signed-in user's and those of the people in a folder with them.
+func (w *web) maySee() func(name string) bool {
+	if !w.account {
+		return func(string) bool { return true }
+	}
+	known := map[string]bool{w.me: true}
+	if s, err := readShared(w.env.sharedFile()); err == nil {
+		for _, f := range s.Folders {
+			if f.Removed == nil && f.member(w.me) != nil {
+				for _, m := range f.Members {
+					known[m.User] = true
+				}
+			}
+		}
+	}
+	return func(name string) bool { return known[name] }
+}
+
+// photoURLs are the photos this page may show, by user.
 func (w *web) photoURLs() map[string]string {
 	files, err := os.ReadDir(w.env.photosDir())
 	if err != nil || len(files) == 0 {
 		return nil
 	}
-	portal, may := "/admin/", func(string) bool { return true }
+	portal, may := "/admin/", w.maySee()
 	if w.account {
 		portal = "/account/"
-		known := map[string]bool{w.me: true}
-		if s, err := readShared(w.env.sharedFile()); err == nil {
-			for _, f := range s.Folders {
-				if f.Removed == nil && f.member(w.me) != nil {
-					for _, m := range f.Members {
-						known[m.User] = true
-					}
-				}
-			}
-		}
-		may = func(name string) bool { return known[name] }
 	}
 	out := map[string]string{}
 	for _, d := range files {

@@ -1,13 +1,14 @@
 /** Full-screen viewer for any embedded file: image, video, audio, PDF or text. */
 
+import { activeAi } from '../app/serverai'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { attachmentUrl, getRaw } from '../core/vault'
 import { basename, formatBytes, mediaClass } from '../core/util'
 import { isConfigured } from '../core/llm'
-import { settings } from '../core/settings'
 import { lightboxPath } from './state'
 import { openTranscribe } from './TranscribeDialog'
-import { IconClose, IconDownload, IconTextScan } from './Icons'
+import { openFileUses, usesLabel } from './FileUsesDialog'
+import { IconClose, IconDownload, IconLink, IconTextScan } from './Icons'
 import { PdfView } from './PdfView'
 import { clampZoom } from './pdfLayout'
 import { clampView, FIT, pan, pinch, zoomTo, type Box, type Point, type View } from './zoom'
@@ -34,7 +35,7 @@ const TAP_MS = 400
 const TAP_SLOP = 8
 
 export function Lightbox() {
-  const { root } = useModalLayer(!!lightboxPath.value)
+  const { isTop, root } = useModalLayer(!!lightboxPath.value)
   const path = lightboxPath.value
   /*
    * Known before the hooks below, because the zoom keys and the toolbar have
@@ -90,6 +91,8 @@ export function Lightbox() {
     if (!path) return
     setView(FIT)
     const onKey = (e: KeyboardEvent) => {
+      // Something is open over the picture, and the keys are its own.
+      if (!isTop()) return
       if (e.key === 'Escape') {
         /*
          * `stopPropagation` does not stop the other listeners already bound to
@@ -247,7 +250,7 @@ export function Lightbox() {
           * toolbar than no button at all, and the setting that brings it back is
           * one panel away.
           */}
-        {kind === 'image' && !!url && isConfigured(settings.value.ai, 'vision') && (
+        {kind === 'image' && !!url && isConfigured(activeAi.value, 'vision') && (
           <button
             class="icon-btn"
             onClick={() => {
@@ -260,6 +263,9 @@ export function Lightbox() {
             <IconTextScan />
           </button>
         )}
+        <button class="icon-btn" onClick={() => openFileUses(path)} title={usesLabel(path)}>
+          <IconLink />
+        </button>
         <button class="icon-btn" onClick={download} title="Download">
           <IconDownload />
         </button>

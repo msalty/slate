@@ -17,6 +17,7 @@
 
 {{define "password-input"}}<span class="pw"><input name="password" type="password" minlength="12" maxlength="256" autocomplete="new-password" spellcheck="false" autocapitalize="none"{{if .}} required{{end}}><button type="button" class="btn small quiet reveal" data-reveal hidden><span>Show</span></button></span>{{end}}
 
+{{define "icon-spark"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4l1.8 5.2L18 11l-5.2 1.8L11 18l-1.8-5.2L4 11l5.2-1.8z"/><path d="M18.5 16v4M16.5 18h4"/></svg>{{end}}
 {{define "copy"}}<button type="button" class="btn small" data-copy="{{.}}" hidden>{{template "icon-copy"}}<span>Copy</span></button>{{end}}
 
 {{define "head"}}<!doctype html>
@@ -44,11 +45,12 @@
 {{else}}<a class="side-row" href="/admin/"{{if eq $s "home"}} aria-current="page"{{end}}>{{template "icon-home"}}<span>Dashboard</span></a>
 <a class="side-row" href="/admin/users"{{if eq $s "users"}} aria-current="page"{{end}}>{{template "icon-person"}}<span>Users</span></a>
 <a class="side-row" href="/admin/shared"{{if eq $s "shared"}} aria-current="page"{{end}}>{{template "icon-users"}}<span>Shared folders</span></a>
+<a class="side-row" href="/admin/ai"{{if eq $s "ai"}} aria-current="page"{{end}}>{{template "icon-spark"}}<span>AI</span></a>
 <a class="side-row" href="/admin/archive"{{if eq $s "archive"}} aria-current="page"{{end}}>{{template "icon-trash"}}<span>Archive</span></a>
 <a class="side-row" href="/admin/server"{{if eq $s "server"}} aria-current="page"{{end}}>{{template "icon-server"}}<span>Server</span></a>
 {{end}}
 <div class="side-foot"><a class="side-row open-app" href="/" target="_blank" rel="noopener">Open Slate{{template "icon-external"}}</a>
-{{if .Account}}<p class="side-me">{{template "avatar" (dict "Name" .Me "Photos" $.Photos)}}<span>{{.Me}}</span></p>{{end}}</div>
+{{if .Account}}<p class="side-me">{{template "avatar" (dict "Name" .Me "Photos" $.Photos)}}<span>{{or (index .Profiles .Me).Full .Me}}</span></p>{{end}}</div>
 </nav>{{end}}
 </header>
 {{end}}
@@ -56,6 +58,14 @@
 {{define "foot"}}</main></body></html>{{end}}
 
 {{define "avatar"}}<span class="avatar" aria-hidden="true">{{with .Photos}}{{with index . $.Name}}<img src="{{.}}" alt="">{{else}}{{initial $.Name}}{{end}}{{else}}{{initial .Name}}{{end}}</span>{{end}}
+
+{{/* A person in a list: their name if they gave one, and always their user name,
+     which is the one nobody else can have. */}}
+{{define "real-name"}}{{with (index .Profiles .Name).Full}}<span class="real-name">{{.}}</span>{{end}}{{end}}
+
+{{define "profile-fields"}}<div class="form-row"><label><span>First name <small>· optional</small></span><input name="first" maxlength="64" value="{{.P.First}}" autocomplete="{{if .Own}}given-name{{else}}off{{end}}" spellcheck="false"></label>
+<label><span>Last name <small>· optional</small></span><input name="last" maxlength="64" value="{{.P.Last}}" autocomplete="{{if .Own}}family-name{{else}}off{{end}}" spellcheck="false"></label></div>
+<label><span>Email address <small>· optional</small></span><input name="email" type="email" maxlength="254" value="{{.P.Email}}" autocomplete="{{if .Own}}email{{else}}off{{end}}"></label>{{end}}
 
 {{/* Without the script this is a file field and an Upload button; with it, one
      button that picks, crops and sends. */}}

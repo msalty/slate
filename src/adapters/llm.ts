@@ -56,6 +56,8 @@ async function call(ai: AiSettings, url: string, init: RequestInit, timeoutMs: n
     res = await fetch(url, {
       ...init,
       headers: { 'Content-Type': 'application/json', ...authHeaders(ai), ...init.headers },
+      // Never a prompt for a password, and never a cookie.
+      credentials: 'omit',
       signal: timeoutSignal(timeoutMs),
     })
   } catch (e) {
@@ -156,6 +158,7 @@ export async function streamText(
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...authHeaders(ai) },
       body,
+      credentials: 'omit',
       signal,
     })
   } catch (e) {

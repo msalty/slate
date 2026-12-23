@@ -1173,48 +1173,54 @@ export const unresolvedLinks = computed(() => {
 })
 
 /**
- * Attachments no note points at.
- *
- * A file nothing references is dead weight: it syncs to every device, it takes
- * space, and no screen will ever show it again — and it is invisible, because
- * the only way to notice is to check every note by hand. So the Files browser
- * marks them, and the vault stays something you could hand to someone else and
- * have it all make sense.
+ * Which notes use each attachment: its path, to the paths of the notes that
+ * embed or link it. A file nothing uses is not in the map.
  *
  * References resolve the way `resolveEmbed` resolves them — exact path, then
  * relative to the linking note, then by bare filename — but against a prepared
  * index instead, because the shared-name fallback is a scan of the whole vault
- * and this runs over every link in every note.
+ * and this runs over every link in every note. A bare name that several files
+ * share counts as a use of each of them: this is what decides whether a file is
+ * safe to delete, so it errs towards "used".
+ *
+ * Reads what a note says (`viewOf`), not what is stored, or a picture used only
+ * in an encrypted note would look unused even while the vault is unlocked.
+ * While it is locked those notes cannot be read at all: see `unreadableNotes`.
  */
-export const orphanFiles = computed<Set<string>>(() => {
-  const unused = new Set<string>()
+export const fileUses = computed<Map<string, string[]>>(() => {
+  const uses = new Map<string, string[]>()
   const byName = new Map<string, string[]>()
   for (const f of attachments.value) {
-    unused.add(f.path)
     const key = basename(f.path).toLowerCase()
     const same = byName.get(key)
     if (same) same.push(f.path)
     else byName.set(key, [f.path])
   }
-  if (!unused.size) return unused
+  if (!byName.size) return uses
 
+  const use = (file: string, from: string) => {
+    const by = uses.get(file)
+    if (!by) uses.set(file, [from])
+    else if (!by.includes(from)) by.push(from)
+  }
   const claim = (ref: string, from: string) => {
     let clean = ref.trim()
     if (!clean || /^[a-z]+:/i.test(clean)) return
     clean = decodeLinkPath(clean)
     ;[clean] = splitSizeFragment(clean)
-    for (const c of [normPath(clean), joinPath(dirname(from), clean)]) {
-      if (unused.delete(c)) return
-      // Resolved, but to a note or to a file already accounted for. Either way
-      // the filename fallback below must not fire and claim a different file.
-      if (exists(c)) return
+    for (const c of candidatesFor(clean, from)) {
+      if (!exists(c)) continue
+      // Resolved, whether to a file or to a note: the filename fallback below
+      // must not fire as well and claim a different file.
+      if (files.get(c)!.kind === 'attachment') use(c, from)
+      return
     }
-    for (const p of byName.get(basename(clean).toLowerCase()) ?? []) unused.delete(p)
+    for (const p of byName.get(basename(clean).toLowerCase()) ?? []) use(p, from)
   }
 
   for (const e of notes.value) {
-    if (!unused.size) break
-    const text = files.get(e.path)?.text
+    const f = files.get(e.path)
+    const text = f && viewOf(f)
     if (!text) continue
     const regions = codeRegions(text)
     // Embeds and plain links alike: `[[logo.png]]` and `[the spec](spec.pdf)`
@@ -1222,7 +1228,29 @@ export const orphanFiles = computed<Set<string>>(() => {
     for (const l of scanWikiLinks(text, regions)) claim(l.target, e.path)
     for (const l of scanMdLinks(text, regions)) claim(l.url, e.path)
   }
-  return unused
+  return uses
+})
+
+/**
+ * How many encrypted notes cannot be read now, so nobody can say which files
+ * they use: all of them while the vault is locked.
+ */
+export const unreadableNotes = computed(
+  () => notes.value.filter((e) => e.encrypted === 'sealed').length,
+)
+
+/**
+ * Attachments no note points at.
+ *
+ * A file nothing references is dead weight: it syncs to every device, it takes
+ * space, and no screen will ever show it again — and it is invisible, because
+ * the only way to notice is to check every note by hand. So the Files browser
+ * marks them, and the vault stays something you could hand to someone else and
+ * have it all make sense.
+ */
+export const orphanFiles = computed<Set<string>>(() => {
+  const uses = fileUses.value
+  return new Set(attachments.value.filter((f) => !uses.has(f.path)).map((f) => f.path))
 })
 
 /* ------------------------------------------------------------------ lookup */
