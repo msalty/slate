@@ -60,9 +60,9 @@
 <div class="section-title">Members</div>
 <div class="card">
 <ul class="folder-list">
-{{range $m := $f.Members}}<li>{{template "avatar" $m.User}}<span class="finfo"><span class="fname">{{$m.User}}</span>{{if eq $m.User $f.Owner}}<span class="tag">Owner</span>{{end}}</span>
+{{range $m := $f.Members}}<li>{{template "avatar" (dict "Name" $m.User "Photos" $.Photos)}}<span class="finfo"><span class="fname">{{$m.User}}</span>{{if eq $m.User $f.Owner}}<span class="tag">Owner</span>{{end}}</span>
 {{if and $f.Mine (ne $m.User $.Me)}}<span class="tools"><form method="post" action="/account/member-remove">{{template "shared-hidden" (dict "Token" $.Token "ID" $f.ID "User" $m.User)}}<button class="btn small quiet danger">Remove</button></form></span>{{end}}</li>
-{{end}}{{if $f.Mine}}{{range $i := $f.Invites}}<li>{{template "avatar" $i.User}}<span class="finfo"><span class="fname">{{$i.User}}</span><span class="tag">Invited</span></span>
+{{end}}{{if $f.Mine}}{{range $i := $f.Invites}}<li>{{template "avatar" (dict "Name" $i.User "Photos" $.Photos)}}<span class="finfo"><span class="fname">{{$i.User}}</span><span class="tag">Invited</span></span>
 <span class="tools">{{template "copy-link" $f.Link}}<form method="post" action="/account/uninvite">{{template "shared-hidden" (dict "Token" $.Token "ID" $f.ID "User" $i.User)}}<button class="btn small quiet danger">Cancel</button></form></span></li>
 {{end}}{{end}}</ul>
 {{if and $f.Mine $f.Invites}}<p class="hint">Send the people you invited this address. They sign in as themselves: <span class="mono">{{$f.Link}}</span></p>{{end}}
@@ -123,7 +123,9 @@
 
 {{define "account-profile"}}{{template "head" .}}<main class="narrow">
 <h1>Profile &amp; password</h1>
-<div class="card who-head page-head">{{template "avatar" .Me}}<div class="who"><h2>{{.Me}}</h2><p class="meta">Your user name is part of your address, so it cannot be changed.</p></div></div>
+<div class="card who-head page-head">{{template "avatar" (dict "Name" .Me "Photos" $.Photos)}}<div class="who"><h2>{{.Me}}</h2><p class="meta">Your user name is part of your address, so it cannot be changed.</p></div></div>
+<div class="section-title">Photo</div>
+<div class="card manage"><div><p><span class="hint">Seen by whoever runs this server and the people you share a folder with. It is cropped to a square, and where it was taken is left out.</span></p>{{template "photo-form" (dict "To" "/account/photo" "Token" .Token "Name" .Me "Has" (index .Photos .Me))}}</div></div>
 <div class="section-title">Change your password</div>
 <form method="post" action="/account/password" class="card stack" autocomplete="off">
 <input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="username" value="{{.Me}}" autocomplete="username">

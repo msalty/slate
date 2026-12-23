@@ -104,6 +104,8 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			asset(rw, "text/css; charset=utf-8", adminCSS)
 		case "/admin/admin.js":
 			asset(rw, "text/javascript; charset=utf-8", adminJS)
+		case "/admin/photo":
+			w.servePhoto(rw, r)
 		case "/admin/qr":
 			w.serveQR(rw, r, r.URL.Query().Get("name"))
 		case "/admin/remove":
@@ -142,6 +144,12 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if path == "/admin/photo" && sameOrigin(r) {
+		if err := w.readPhotoForm(rw, r, r.Body); err != nil {
+			w.refused(rw, r, err)
+			return
+		}
+	}
 	if !sameOrigin(r) || !hmac.Equal([]byte(r.PostFormValue("token")), []byte(tok)) {
 		http.Error(rw, "This form did not come from this admin page. Reload the page and try again.", http.StatusForbidden)
 		return
@@ -156,6 +164,8 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	switch path {
+	case "/admin/photo", "/admin/photo/remove":
+		w.postPhoto(rw, r, name, "/admin/user?name="+url.QueryEscape(name), path != "/admin/photo")
 	case "/admin/add":
 		pw, kept, err := w.admin.AddUser(name, r.PostFormValue("password"))
 		if err != nil {
@@ -293,6 +303,7 @@ func (w *web) page(rw http.ResponseWriter, status int, name string, data map[str
 	data["Account"] = w.account
 	data["Me"], data["InviteCount"] = w.me, w.invites
 	data["Section"] = sectionOf[name]
+	data["Photos"] = w.photoURLs()
 	data["Title"] = sectionTitle[sectionOf[name]]
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.WriteHeader(status)

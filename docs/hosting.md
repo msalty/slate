@@ -263,6 +263,15 @@ password file, create correctly owned folders and reload Apache without root.
   name of a folder found in `.deleted/`, moves it to `.deleted/.erasing-*` in one
   step so that it is never listed half gone, and then erases it. What a
   container stopped halfway leaves there goes at the next start.
+- **Photos:** a user's photo is `/config/photos/<name>.jpg`, set on `/account/`
+  by the user or on their page by the admin. An upload (`POST …/photo`, up to 10
+  MiB and 25 megapixels) is never kept: the server decodes it, crops its middle to
+  a square of 256 pixels and writes a new JPEG, so the place and time it was taken
+  do not get in. The page's script crops it first, which is also what turns a
+  photo upright and reads formats such as HEIC where the browser can. It is
+  served to the admin, the user, and the people in a shared folder with them;
+  to anyone else it is a 404, as for a user who has none. Removing a user deletes
+  their photo, and a restore does not bring it back.
 - **Server:** the image's version and the free space on the volume that holds
   the vaults, with a bar. Below 2 GiB or 5% free, the dashboard says so under
   "Needs attention", with vaults and shared folders missing on the disk and
@@ -319,7 +328,7 @@ unchanged. Slate itself never moves or copies.
   `.deleted/`. The bridge, when it runs,
   mounts the same volume and writes into one user's folder.
 - `/config`: `users.htpasswd`, `vault-folders` and `shared-folders.json` (who is
-  in which shared folder, and where). Back it up with the vaults; without it, every
+  in which shared folder, and where), and `photos/`. Back it up with the vaults; without it, every
   user needs a new password.
 
 **Environment.**
@@ -653,6 +662,8 @@ The admin page:
       once. So does a password the admin types; a short one is refused.
 - [x] Removing a user moves their folder to `.deleted/` with nothing erased,
       and their URL answers 403 at once.
+- [x] A photo is made square and small, without what the camera wrote in it, and
+      only the admin and people in a folder together see it.
 - [x] The archive gives back a user, a vault folder and a shared folder, with
       their files. Deleting one asks for its name, takes no path, and leaves
       nothing behind.

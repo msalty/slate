@@ -48,14 +48,21 @@
 <a class="side-row" href="/admin/server"{{if eq $s "server"}} aria-current="page"{{end}}>{{template "icon-server"}}<span>Server</span></a>
 {{end}}
 <div class="side-foot"><a class="side-row open-app" href="/" target="_blank" rel="noopener">Open Slate{{template "icon-external"}}</a>
-{{if .Account}}<p class="side-me">{{template "avatar" .Me}}<span>{{.Me}}</span></p>{{end}}</div>
+{{if .Account}}<p class="side-me">{{template "avatar" (dict "Name" .Me "Photos" $.Photos)}}<span>{{.Me}}</span></p>{{end}}</div>
 </nav>{{end}}
 </header>
 {{end}}
 
 {{define "foot"}}</main></body></html>{{end}}
 
-{{define "avatar"}}<span class="avatar" aria-hidden="true">{{initial .}}</span>{{end}}
+{{define "avatar"}}<span class="avatar" aria-hidden="true">{{with .Photos}}{{with index . $.Name}}<img src="{{.}}" alt="">{{else}}{{initial $.Name}}{{end}}{{else}}{{initial .Name}}{{end}}</span>{{end}}
+
+{{/* Without the script this is a file field and an Upload button; with it, one
+     button that picks, crops and sends. */}}
+{{define "photo-form"}}<div class="photo-forms"><form method="post" action="{{.To}}" enctype="multipart/form-data" data-photo>
+<input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="name" value="{{.Name}}">
+<input type="file" name="photo" accept="image/*" required aria-label="Photo"><button class="btn">Upload</button><button type="button" class="btn" data-pick hidden>{{if .Has}}Change photo…{{else}}Choose photo…{{end}}</button>
+</form>{{if .Has}}<form method="post" action="{{.To}}/remove"><input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="name" value="{{.Name}}"><button class="btn danger">Remove</button></form>{{end}}</div>{{end}}
 
 {{/* The size, count and last change of a vault or a folder. */}}
 {{define "meta"}}<p class="meta">{{count .S.Files "file"}}<span class="dot">·</span>{{bytes .S.Bytes}}<span class="dot">·</span>{{if .S.LastChange.IsZero}}empty{{else}}<span title="{{utc .S.LastChange}}">changed {{ago .S.LastChange .Now}}</span>{{end}}</p>{{end}}

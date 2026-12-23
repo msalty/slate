@@ -360,6 +360,10 @@ func (a *Admin) RemoveUser(name string) (archived string, err error) {
 		if err := a.dropFolders(name); err != nil {
 			return err
 		}
+		// Not archived: whoever has the name next is somebody else.
+		if err := a.dropPhoto(name); err != nil {
+			return err
+		}
 		if i >= 0 {
 			users = append(users[:i], users[i+1:]...)
 			if err := writeUsers(a.env.usersFile(), users); err != nil {

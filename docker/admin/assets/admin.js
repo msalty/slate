@@ -90,3 +90,38 @@ for (const form of document.querySelectorAll('form[data-filter]')) {
   })
   for (const select of form.querySelectorAll('select')) select.addEventListener('change', () => form.submit())
 }
+
+// Pick a photo, crop its middle to a square and send it. Drawing it again also
+// leaves out where it was taken. The server does all of this too, so a picture
+// this browser cannot draw is sent as it is, for the server to judge.
+for (const form of document.querySelectorAll('form[data-photo]')) {
+  const file = form.querySelector('input[type=file]')
+  const pick = form.querySelector('[data-pick]')
+  file.hidden = true
+  form.querySelector('button:not([type])').hidden = true
+  pick.hidden = false
+  pick.addEventListener('click', () => file.click())
+  file.addEventListener('change', async () => {
+    if (!file.files.length) return
+    pick.disabled = true
+    pick.textContent = 'Uploading…'
+    try {
+      const picture = await createImageBitmap(file.files[0])
+      const crop = Math.min(picture.width, picture.height)
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = Math.min(crop, 512)
+      const draw = canvas.getContext('2d')
+      draw.fillStyle = '#fff'
+      draw.fillRect(0, 0, canvas.width, canvas.height)
+      draw.imageSmoothingQuality = 'high'
+      draw.drawImage(picture, (picture.width - crop) / 2, (picture.height - crop) / 2, crop, crop, 0, 0, canvas.width, canvas.height)
+      const blob = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.9))
+      const list = new DataTransfer()
+      list.items.add(new File([blob], 'photo.jpg', { type: 'image/jpeg' }))
+      file.files = list.files
+    } catch {
+      // Not a picture, or not one this browser knows.
+    }
+    form.submit()
+  })
+}

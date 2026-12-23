@@ -279,6 +279,25 @@ expect "the old one is refused at once" 401 "$(code "${A[@]}" "$U/account/")"
 A=(-u "alice:alice chose this one")
 expect "and the new one opens her vault" 207 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 0' "$U/dav/alice/")"
 
+echo "Photos"
+python3 - "$WORK/photo.png" <<'PY'
+import struct, sys, zlib
+def chunk(kind, data): return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+w, h = 900, 600
+rows = b''.join(b'\0' + bytes([200, 80, 40]) * w for _ in range(h))
+open(sys.argv[1], 'wb').write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'tEXt', b'Comment\0GPS-51.5') + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+PY
+expect "bob adds a photo" 303 "$(code "${B[@]}" -H "Origin: $U" -F "token=${TOK[bob]}" -F "photo=@$WORK/photo.png" "$U/account/photo")"
+expect "it is a JPEG" "200 image/jpeg" "$(body -o "$WORK/got.jpg" -w '%{http_code} %{content_type}' "${B[@]}" "$U/account/photo?name=bob")"
+expect "without what else was in the file" 0 "$(grep -c GPS "$WORK/got.jpg")"
+expect "alice, in a folder with him, sees it" 200 "$(code "${A[@]}" "$U/account/photo?name=bob")"
+expect "a sign-in is needed" 401 "$(code "$U/account/photo?name=bob")"
+expect "it is private on disk" "600 1000" "$(docker exec "$C" stat -c '%a %u' /config/photos/bob.jpg)"
+head -c 12000000 /dev/zero >"$WORK/big.jpg"
+expect "one that is too large says so" 1 "$(body "${B[@]}" -H "Origin: $U" -H 'Expect:' -F "token=${TOK[bob]}" -F "photo=@$WORK/big.jpg" "$U/account/photo" | grep -c 'too large')"
+expect "the admin takes it away" 303 "$(code "${ADMIN[@]}" -H "Origin: $U" --data-urlencode "token=$TOKEN" --data-urlencode name=bob "$U/admin/photo/remove")"
+expect "and it is gone" 404 "$(code "${B[@]}" "$U/account/photo?name=bob")"
+
 echo "The archive"
 archive() { # ACTION [field=value...]
   local action=$1 args=(); shift

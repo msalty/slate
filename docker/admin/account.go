@@ -25,7 +25,7 @@ func byScript(w *web) http.Handler {
 		// it cut the connection five seconds later, before the answer was
 		// complete.
 		body := r.Body
-		defer io.Copy(io.Discard, io.LimitReader(body, 1<<20))
+		defer io.Copy(io.Discard, io.LimitReader(body, drainLimit))
 		script, info := os.Getenv("SCRIPT_NAME"), os.Getenv("PATH_INFO")
 		r.URL.Path = script + info
 		switch script {
@@ -132,7 +132,8 @@ func (w *web) confirmed(r *http.Request, id string) error {
 func (w *web) serveAccount(rw http.ResponseWriter, r *http.Request) {
 	w.account = true
 	rw.Header().Set("Cache-Control", "no-store")
-	r.Body = http.MaxBytesReader(rw, r.Body, maxBody)
+	body := r.Body
+	r.Body = http.MaxBytesReader(rw, body, maxBody)
 	me := w.user(r)
 	users, err := readUsers(w.env.usersFile())
 	if err != nil {
@@ -173,6 +174,8 @@ func (w *web) serveAccount(rw http.ResponseWriter, r *http.Request) {
 			asset(rw, "text/css; charset=utf-8", adminCSS)
 		case "/account/account.js":
 			asset(rw, "text/javascript; charset=utf-8", adminJS)
+		case "/account/photo":
+			w.servePhoto(rw, r)
 		case "/account/qr":
 			w.serveQR(rw, r, me)
 		case "/account":
@@ -195,8 +198,18 @@ func (w *web) serveAccount(rw http.ResponseWriter, r *http.Request) {
 			http.NotFound(rw, r)
 		}
 	case http.MethodPost:
+		if path == "/account/photo" && sameOrigin(r) {
+			if err := w.readPhotoForm(rw, r, body); err != nil {
+				w.refused(rw, r, err)
+				return
+			}
+		}
 		if !sameOrigin(r) || !hmac.Equal([]byte(r.PostFormValue("token")), []byte(tok)) {
 			http.Error(rw, "This form did not come from this page. Reload the page and try again.", http.StatusForbidden)
+			return
+		}
+		if path == "/account/photo" || path == "/account/photo/remove" {
+			w.postPhoto(rw, r, me, "/account/profile", path != "/account/photo")
 			return
 		}
 		w.accountForm(rw, r, me, strings.TrimPrefix(path, "/account/"))
