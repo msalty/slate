@@ -604,6 +604,9 @@ path of their own, and Slate looks there first (`candidatesFor` in
 
 #### Next steps
 
+AI set up once for everyone on the server is designed, not built: see
+[ai-profiles.md](ai-profiles.md).
+
 - **Read-only members.** Easy to refuse on the server, but Slate would send
   each refused edit again on every sync, forever. It has to learn that a folder
   is read-only first.
