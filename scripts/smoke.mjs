@@ -749,6 +749,16 @@ try {
     check('lightbox opens on image click', lb)
     if (lb) await page.screenshot({ path: join(SHOTS, '02-lightbox.png') })
 
+    /* ---- where the file is used ---------------------------------------- */
+    await page.locator('.lightbox-bar .icon-btn[title^="Used in"]').click()
+    const uses = page.locator('[data-id="file-uses"]')
+    await uses.waitFor()
+    check('the viewer lists the notes a file is used in', (await uses.locator('.mention-row').count()) > 0)
+    await page.screenshot({ path: join(SHOTS, '02-file-uses.png') })
+    await page.keyboard.press('Escape')
+    await uses.waitFor({ state: 'detached' })
+    check('and Escape closes that list, not the picture', await page.locator('.lightbox').isVisible())
+
     /* ---- pinching a picture ---------------------------------------------
      * Zoom buttons are a poor substitute for fingers on a phone, so the
      * viewer takes the gesture itself. Touch is dispatched through CDP

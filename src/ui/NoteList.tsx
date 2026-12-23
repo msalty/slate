@@ -63,7 +63,8 @@ import { SwipeRow, type SwipeAction } from './SwipeRow'
 import { Highlight } from './Highlight'
 import { openPrompt } from './PromptDialog'
 import { movedNotice, noteDragProps } from './dragNote'
-import { confirmDelete, confirmMove } from './sharedUi'
+import { confirmDelete, confirmDeleteFile, confirmMove } from './sharedUi'
+import { openFileUses, unreadableNotice, usesLabel } from './FileUsesDialog'
 import { SharedView } from './SharedView'
 import { layoutMode, toggleSidebar } from './layout'
 import { MobileScopeBar } from './Mobile'
@@ -756,6 +757,7 @@ function fileMenu(f: { path: string }): MenuItem[] {
   const name = basename(f.path)
   return [
     { label: 'Open', onSelect: () => (lightboxPath.value = f.path) },
+    { label: `${usesLabel(f.path)}…`, onSelect: () => openFileUses(f.path) },
     { label: 'Rename…', onSelect: () => renameFilePrompt(f.path) },
     {
       label: 'Copy path',
@@ -773,7 +775,7 @@ function fileMenu(f: { path: string }): MenuItem[] {
       danger: true,
       separated: true,
       onSelect: async () => {
-        if (!confirmDelete(f.path, basename(f.path))) return
+        if (!confirmDeleteFile(f.path)) return
         await deleteFile(f.path)
         notify(`Moved ${name} to Deleted`)
       },
@@ -794,7 +796,7 @@ function FileRow({ f, orphan }: { f: VaultFile; orphan: boolean }) {
       label: 'Delete',
       danger: true,
       onSelect: async () => {
-        if (!confirmDelete(f.path, basename(f.path))) return
+        if (!confirmDeleteFile(f.path)) return
         await deleteFile(f.path)
         notify(`Moved ${basename(f.path)} to Deleted`)
       },
@@ -825,7 +827,7 @@ function FileRow({ f, orphan }: { f: VaultFile; orphan: boolean }) {
               */}
             <span class="note-row-date">{relativeTime(f.mtime)}</span>
             {orphan && (
-              <span class="orphan-tag" title="No note references this file">
+              <span class="orphan-tag" title={['No note references this file.', unreadableNotice()].filter(Boolean).join(' ')}>
                 Orphaned
               </span>
             )}
@@ -886,7 +888,7 @@ function FilesView() {
             title={
               only
                 ? 'Show every file again'
-                : 'Show only files that no note references — safe to delete, or worth linking somewhere'
+                : `Show only files that no note references. ${unreadableNotice() ?? 'They are safe to delete, or worth linking somewhere.'}`
             }
             onClick={() => (orphansOnly.value = !only)}
           >

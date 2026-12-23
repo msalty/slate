@@ -2,7 +2,8 @@
 
 import { isWithin, sharedHolding, sharedUnder, sharedWith } from '../core/shared'
 import { deleteFolder, type FolderNode } from '../core/folders'
-import { frozenReason, getEntry } from '../core/vault'
+import { basename } from '../core/util'
+import { fileUses, frozenReason, getEntry } from '../core/vault'
 import { openConfirm } from './ConfirmDialog'
 import { notify } from './state'
 
@@ -10,20 +11,36 @@ import { notify } from './state'
  * Before deleting one note or file: true to go ahead.
  *
  * In a shared folder it goes for everybody, so it is always asked there.
- * Elsewhere only where it always was (`ask`).
+ * Elsewhere only where it always was (`ask`). `detail` is one more line about
+ * what deleting it does.
  */
-export function confirmDelete(path: string, title: string, ask = false): boolean {
+export function confirmDelete(path: string, title: string, ask = false, detail?: string): boolean {
   const why = frozenReason(path)
   if (why) {
     notify(why, 'error')
     return false
   }
   const shared = sharedHolding(path)
+  const more = detail ? `\n\n${detail}` : ''
   if (shared)
     return confirm(
-      `Delete "${title}" for everyone?\n\nIt is in the shared folder “${shared.name}”, shared ${sharedWith(shared)}. Only you will find it in Deleted.`,
+      `Delete "${title}" for everyone?${more}\n\nIt is in the shared folder “${shared.name}”, shared ${sharedWith(shared)}. Only you will find it in Deleted.`,
     )
-  return !ask || confirm(`Move "${title}" to Deleted?`)
+  return !ask || confirm(`Move "${title}" to Deleted?${more}`)
+}
+
+/**
+ * Before deleting a file: asked wherever notes still use it, since they would be
+ * left pointing at nothing, and always in a shared folder.
+ */
+export function confirmDeleteFile(path: string): boolean {
+  const n = fileUses.peek().get(path)?.length ?? 0
+  return confirmDelete(
+    path,
+    basename(path),
+    n > 0,
+    n ? `${n} note${n === 1 ? ' uses' : 's use'} this file and will no longer show it.` : undefined,
+  )
 }
 
 /** The folders whose "everyone can read this" has been read, on this device. */

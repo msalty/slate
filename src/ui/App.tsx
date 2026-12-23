@@ -11,6 +11,7 @@ import { ContextMenu } from './Menu'
 import { TagFolderDialog } from './TagFolderDialog'
 import { LinkDialog } from './LinkDialog'
 import { FilePicker } from './FilePicker'
+import { FileUsesDialog } from './FileUsesDialog'
 import { NotePicker } from './NotePicker'
 import { PromptDialog } from './PromptDialog'
 import { openSecretMenu } from './encryptionUi'
@@ -705,6 +706,7 @@ export function App() {
       <ConfirmDialog />
       <NewEventDialog />
       <Lightbox />
+      <FileUsesDialog />
       <TranscribeDialog />
       <TransformDialog />
       <SummaryDialog />

@@ -106,6 +106,34 @@ describe('orphan files', () => {
   })
 })
 
+describe('where a file is used', () => {
+  it('names each note once, and leaves out a file nothing uses', async () => {
+    const v = await fresh()
+    await file(v, 'attachments/shot.png')
+    await file(v, 'attachments/stray.png')
+    const a = await v.createNote('', 'A', '![](attachments/shot.png) ![[shot.png]]\n')
+    const b = await v.createNote('Work', 'B', '[see](../attachments/shot.png)\n')
+    await v.createNote('', 'C', 'nothing\n')
+    expect([...v.fileUses.value.get('attachments/shot.png')!].sort()).toEqual([a, b].sort())
+    expect(v.fileUses.value.has('attachments/stray.png')).toBe(false)
+  })
+
+  it('counts a template, which is a note using a file too', async () => {
+    const v = await fresh()
+    await file(v, 'attachments/head.png')
+    const t = await v.createNote('Templates', 'Letter', '![[head.png]]\n')
+    expect(v.fileUses.value.get('attachments/head.png')).toEqual([t])
+  })
+
+  it('follows an exact path to one file, not to another of the same name', async () => {
+    const v = await fresh()
+    await file(v, 'a/logo.png')
+    await file(v, 'b/logo.png')
+    await v.createNote('', 'A', '![](a/logo.png)\n')
+    expect([...v.fileUses.value.keys()]).toEqual(['a/logo.png'])
+  })
+})
+
 describe('renaming a file', () => {
   it('repoints every reference, in the shape it was written', async () => {
     const v = await fresh()

@@ -20,7 +20,7 @@ npm run dev            # http://localhost:5173
 npm run build          # typecheck + production build into dist/
 npm run preview        # serve the production build
 npm test               # 1757 unit, two-device sync and folder round-trip tests
-node scripts/smoke.mjs # 901-check browser smoke test against dist/
+node scripts/smoke.mjs # 903-check browser smoke test against dist/
 node scripts/encryption-smoke.mjs # encryption, end to end, in the browser
 ```
 
@@ -480,6 +480,12 @@ reference was written in: a bare `![[logo.png]]` stays bare, a path relative to
 the note stays relative, a full vault path stays full. Right-click a file (or
 swipe it on a phone) to rename or delete it; deleted files go to Recently
 Deleted like anything else.
+
+**A file knows where it is used.** *Used in 3 notes…* in the same menu, and the
+link button in the image viewer, list the notes that embed or link the file, and
+each one opens from there. Deleting a file that notes still use asks first, and
+says how many. While the vault is locked, what an encrypted note uses can't be
+known, and the list says how many notes it could not check.
 
 **Files that nothing points at are flagged.** The Files browser marks every
 attachment no note references — embedded or plainly linked, by path, relative
@@ -3371,7 +3377,7 @@ and that is a better argument for the rail than the outline ever was.
 
 ```bash
 npm test                # 1757 unit + two-device sync + folder round-trip tests
-node scripts/smoke.mjs  # 901 checks in headless Chromium against dist/
+node scripts/smoke.mjs  # 903 checks in headless Chromium against dist/
 node scripts/encryption-smoke.mjs  # encryption, end to end, from an empty vault
 node scripts/shots.mjs  # regenerate screenshots/
 ```

@@ -7,7 +7,8 @@ import { isConfigured } from '../core/llm'
 import { settings } from '../core/settings'
 import { lightboxPath } from './state'
 import { openTranscribe } from './TranscribeDialog'
-import { IconClose, IconDownload, IconTextScan } from './Icons'
+import { openFileUses, usesLabel } from './FileUsesDialog'
+import { IconClose, IconDownload, IconLink, IconTextScan } from './Icons'
 import { PdfView } from './PdfView'
 import { clampZoom } from './pdfLayout'
 import { clampView, FIT, pan, pinch, zoomTo, type Box, type Point, type View } from './zoom'
@@ -34,7 +35,7 @@ const TAP_MS = 400
 const TAP_SLOP = 8
 
 export function Lightbox() {
-  const { root } = useModalLayer(!!lightboxPath.value)
+  const { isTop, root } = useModalLayer(!!lightboxPath.value)
   const path = lightboxPath.value
   /*
    * Known before the hooks below, because the zoom keys and the toolbar have
@@ -90,6 +91,8 @@ export function Lightbox() {
     if (!path) return
     setView(FIT)
     const onKey = (e: KeyboardEvent) => {
+      // Something is open over the picture, and the keys are its own.
+      if (!isTop()) return
       if (e.key === 'Escape') {
         /*
          * `stopPropagation` does not stop the other listeners already bound to
@@ -260,6 +263,9 @@ export function Lightbox() {
             <IconTextScan />
           </button>
         )}
+        <button class="icon-btn" onClick={() => openFileUses(path)} title={usesLabel(path)}>
+          <IconLink />
+        </button>
         <button class="icon-btn" onClick={download} title="Download">
           <IconDownload />
         </button>
