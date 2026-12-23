@@ -97,7 +97,7 @@ const idleAfter = 90 * 24 * time.Hour
 
 func (u UserRow) needsAttention() bool { return !u.SignIn || !u.Stats.Exists || u.StatsErr != "" }
 
-func usersListing(l listQuery, users []UserRow, now time.Time) listing[UserRow] {
+func usersListing(l listQuery, users []UserRow, about map[string]profile, now time.Time) listing[UserRow] {
 	return newListing(l, users, func(u UserRow) bool {
 		switch l.Show {
 		case "attention":
@@ -109,7 +109,7 @@ func usersListing(l listQuery, users []UserRow, now time.Time) listing[UserRow] 
 		}
 		return true
 	}, func(u UserRow) string {
-		text := u.Name
+		text := u.Name + " " + about[u.Name].Full() + " " + about[u.Name].Email
 		for _, f := range u.Folders {
 			text += " " + f.Name
 		}
@@ -117,7 +117,7 @@ func usersListing(l listQuery, users []UserRow, now time.Time) listing[UserRow] 
 	}, func(u UserRow) Stats { return u.Stats })
 }
 
-func sharesListing(l listQuery, shares []SharedRow) listing[SharedRow] {
+func sharesListing(l listQuery, shares []SharedRow, about map[string]profile) listing[SharedRow] {
 	return newListing(l, shares, func(s SharedRow) bool {
 		switch l.Show {
 		case "invited":
@@ -129,10 +129,10 @@ func sharesListing(l listQuery, shares []SharedRow) listing[SharedRow] {
 	}, func(s SharedRow) string {
 		text := s.Name
 		for _, m := range s.Members {
-			text += " " + m.User
+			text += " " + m.User + " " + about[m.User].Full()
 		}
 		for _, i := range s.Invites {
-			text += " " + i.User
+			text += " " + i.User + " " + about[i.User].Full()
 		}
 		return text
 	}, func(s SharedRow) Stats { return s.Stats })
@@ -240,7 +240,7 @@ func (w *web) adminData(r *http.Request, path string, data map[string]any) (page
 			return "", err
 		}
 		if path == "/admin/shared" {
-			data["L"] = sharesListing(readQuery(r), rows)
+			data["L"] = sharesListing(readQuery(r), rows, w.profiles())
 			return "shares", nil
 		}
 		for _, s := range rows {
@@ -260,7 +260,7 @@ func (w *web) adminData(r *http.Request, path string, data map[string]any) (page
 		return "", err
 	}
 	if path == "/admin/users" {
-		data["L"] = usersListing(readQuery(r), o.Users, w.now())
+		data["L"] = usersListing(readQuery(r), o.Users, w.profiles(), w.now())
 		return "users", nil
 	}
 	s := serverStatus(w.env)

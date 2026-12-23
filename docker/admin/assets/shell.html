@@ -48,7 +48,7 @@
 <a class="side-row" href="/admin/server"{{if eq $s "server"}} aria-current="page"{{end}}>{{template "icon-server"}}<span>Server</span></a>
 {{end}}
 <div class="side-foot"><a class="side-row open-app" href="/" target="_blank" rel="noopener">Open Slate{{template "icon-external"}}</a>
-{{if .Account}}<p class="side-me">{{template "avatar" (dict "Name" .Me "Photos" $.Photos)}}<span>{{.Me}}</span></p>{{end}}</div>
+{{if .Account}}<p class="side-me">{{template "avatar" (dict "Name" .Me "Photos" $.Photos)}}<span>{{or (index .Profiles .Me).Full .Me}}</span></p>{{end}}</div>
 </nav>{{end}}
 </header>
 {{end}}
@@ -56,6 +56,14 @@
 {{define "foot"}}</main></body></html>{{end}}
 
 {{define "avatar"}}<span class="avatar" aria-hidden="true">{{with .Photos}}{{with index . $.Name}}<img src="{{.}}" alt="">{{else}}{{initial $.Name}}{{end}}{{else}}{{initial .Name}}{{end}}</span>{{end}}
+
+{{/* A person in a list: their name if they gave one, and always their user name,
+     which is the one nobody else can have. */}}
+{{define "real-name"}}{{with (index .Profiles .Name).Full}}<span class="real-name">{{.}}</span>{{end}}{{end}}
+
+{{define "profile-fields"}}<div class="form-row"><label><span>First name <small>· optional</small></span><input name="first" maxlength="64" value="{{.P.First}}" autocomplete="{{if .Own}}given-name{{else}}off{{end}}" spellcheck="false"></label>
+<label><span>Last name <small>· optional</small></span><input name="last" maxlength="64" value="{{.P.Last}}" autocomplete="{{if .Own}}family-name{{else}}off{{end}}" spellcheck="false"></label></div>
+<label><span>Email address <small>· optional</small></span><input name="email" type="email" maxlength="254" value="{{.P.Email}}" autocomplete="{{if .Own}}email{{else}}off{{end}}"></label>{{end}}
 
 {{/* Without the script this is a file field and an Upload button; with it, one
      button that picks, crops and sends. */}}

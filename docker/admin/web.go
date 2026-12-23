@@ -166,11 +166,25 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	switch path {
 	case "/admin/photo", "/admin/photo/remove":
 		w.postPhoto(rw, r, name, "/admin/user?name="+url.QueryEscape(name), path != "/admin/photo")
+	case "/admin/profile":
+		w.postProfile(rw, r, name, "/admin/user?name="+url.QueryEscape(name))
 	case "/admin/add":
+		// Refused before there is a user, rather than after.
+		about, err := profileIn(r).clean()
+		if err != nil {
+			w.refused(rw, r, err)
+			return
+		}
 		pw, kept, err := w.admin.AddUser(name, r.PostFormValue("password"))
 		if err != nil {
 			w.refused(rw, r, err)
 			return
+		}
+		if about != (profile{}) {
+			// The password is shown only once, so this must not hide it.
+			if err := w.admin.SetProfile(name, about); err != nil {
+				log.Printf("slate-admin: the details of %s were not saved: %v", name, err)
+			}
 		}
 		w.page(rw, http.StatusOK, "password", map[string]any{
 			"Name": name, "Password": pw, "URL": w.davURL(r, name), "Base": w.davBase(r), "New": true, "Kept": kept,
@@ -304,6 +318,7 @@ func (w *web) page(rw http.ResponseWriter, status int, name string, data map[str
 	data["Me"], data["InviteCount"] = w.me, w.invites
 	data["Section"] = sectionOf[name]
 	data["Photos"] = w.photoURLs()
+	data["Profiles"] = w.profiles()
 	data["Title"] = sectionTitle[sectionOf[name]]
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.WriteHeader(status)

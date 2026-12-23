@@ -21,13 +21,13 @@
 
 {{if .O.Users}}<div class="columns">
 <section><div class="section-title">Largest vaults</div>
-{{template "mini-list" (dict "Rows" .Largest "Now" .Now "By" "size" "Photos" .Photos)}}</section>
+{{template "mini-list" (dict "Rows" .Largest "Now" .Now "By" "size" "Photos" .Photos "Profiles" .Profiles)}}</section>
 <section><div class="section-title">Last changed</div>
-{{template "mini-list" (dict "Rows" .Recent "Now" .Now "By" "changed" "Photos" .Photos)}}</section>
+{{template "mini-list" (dict "Rows" .Recent "Now" .Now "By" "changed" "Photos" .Photos "Profiles" .Profiles)}}</section>
 </div>{{else}}<div class="card empty">{{template "icon-users"}}<p>No users yet. Everyone syncs Slate to a vault of their own on this server.</p><a class="btn primary" href="/admin/users/new">Add the first user</a></div>{{end}}
 {{template "foot"}}{{end}}
 
-{{define "mini-list"}}{{if .Rows}}<div class="card rows">{{range .Rows}}<a class="row" href="/admin/user?name={{.Name}}">{{template "avatar" (dict "Name" .Name "Photos" $.Photos)}}<span class="who"><span class="name">{{.Name}}</span></span><span class="row-end">{{if eq $.By "size"}}{{bytes .Stats.Bytes}}{{else}}<span title="{{utc .Stats.LastChange}}">{{ago .Stats.LastChange $.Now}}</span>{{end}}</span></a>{{end}}</div>
+{{define "mini-list"}}{{if .Rows}}<div class="card rows">{{range .Rows}}<a class="row" href="/admin/user?name={{.Name}}">{{template "avatar" (dict "Name" .Name "Photos" $.Photos)}}<span class="who"><span class="name">{{.Name}}{{template "real-name" (dict "Name" .Name "Profiles" $.Profiles)}}</span></span><span class="row-end">{{if eq $.By "size"}}{{bytes .Stats.Bytes}}{{else}}<span title="{{utc .Stats.LastChange}}">{{ago .Stats.LastChange $.Now}}</span>{{end}}</span></a>{{end}}</div>
 {{else}}<div class="card empty"><p>Every vault is empty.</p></div>{{end}}{{end}}
 
 {{define "space"}}<div class="kv"><span class="k">Free space</span>{{if .Err}}<span class="v plain">Could not be measured.</span>{{else}}<span class="v plain space"><span><b>{{bytes .Free}}</b> free of {{bytes .Total}}</span><progress class="{{if .Low}}low{{end}}" max="100" value="{{.UsedPct}}" aria-label="{{.UsedPct}}% used">{{.UsedPct}}% used</progress></span>{{end}}</div>{{end}}
@@ -53,7 +53,7 @@
 </form>
 <div class="card rows"{{if not .L.Shown}} hidden{{end}} data-rows>
 {{range .L.Rows}}{{$u := .Row}}<a class="row" id="user-{{$u.Name}}" href="/admin/user?name={{$u.Name}}" data-search="{{.Search}}"{{if .Hidden}} hidden{{end}}>{{template "avatar" (dict "Name" $u.Name "Photos" $.Photos)}}
-<span class="who"><span class="name">{{$u.Name}}{{template "user-tags" $u}}</span>
+<span class="who"><span class="name">{{$u.Name}}{{template "real-name" (dict "Name" $u.Name "Profiles" $.Profiles)}}{{template "user-tags" $u}}</span>
 <span class="meta">{{if $u.Stats.LastChange.IsZero}}Empty{{else}}Changed {{ago $u.Stats.LastChange $.Now}}{{end}}{{if $u.Folders}}<span class="dot">·</span>{{count (len $u.Folders) "vault folder"}}{{end}}{{if $u.Shares}}<span class="dot">·</span>in {{count $u.Shares "shared folder"}}{{end}}</span></span>
 <span class="row-end">{{bytes $u.Stats.Bytes}}<small>{{count $u.Stats.Files "file"}}</small></span>{{template "icon-chevron"}}</a>
 {{end}}</div>
@@ -71,13 +71,14 @@
 <label><span>Name</span><input name="name" required pattern="[a-z0-9][a-z0-9_\-]{0,31}" maxlength="32" placeholder="alice" autocapitalize="none" spellcheck="false" autofocus></label>
 <p class="hint">Lowercase letters, digits, - and _. The name becomes part of the user's address, so it cannot be changed later.</p>
 <label><span>Password <small>· optional, generated if empty</small></span>{{template "password-input" false}}</label>
+{{template "profile-fields" (dict "P" (index .Profiles "") "Own" false)}}
 <div class="actions-row"><button class="btn primary">Add user</button><a class="btn" href="/admin/users">Cancel</a></div>
 </form>
 {{template "foot"}}{{end}}
 
 {{define "user"}}{{template "head" .}}{{$u := .U}}<main>
 <a class="back" href="/admin/users">{{template "icon-chevron"}}Users</a>
-<div class="page-head who-head">{{template "avatar" (dict "Name" $u.Name "Photos" $.Photos)}}<div class="who"><h1>{{$u.Name}}{{template "user-tags" $u}}</h1>
+<div class="page-head who-head">{{template "avatar" (dict "Name" $u.Name "Photos" $.Photos)}}<div class="who"><h1>{{$u.Name}}{{template "real-name" (dict "Name" $u.Name "Profiles" $.Profiles)}}{{template "user-tags" $u}}</h1>
 {{template "meta" (dict "S" $u.Stats "Now" .Now)}}</div></div>
 
 {{if $u.SignIn}}
@@ -113,6 +114,14 @@
 <div class="section-title">Shared folders</div>
 {{if .Shares}}<div class="card rows">{{range .Shares}}<a class="row" href="/admin/share?id={{.ID}}"><span class="avatar" aria-hidden="true">{{template "icon-users"}}</span><span class="who"><span class="name">{{.Name}}{{if eq .Owner $u.Name}}<span class="tag">Owner</span>{{end}}</span><span class="meta">at {{.Path}}</span></span><span class="row-end">{{bytes .Stats.Bytes}}</span>{{template "icon-chevron"}}</a>{{end}}</div>
 {{else}}<div class="card"><p class="hint first">{{$u.Name}} is in none.</p></div>{{end}}
+
+<div class="section-title">Details</div>
+<form method="post" action="/admin/profile" class="card stack" autocomplete="off">
+<input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="name" value="{{$u.Name}}">
+{{template "profile-fields" (dict "P" (index $.Profiles $u.Name) "Own" false)}}
+<p class="hint">{{$u.Name}} can change these at <code>/account/</code>. The people they share a folder with see the name, not the email address. Nothing is sent to it.</p>
+<div class="actions-row"><button class="btn">Save details</button></div>
+</form>
 {{end}}
 
 <div class="section-title">Manage</div>
@@ -160,10 +169,10 @@
 <div class="section-title">Members</div>
 <div class="card">
 <ul class="folder-list">
-{{range $m := $f.Members}}<li>{{template "avatar" (dict "Name" $m.User "Photos" $.Photos)}}<span class="finfo"><a class="fname" href="/admin/user?name={{$m.User}}">{{$m.User}}</a>{{if eq $m.User $f.Owner}}<span class="tag">Owner</span>{{end}}<span class="meta">at {{$m.Path}}<span class="dot">·</span>since {{day $m.Joined}}</span></span>
+{{range $m := $f.Members}}<li>{{template "avatar" (dict "Name" $m.User "Photos" $.Photos)}}<span class="finfo"><a class="fname" href="/admin/user?name={{$m.User}}">{{$m.User}}</a>{{template "real-name" (dict "Name" $m.User "Profiles" $.Profiles)}}{{if eq $m.User $f.Owner}}<span class="tag">Owner</span>{{end}}<span class="meta">at {{$m.Path}}<span class="dot">·</span>since {{day $m.Joined}}</span></span>
 <span class="tools">{{if ne $m.User $f.Owner}}<form method="post" action="/admin/shared/owner">{{template "shared-hidden" (dict "Token" $.Token "ID" $f.ID "User" $m.User)}}<button class="btn small quiet">Make owner</button></form>{{end}}
 <form method="post" action="/admin/shared/member-remove">{{template "shared-hidden" (dict "Token" $.Token "ID" $f.ID "User" $m.User)}}<button class="btn small quiet danger">Remove</button></form></span></li>
-{{end}}{{range $f.Invites}}<li>{{template "avatar" (dict "Name" .User "Photos" $.Photos)}}<span class="finfo"><a class="fname" href="/admin/user?name={{.User}}">{{.User}}</a><span class="tag">Invited</span></span></li>
+{{end}}{{range $f.Invites}}<li>{{template "avatar" (dict "Name" .User "Photos" $.Photos)}}<span class="finfo"><a class="fname" href="/admin/user?name={{.User}}">{{.User}}</a>{{template "real-name" (dict "Name" .User "Profiles" $.Profiles)}}<span class="tag">Invited</span></span></li>
 {{end}}</ul>
 {{if $f.Others}}<form method="post" action="/admin/shared/member-add" class="add-folder">
 <input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="id" value="{{$f.ID}}">

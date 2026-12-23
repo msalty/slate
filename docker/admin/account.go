@@ -212,6 +212,10 @@ func (w *web) serveAccount(rw http.ResponseWriter, r *http.Request) {
 			w.postPhoto(rw, r, me, "/account/profile", path != "/account/photo")
 			return
 		}
+		if path == "/account/profile" {
+			w.postProfile(rw, r, me, path)
+			return
+		}
 		w.accountForm(rw, r, me, strings.TrimPrefix(path, "/account/"))
 	default:
 		rw.Header().Set("Allow", "GET, HEAD, POST")

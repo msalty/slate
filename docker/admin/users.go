@@ -348,6 +348,11 @@ func (a *Admin) RemoveUser(name string) (archived string, err error) {
 		if i < 0 && !hasFolder {
 			return refuse("There is no user or folder called %s.", name)
 		}
+		// Their details, like their photo, are not archived. First, since a file
+		// that cannot be read stops it here, with nothing changed yet.
+		if err := a.writeProfile(name, profile{}); err != nil {
+			return err
+		}
 		// Out of every shared folder first, while their vault is where it was.
 		if err := a.dropFromShared(users, name); err != nil {
 			return err

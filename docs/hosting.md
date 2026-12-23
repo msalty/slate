@@ -272,6 +272,14 @@ password file, create correctly owned folders and reload Apache without root.
   served to the admin, the user, and the people in a shared folder with them;
   to anyone else it is a 404, as for a user who has none. Removing a user deletes
   their photo, and a restore does not bring it back.
+- **Details:** a first name, a last name and an email address, all optional, in
+  `/config/profiles.json` (mode 0600), set at `/account/profile` by the user or on
+  their page by the admin. They are only for showing: the user name stays the one
+  that signs in and the one in every address, and it is always shown beside a
+  name, which anyone can choose. The name is seen by the same people as the photo,
+  the email address only by the user and the admin, and nothing is sent to it.
+  They go with the user, as the photo does. A file that cannot be read costs the
+  pages the names, and refuses changes rather than being written over.
 - **Server:** the image's version and the free space on the volume that holds
   the vaults, with a bar. Below 2 GiB or 5% free, the dashboard says so under
   "Needs attention", with vaults and shared folders missing on the disk and
@@ -328,7 +336,7 @@ unchanged. Slate itself never moves or copies.
   `.deleted/`. The bridge, when it runs,
   mounts the same volume and writes into one user's folder.
 - `/config`: `users.htpasswd`, `vault-folders` and `shared-folders.json` (who is
-  in which shared folder, and where), and `photos/`. Back it up with the vaults; without it, every
+  in which shared folder, and where), `photos/` and `profiles.json`. Back it up with the vaults; without it, every
   user needs a new password.
 
 **Environment.**
