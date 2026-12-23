@@ -413,7 +413,10 @@ func TestAccountInviteAndAccept(t *testing.T) {
 	if isDir(filepath.Join(f.env.vaultOf("bob"), "Shared")) || strings.Contains(f.conf(t), `Alias "/dav/bob`) {
 		t.Fatal("something reached bob's vault before he accepted")
 	}
-	page := func(u string) string { h, _ := f.as(u); return get(h, "/account/").Body.String() }
+	page := func(u string) string {
+		h, _ := f.as(u)
+		return get(h, "/account/").Body.String() + get(h, "/account/shared").Body.String() + get(h, "/account/share?id=family").Body.String()
+	}
 	if b := page("bob"); !strings.Contains(b, "alice wants to share Family with you") {
 		t.Fatal("bob does not see the invitation")
 	}
@@ -465,7 +468,10 @@ func TestAccountInviteAndAccept(t *testing.T) {
 
 func TestAccountVaultFolders(t *testing.T) {
 	f := sharedFixture(t, "alice", "bob")
-	page := func(u string) string { h, _ := f.as(u); return get(h, "/account/").Body.String() }
+	page := func(u string) string {
+		h, _ := f.as(u)
+		return get(h, "/account/").Body.String() + get(h, "/account/shared/new").Body.String() + get(h, "/account/share?id=family").Body.String()
+	}
 	if strings.Contains(page("alice"), `name="vault"`) {
 		t.Fatal("a vault is asked for with no vault folders")
 	}
@@ -752,7 +758,17 @@ func TestAccountPrivacyAndPassword(t *testing.T) {
 	os.WriteFile(filepath.Join(f.env.spaceOf("family"), "Diary.md"), []byte("x"), 0o644)
 	os.WriteFile(filepath.Join(f.env.spaceOf(secret), "s.md"), []byte("x"), 0o644)
 	h, _ := f.as("alice")
-	b := get(h, "/account/").Body.String()
+	var b string
+	for _, p := range []string{"/account/", "/account/shared", "/account/shared/new", "/account/share?id=family", "/account/device", "/account/profile"} {
+		rec := get(h, p)
+		if rec.Code != 200 {
+			t.Errorf("%s: %d", p, rec.Code)
+		}
+		b += rec.Body.String()
+	}
+	if rec := get(h, "/account/share?id="+secret); rec.Code != 400 || strings.Contains(rec.Body.String(), "Secret") {
+		t.Errorf("a shared folder of zed's: %d", rec.Code)
+	}
 	if !strings.Contains(b, "<option>bob</option>") || !strings.Contains(b, "1 file") {
 		t.Error("the page lacks the users to invite, or the count")
 	}
@@ -762,16 +778,21 @@ func TestAccountPrivacyAndPassword(t *testing.T) {
 		}
 	}
 	quiet := &web{env: f.env, admin: f.admin, user: func(*http.Request) string { return "alice" }, now: f.admin.now, hideUsers: true}
-	b = get(http.HandlerFunc(quiet.serveAccount), "/account/").Body.String()
+	b = get(http.HandlerFunc(quiet.serveAccount), "/account/share?id=family").Body.String()
 	if strings.Contains(b, "bob") || strings.Contains(b, "zed") || !strings.Contains(b, `placeholder="User name"`) {
 		t.Error("with the list off the page still names users, or has nowhere to type one")
 	}
+	f.admin.ResetPassword("alice", "the one she has")
 	for _, c := range []struct {
-		pw, again string
-		code      int
-	}{{"", "", 400}, {"short", "short", 400}, {"a long password", "another password", 400}, {"a long password", "a long password", 200}} {
-		if rec := f.act("alice", "password", url.Values{"password": {c.pw}, "again": {c.again}, "name": {"bob"}}); rec.Code != c.code {
-			t.Errorf("%q/%q: %d", c.pw, c.again, rec.Code)
+		current, pw, again string
+		code               int
+	}{
+		{"the one she has", "", "", 400}, {"the one she has", "short", "short", 400}, {"the one she has", "a long password", "another password", 400},
+		{"", "a long password", "a long password", 400}, {"not the one", "a long password", "a long password", 400},
+		{"the one she has", "a long password", "a long password", 200},
+	} {
+		if rec := f.act("alice", "password", url.Values{"current": {c.current}, "password": {c.pw}, "again": {c.again}, "name": {"bob"}}); rec.Code != c.code {
+			t.Errorf("%q, %q/%q: %d", c.current, c.pw, c.again, rec.Code)
 		}
 	}
 	u := f.users(t)
@@ -788,7 +809,7 @@ func TestByScript(t *testing.T) {
 	w := &web{env: f.env, admin: f.admin, user: func(*http.Request) string { return "admin" }, public: testOrigin, now: f.admin.now}
 	t.Setenv("SCRIPT_NAME", "/account")
 	t.Setenv("PATH_INFO", "/")
-	if b := get(byScript(w), "/admin/").Body.String(); !strings.Contains(b, "Your Slate account") || strings.Contains(b, "Add a user") {
+	if b := get(byScript(w), "/admin/").Body.String(); !strings.Contains(b, "Your Slate account") || strings.Contains(b, "Dashboard") {
 		t.Error("a vault user called admin reached the admin page")
 	}
 
@@ -811,11 +832,11 @@ func TestWebShared(t *testing.T) {
 		form.Set("token", tok)
 		return post(w, "/admin/shared/"+action, form, testOrigin)
 	}
-	if rec := do("create", url.Values{"folder": {"Family"}, "member": {"alice", "bob"}}); rec.Code != 303 || rec.Header().Get("Location") != "/admin/#shared-family" {
+	if rec := do("create", url.Values{"folder": {"Family"}, "member": {"alice", "bob"}}); rec.Code != 303 || rec.Header().Get("Location") != "/admin/share?id=family" {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body)
 	}
 	os.WriteFile(filepath.Join(f.env.spaceOf("family"), "Diary.md"), []byte("x"), 0o644)
-	b := get(w, "/admin/").Body.String()
+	b := get(w, "/admin/shared").Body.String() + get(w, "/admin/share?id=family").Body.String()
 	if !strings.Contains(b, `id="shared-family"`) || !strings.Contains(b, "at Shared/Family") || strings.Contains(b, "Diary") {
 		t.Error("the admin page does not show it, or names a file")
 	}
@@ -860,5 +881,47 @@ func TestCLIShared(t *testing.T) {
 	}
 	if err := sharedCommand(f.admin, []string{"add", "x"}, &out); !isRefusal(err) {
 		t.Errorf("no members: %v", err)
+	}
+}
+
+func TestAccountStorageAndSetup(t *testing.T) {
+	f := sharedFixture(t, "alice", "bob")
+	write := func(path string, n int) {
+		t.Helper()
+		must(t, os.WriteFile(path, []byte(strings.Repeat("x", n)), 0o644))
+	}
+	write(filepath.Join(f.env.vaultOf("alice"), "top.md"), 100)
+	f.admin.AddFolder("alice", "Work")
+	write(filepath.Join(f.env.folderOf("alice", "Work"), "w.md"), 300)
+	f.admin.CreateShared("Family", "", []string{"bob", "alice"})
+	write(filepath.Join(f.env.spaceOf("family"), "f.md"), 600)
+	w := &web{env: f.env, admin: f.admin}
+	s, err := w.storageOf("alice", []string{"Work"}, []accountFolder{{SharedRow: w.admin.sharedRow(f.shared(t).find("family"), nil)}})
+	must(t, err)
+	if s.Own.Bytes != 400 || s.Shared.Bytes != 600 || len(s.Rows) != 3 {
+		t.Fatalf("%+v", s)
+	}
+	for i, want := range []Used{{Name: "Work", Pct: 30}, {Name: "Outside your vault folders", Pct: 10}, {Name: "Family", Pct: 60, Shared: true}} {
+		if r := s.Rows[i]; r.Name != want.Name || r.Pct != want.Pct || r.Shared != want.Shared {
+			t.Errorf("row %d = %+v", i, r)
+		}
+	}
+	h, _ := f.as("alice")
+	if b := get(h, "/account/").Body.String(); !strings.Contains(b, "400 B") || !strings.Contains(b, "600 B") {
+		t.Error("the overview lacks the sizes")
+	}
+	b := get(h, "/account/device").Body.String()
+	for _, want := range []string{testOrigin + "/dav/alice/", `src="/account/qr"`, `src="/account/qr?folder=Work"`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("the setup page lacks %s", want)
+		}
+	}
+	// A code is only ever for whoever is signed in.
+	if rec := get(h, "/account/qr?folder=Work&name=bob"); rec.Code != 200 || rec.Header().Get("Content-Type") != "image/png" {
+		t.Errorf("her code: %d", rec.Code)
+	}
+	h, _ = f.as("bob")
+	if rec := get(h, "/account/qr?folder=Work&name=alice"); rec.Code != 404 {
+		t.Errorf("alice's code, for bob: %d", rec.Code)
 	}
 }

@@ -212,14 +212,27 @@ password file, create correctly owned folders and reload Apache without root.
   `ADMIN_PASSWORD_FILE` (a Docker secret) or `ADMIN_PASSWORD`, at least 12
   characters. `ADMIN_PASSWORD` is removed from the environment before Apache
   starts. With no admin password set, `/admin/` answers 503 and says why.
+- **Its pages,** in a sidebar like the app's:
+
+  | Address | Holds |
+  | --- | --- |
+  | `/admin/` | Dashboard: what needs attention, totals, free space, the largest and the last changed vaults |
+  | `/admin/users`, `/admin/users/new`, `/admin/user?name=` | The user list, a new user, and one user |
+  | `/admin/shared`, `/admin/shared/new`, `/admin/share?id=` | The same for shared folders |
+  | `/admin/archive` | What has been removed and is still on the server |
+  | `/admin/server` | Version, disk and address |
+
+  They work without JavaScript. The search above a list is a form the server
+  answers; every row is on the page, the ones that don't match hidden, so the
+  script only has to show and hide them to search while somebody types.
 - **The user list:** each user's name, file count, total size and the time of
   the last change in their vault, worked out when the page loads. It never
-  shows file names or contents. Folders without a sign-in are listed too, with
-  a button to give them one. Each user shows their server URL, and their vault
-  folders with their own counts, each with a copy button.
+  shows file names or contents. Folders without a sign-in are listed too, and
+  their page has a button to give them one. A user's page shows their server
+  URL, and their vault folders with their own counts, each with a copy button.
 - **Vault folders:** added and removed per user. The page lists only the
   folders the admin made, never the folders a user made for their notes.
-- **Setup codes.** Each user's card has a QR code for their whole vault and one
+- **Setup codes.** Each user's page has a QR code for their whole vault and one
   per vault folder, under "Set up a phone or another device"; the pages shown
   after adding a user or a vault folder have one too. Each is a Slate setup
   link (`/?connect=/dav/<name>/&user=<name>&folder=<folder>`, on `SLATE_URL` or
@@ -233,20 +246,38 @@ password file, create correctly owned folders and reload Apache without root.
   The QR encoder is `rsc.io/qr` (BSD), vendored in `docker/admin/vendor/` so
   the build fetches nothing.
 - **Add a user:** a name and a generated password, shown once, or one the admin
-  types. A folder already there is kept as it is: that is how an archived vault
-  is given back.
+  types. A folder already there is kept as it is, so one put there by hand becomes
+  their vault.
 - **Reset a password:** a new generated one, shown once, or one the admin
   types. A typed one follows the same rules as when adding a user, and a Show
   button lets the admin check it before setting it.
 - **Remove a user:** the folder moves to `/vault/.deleted/<name>-<date>/` first,
-  so the URL answers 403 at once, then the sign-in goes. Nothing is erased. The
-  page lists archived folders and their sizes, so the space they hold stays
-  visible. Removing asks for the name to be typed.
+  so the URL answers 403 at once, then the sign-in goes. Removing asks for the name to be typed.
+- **Archive:** what is in `.deleted/`, with sizes, so the space it holds stays
+  visible. Removing something never erases it. *Restore* renames the folder back
+  and makes the sign-in, the vault folder or the shared folder again, all under
+  the lock, and puts it back in the archive if any of that fails. It never goes
+  over something that is there now. `shared-folders.json` remembers who was in a
+  removed shared folder and where, so they are offered again. *Delete* is the
+  one thing here that erases: it asks for the name to be typed, takes only the
+  name of a folder found in `.deleted/`, moves it to `.deleted/.erasing-*` in one
+  step so that it is never listed half gone, and then erases it. What a
+  container stopped halfway leaves there goes at the next start.
+- **Photos:** a user's photo is `/config/photos/<name>.jpg`, set on `/account/`
+  by the user or on their page by the admin. An upload (`POST …/photo`, up to 10
+  MiB and 25 megapixels) is never kept: the server decodes it, crops its middle to
+  a square of 256 pixels and writes a new JPEG, so the place and time it was taken
+  do not get in. The page's script crops it first, which is also what turns a
+  photo upright and reads formats such as HEIC where the browser can. It is
+  served to the admin, the user, and the people in a shared folder with them;
+  to anyone else it is a 404, as for a user who has none. Removing a user deletes
+  their photo, and a restore does not bring it back.
 - **Server:** the image's version and the free space on the volume that holds
-  the vaults, with a bar. Below 2 GiB or 5% free, a warning shows at the top of
-  the page. Raw logs are not shown: they stay with `docker logs`, and the access
+  the vaults, with a bar. Below 2 GiB or 5% free, the dashboard says so under
+  "Needs attention", with vaults and shared folders missing on the disk and
+  vaults with no sign-in. Raw logs are not shown: they stay with `docker logs`, and the access
   log holds no WebDAV paths anyway.
-- **Open Slate:** a link in the header opens the app, at `/`, in a new tab.
+- **Open Slate:** a link in the sidebar opens the app, at `/`, in a new tab.
 - **Every change is a POST** with a token from the page, and the `Origin` header
   must match. A browser sends Basic auth credentials on its own, so this is what
   stops another site from making changes as a signed-in admin. The page sends a
@@ -297,7 +328,7 @@ unchanged. Slate itself never moves or copies.
   `.deleted/`. The bridge, when it runs,
   mounts the same volume and writes into one user's folder.
 - `/config`: `users.htpasswd`, `vault-folders` and `shared-folders.json` (who is
-  in which shared folder, and where). Back it up with the vaults; without it, every
+  in which shared folder, and where), and `photos/`. Back it up with the vaults; without it, every
   user needs a new password.
 
 **Environment.**
@@ -419,7 +450,7 @@ right after it sees the result.
 renames it (its name on the pages, not where anybody keeps it) and can remove it
 for everyone. Anybody can leave. When the owner leaves, the member who joined
 first owns it. When the last leaves, or it is removed, the files move to
-`.deleted/space.<id>-<date>/`. Nothing is erased. Removing a user takes them out
+`.deleted/space.<id>-<date>/`, the archive. Removing a user takes them out
 of their shared folders first.
 
 **Where it can go.** Path segments allow letters, digits, spaces, `.`, `_` and
@@ -430,9 +461,12 @@ in it can only be removed once that has been moved out.
 #### The account page
 
 `/account/` is `slate-admin` too, for each user: Basic auth with the name and
-password of their vault. There they make shared folders, invite people, accept,
-move, leave, and change their own password. A new password stops every device
-until it is entered there. The page has the admin page's protections: a token
+password of their vault. It opens on what their vault and shared folders take
+up, and any invitations. There they make shared folders, invite people, accept,
+move, leave, set up a device with a code (`GET /account/qr`, only ever for
+whoever is signed in), and change their own password. That takes the current one,
+which `htpasswd -v` checks, so a browser left signed in cannot lock its owner
+out. A new password stops every device until it is entered there. The page has the admin page's protections: a token
 bound to the user, a matching `Origin`, a strict Content-Security-Policy.
 
 If the user has vault folders, the forms ask which one a shared folder goes in. A
@@ -628,6 +662,11 @@ The admin page:
       once. So does a password the admin types; a short one is refused.
 - [x] Removing a user moves their folder to `.deleted/` with nothing erased,
       and their URL answers 403 at once.
+- [x] A photo is made square and small, without what the camera wrote in it, and
+      only the admin and people in a folder together see it.
+- [x] The archive gives back a user, a vault folder and a shared folder, with
+      their files. Deleting one asks for its name, takes no path, and leaves
+      nothing behind.
 - [x] The counts match the folders on disk, and the page shows no file names.
 - [x] A change posted from another origin, or without the page's token, is
       refused.

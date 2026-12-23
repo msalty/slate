@@ -65,6 +65,7 @@ type UserRow struct {
 	Stats    Stats
 	StatsErr string
 	Folders  []FolderRow // the vault folders the admin made, not the user's own
+	Shares   int         // the shared folders they are in
 }
 
 type FolderRow struct {
@@ -72,18 +73,30 @@ type FolderRow struct {
 	Stats Stats
 }
 
-type ArchivedRow struct {
-	Name  string // the folder's name under .deleted/
-	Stats Stats
-}
-
 type Overview struct {
 	Users       []UserRow // users with a sign-in, and folders without one
 	Archived    []ArchivedRow
+	Archive     Stats // all of it together
 	Total       Stats
 	FolderCount int
 	Shared      []SharedRow
-	SignIns     []string // everyone who can be a member of one
+}
+
+// userRow measures one vault and the vault folders in it.
+func (a *Admin) userRow(name string, signIn bool, folders []folderEntry) UserRow {
+	r := UserRow{Name: name, SignIn: signIn}
+	s, err := vaultStats(a.env.vaultOf(name))
+	if err != nil {
+		r.StatsErr = err.Error()
+	}
+	r.Stats = s
+	for _, f := range folders {
+		if f.User == name && signIn && !f.Removed {
+			s, _ := vaultStats(a.env.folderOf(f.User, f.Name))
+			r.Folders = append(r.Folders, FolderRow{Name: f.Name, Stats: s})
+		}
+	}
+	return r
 }
 
 func (a *Admin) Overview() (Overview, error) {
@@ -92,9 +105,9 @@ func (a *Admin) Overview() (Overview, error) {
 	if err != nil {
 		return o, err
 	}
-	rows := map[string]*UserRow{}
+	signIns := map[string]bool{}
 	for _, u := range users {
-		rows[u.Name] = &UserRow{Name: u.Name, SignIn: true}
+		signIns[u.Name] = true
 	}
 	// A folder that would be a vault, but has no sign-in: made by hand, or
 	// left by a password file restored from an older backup.
@@ -103,51 +116,40 @@ func (a *Admin) Overview() (Overview, error) {
 		return o, err
 	}
 	for _, d := range dirs {
-		if d.IsDir() && validName(d.Name()) == nil && rows[d.Name()] == nil {
-			rows[d.Name()] = &UserRow{Name: d.Name()}
+		if d.IsDir() && validName(d.Name()) == nil && !signIns[d.Name()] {
+			signIns[d.Name()] = false
 		}
 	}
 	folders, err := readFolders(a.env.foldersFile())
 	if err != nil {
 		return o, err
 	}
-	for _, f := range folders {
-		if r := rows[f.User]; r != nil && r.SignIn && !f.Removed {
-			s, _ := vaultStats(a.env.folderOf(f.User, f.Name))
-			r.Folders = append(r.Folders, FolderRow{Name: f.Name, Stats: s})
-			o.FolderCount++
-		}
-	}
-	for _, r := range rows {
-		s, err := vaultStats(a.env.vaultOf(r.Name))
-		if err != nil {
-			r.StatsErr = err.Error()
-		}
-		r.Stats = s
-		o.Users = append(o.Users, *r)
-		o.Total.add(s)
+	for name, signIn := range signIns {
+		r := a.userRow(name, signIn, folders)
+		o.Users = append(o.Users, r)
+		o.FolderCount += len(r.Folders)
+		o.Total.add(r.Stats)
 	}
 	sort.Slice(o.Users, func(i, j int) bool { return o.Users[i].Name < o.Users[j].Name })
 
 	if o.Shared, err = a.SharedList(); err != nil {
 		return o, err
 	}
+	in := map[string]int{}
 	for _, s := range o.Shared {
 		o.Total.add(s.Stats)
+		for _, m := range s.Members {
+			in[m.User]++
+		}
 	}
-	o.SignIns = names(users)
-	sort.Strings(o.SignIns)
-
-	archived, err := os.ReadDir(a.env.deletedDir())
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	for i := range o.Users {
+		o.Users[i].Shares = in[o.Users[i].Name]
+	}
+	if o.Archived, err = a.ArchiveList(); err != nil {
 		return o, err
 	}
-	for _, d := range archived {
-		if !d.IsDir() {
-			continue
-		}
-		s, _ := vaultStats(filepath.Join(a.env.deletedDir(), d.Name()))
-		o.Archived = append(o.Archived, ArchivedRow{Name: d.Name(), Stats: s})
+	for _, r := range o.Archived {
+		o.Archive.add(r.Stats)
 	}
 	return o, nil
 }

@@ -1,0 +1,169 @@
+{{define "account"}}{{template "head" .}}<main>
+<h1>Hello, {{.Me}}</h1>
+{{template "invites" .}}
+<div class="section-title">Your storage</div>
+<div class="stats three">
+<div class="card tile"><span class="k">Your vault</span><span class="v">{{bytes .Storage.Own.Bytes}}</span><span class="s">{{count .Storage.Own.Files "file"}}</span></div>
+<a class="card tile" href="/account/shared"><span class="k">Shared folders</span><span class="v">{{bytes .Storage.Shared.Bytes}}</span><span class="s">{{count (len .Folders) "folder"}}</span></a>
+<div class="card tile"><span class="k">Last change</span><span class="v">{{if .Storage.Own.LastChange.IsZero}}None yet{{else}}{{ago .Storage.Own.LastChange .Now}}{{end}}</span><span class="s">in your vault</span></div>
+</div>
+<div class="card usage">
+{{range .Storage.Rows}}<div class="use"><span class="use-name">{{if .Shared}}{{template "icon-users"}}<a href="{{.Link}}">{{.Name}}</a>{{else}}{{template "icon-folder"}}<span>{{.Name}}</span>{{end}}</span><progress max="100" value="{{.Pct}}" aria-label="{{.Pct}}% of the total">{{.Pct}}%</progress><span class="row-end">{{bytes .Stats.Bytes}}<small>{{count .Stats.Files "file"}}</small></span></div>
+{{end}}
+<p class="hint">Sizes are what the server holds, worked out when this page loads. A shared folder is stored once, for everyone in it.</p>
+</div>
+{{template "foot"}}{{end}}
+
+{{define "invites"}}{{with .Invites}}<div class="section-title">Invitations</div>
+{{range .}}<article class="card user" id="invite-{{.ID}}">
+<h3>{{.Owner}} wants to share {{.Name}} with you</h3>
+<p class="hint">If you accept, its notes appear in your vault on your next sync, and yours in it are seen, changed and deleted by every member.</p>
+<form method="post" action="/account/accept" class="form-row spaced" autocomplete="off">
+{{template "shared-hidden" (dict "Token" $.Token "ID" .ID "User" "")}}
+{{if $.Vaults}}<label><span>Vault</span>{{template "vault-select" (dict "Vaults" $.Vaults "In" "" "New" true "Label" "Vault")}}</label>
+{{end}}<label><span>Where in {{if $.Vaults}}it{{else}}your vault{{end}}</span><input name="path" required maxlength="255" value="{{.Path}}" spellcheck="false"></label>
+<button class="btn primary">Accept</button>
+<button class="btn" formaction="/account/decline" formnovalidate>Decline</button>
+</form>
+</article>{{end}}{{end}}{{end}}
+
+{{define "account-shared"}}{{template "head" .}}<main>
+<div class="page-head"><h1>Shared folders</h1><a class="btn primary" href="/account/shared/new">{{template "icon-plus"}}New share</a></div>
+<p class="lede">Folders you share with other people on this server. Each one sits inside your own vault, and every member's Slate syncs it with the rest of theirs.</p>
+{{template "invites" .}}{{if .Invites}}<div class="section-title">You are in</div>{{end}}
+{{if .Folders}}<div class="card rows">{{range $f := .Folders}}<a class="row" id="shared-{{$f.ID}}" href="/account/share?id={{$f.ID}}"><span class="avatar" aria-hidden="true">{{template "icon-users"}}</span>
+<span class="who"><span class="name">{{$f.Name}}{{if $f.Mine}}<span class="tag">Yours</span>{{end}}{{if $f.Outside}}<span class="tag warn">Not in a vault folder</span>{{end}}</span>
+<span class="meta">{{range $i, $m := $f.Members}}{{if $i}}, {{end}}{{if eq $m.User $.Me}}you{{else}}{{$m.User}}{{end}}{{end}}</span></span>
+<span class="row-end">{{bytes $f.Stats.Bytes}}<small>{{count $f.Stats.Files "file"}}</small></span>{{template "icon-chevron"}}</a>
+{{end}}</div>{{else}}<div class="card empty">{{template "icon-users"}}<p>You don't share any folders yet.</p></div>{{end}}
+{{template "foot"}}{{end}}
+
+{{define "account-new-share"}}{{template "head" .}}<main class="narrow">
+<a class="back" href="/account/shared">{{template "icon-chevron"}}Shared folders</a>
+<h1>New shared folder</h1>
+<form method="post" action="/account/create" class="card stack" autocomplete="off">
+<input type="hidden" name="token" value="{{.Token}}">
+<label><span>Name</span><input name="folder" required maxlength="64" pattern="[A-Za-z0-9]([A-Za-z0-9 ._\-]{0,62}[A-Za-z0-9_\-])?" placeholder="Family" spellcheck="false" autofocus></label>
+{{if .Vaults}}<label><span>Vault</span>{{template "vault-select" (dict "Vaults" $.Vaults "In" "" "New" true "Label" "Vault")}}</label>
+<p class="hint">Choose the vault your Slate syncs: it is in Settings → Sync, under "Vault folder on the server".</p>
+{{end}}<label><span>Where in {{if .Vaults}}it{{else}}your vault{{end}} <small>· optional</small></span><input name="path" maxlength="255" placeholder="Shared/Family" spellcheck="false"></label>
+<p class="hint">You own it, and can then invite people. Move notes into it in Slate to share them.</p>
+<div class="actions-row"><button class="btn primary">Create</button><a class="btn" href="/account/shared">Cancel</a></div>
+</form>
+{{template "foot"}}{{end}}
+
+{{define "account-share"}}{{template "head" .}}{{$f := .F}}<main>
+<a class="back" href="/account/shared">{{template "icon-chevron"}}Shared folders</a>
+<div class="page-head who-head"><span class="avatar" aria-hidden="true">{{template "icon-users"}}</span><div class="who"><h1>{{$f.Name}}{{if $f.Mine}}<span class="tag">Yours</span>{{end}}</h1>
+{{template "meta" (dict "S" $f.Stats "Now" .Now)}}</div></div>
+
+<div class="section-title">Members</div>
+<div class="card">
+<ul class="folder-list">
+{{range $m := $f.Members}}<li>{{template "avatar" (dict "Name" $m.User "Photos" $.Photos)}}<span class="finfo"><span class="fname">{{$m.User}}</span>{{if eq $m.User $f.Owner}}<span class="tag">Owner</span>{{end}}</span>
+{{if and $f.Mine (ne $m.User $.Me)}}<span class="tools"><form method="post" action="/account/member-remove">{{template "shared-hidden" (dict "Token" $.Token "ID" $f.ID "User" $m.User)}}<button class="btn small quiet danger">Remove</button></form></span>{{end}}</li>
+{{end}}{{if $f.Mine}}{{range $i := $f.Invites}}<li>{{template "avatar" (dict "Name" $i.User "Photos" $.Photos)}}<span class="finfo"><span class="fname">{{$i.User}}</span><span class="tag">Invited</span></span>
+<span class="tools">{{template "copy-link" $f.Link}}<form method="post" action="/account/uninvite">{{template "shared-hidden" (dict "Token" $.Token "ID" $f.ID "User" $i.User)}}<button class="btn small quiet danger">Cancel</button></form></span></li>
+{{end}}{{end}}</ul>
+{{if and $f.Mine $f.Invites}}<p class="hint">Send the people you invited this address. They sign in as themselves: <span class="mono">{{$f.Link}}</span></p>{{end}}
+{{if $f.Mine}}{{if or $f.Others (not $.Listed)}}<form method="post" action="/account/invite" class="add-folder" autocomplete="off">
+{{template "shared-hidden" (dict "Token" $.Token "ID" $f.ID "User" "")}}
+{{if $.Listed}}<select name="user" required aria-label="Invite someone to {{$f.Name}}">{{range $f.Others}}<option>{{.}}</option>{{end}}</select>
+{{else}}<input name="user" required maxlength="32" placeholder="User name" aria-label="Invite someone to {{$f.Name}}" autocapitalize="none" spellcheck="false">{{end}}
+<button class="btn">Invite</button>
+</form>{{end}}{{end}}
+</div>
+
+{{if $f.Mine}}<div class="section-title">Name</div>
+<div class="card"><form method="post" action="/account/rename" class="add-folder first" autocomplete="off">
+{{template "shared-hidden" (dict "Token" $.Token "ID" $f.ID "User" "")}}
+<input name="folder" required maxlength="64" value="{{$f.Name}}" aria-label="Name of {{$f.Name}}" spellcheck="false">
+<button class="btn">Rename</button>
+</form>
+<p class="hint">What it is called here and in invitations, not where anyone keeps it.</p></div>{{end}}
+
+<div class="section-title">Where it is in your vault</div>
+<div class="card">
+{{if $f.Outside}}<p class="outside first">{{template "icon-alert"}}<span>This is in none of your vault folders ({{range $i, $v := $.Vaults}}{{if $i}}, {{end}}{{$v}}{{end}}). If your Slate syncs one of those, it doesn't show this folder: choose that vault below and press <b>Move in my vault</b>.</span></p>
+{{end}}<form method="post" action="/account/move" class="add-folder first" autocomplete="off">
+{{template "shared-hidden" (dict "Token" $.Token "ID" $f.ID "User" "")}}
+{{if $.Vaults}}{{template "vault-select" (dict "Vaults" $.Vaults "In" $f.In "New" false "Label" (printf "Vault that %s is in" $f.Name))}}
+{{end}}<input name="path" required maxlength="255" value="{{$f.Within}}" aria-label="Where {{$f.Name}} is in your vault" spellcheck="false">
+<button class="btn">Move in my vault</button>
+</form>
+<p class="hint">Moving it changes only your own vault.</p>
+</div>
+
+<div class="section-title">Manage</div>
+<div class="card manage">
+<div><p><b>Leave {{$f.Name}}</b><span class="hint">Its notes leave your vault, and the others keep it.</span></p><a class="btn danger" href="/account/leave?id={{$f.ID}}">Leave…</a></div>
+{{if $f.Mine}}<div><p><b>Remove {{$f.Name}} for everyone</b><span class="hint">It leaves every member's vault.</span></p><a class="btn danger" href="/account/remove?id={{$f.ID}}">Remove for everyone…</a></div>{{end}}
+</div>
+{{template "foot"}}{{end}}
+
+{{define "account-device"}}{{template "head" .}}<main>
+<h1>Set up a device</h1>
+<p class="lede">Scan a code with a phone's camera, or open its link on the device. Slate opens with everything filled in except your password: type it and press <b>Connect and test</b>.</p>
+<div class="card"><div class="qr-grid first">
+{{template "qr" (dict "Base" .Base "Name" .Me "Folder" "" "Account" true)}}
+{{range .Vaults}}{{template "qr" (dict "Base" $.Base "Name" $.Me "Folder" . "Account" true)}}{{end}}
+</div>
+<p class="hint">Your password is never in a code.{{if .Vaults}} Each vault folder is a Slate vault of its own: scan the one you want on the device.{{end}}</p></div>
+
+<div class="section-title">Or type it in</div>
+<div class="card">
+<ol class="steps"><li>In Slate, open <b>Settings → Sync</b> and choose <b>WebDAV</b>.</li><li>Fill in these, and your password:</li></ol>
+<div class="kv"><span class="k">URL</span><span class="v">{{.URL}}</span>{{template "copy" .URL}}</div>
+<div class="kv"><span class="k">User</span><span class="v">{{.Me}}</span>{{template "copy" .Me}}</div>
+{{range .Vaults}}<div class="kv"><span class="k">Vault folder on the server</span><span class="v">{{.}}</span>{{template "copy" .}}</div>
+{{end}}{{if .Vaults}}<p class="hint">Fill in one vault folder, or leave it empty to sync your whole vault.</p>{{end}}
+{{if .Plain}}{{template "http-callout" "this address is"}}{{end}}
+</div>
+{{template "foot"}}{{end}}
+
+{{define "account-profile"}}{{template "head" .}}<main class="narrow">
+<h1>Profile &amp; password</h1>
+<div class="card who-head page-head">{{template "avatar" (dict "Name" .Me "Photos" $.Photos)}}<div class="who"><h2>{{.Me}}</h2><p class="meta">Your user name is part of your address, so it cannot be changed.</p></div></div>
+<div class="section-title">Photo</div>
+<div class="card manage"><div><p><span class="hint">Seen by whoever runs this server and the people you share a folder with. It is cropped to a square, and where it was taken is left out.</span></p>{{template "photo-form" (dict "To" "/account/photo" "Token" .Token "Name" .Me "Has" (index .Photos .Me))}}</div></div>
+<div class="section-title">Change your password</div>
+<form method="post" action="/account/password" class="card stack" autocomplete="off">
+<input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="username" value="{{.Me}}" autocomplete="username">
+<label><span>Current password</span><input name="current" type="password" required maxlength="256" autocomplete="current-password"></label>
+<label><span>New password <small>· at least 12 characters</small></span>{{template "password-input" true}}</label>
+<label><span>New password again</span><input name="again" type="password" required minlength="12" maxlength="256" autocomplete="new-password"></label>
+<p class="hint">Every device stops syncing until it is given the new one, in Slate's Settings → Sync. If you have forgotten the current one, ask whoever runs this server to reset it.</p>
+<div class="actions-row"><button class="btn primary">Change password</button></div>
+</form>
+{{template "foot"}}{{end}}
+
+{{define "vault-select"}}<select name="vault" required aria-label="{{.Label}}">{{$in := .In}}{{$first := and .New (eq (len .Vaults) 1)}}{{if and .New (not $first)}}<option value="" selected disabled>Choose…</option>{{end}}{{range .Vaults}}<option value="{{.}}"{{if or $first (eq . $in)}} selected{{end}}>{{.}}</option>{{end}}<option value="."{{if and (not .New) (eq $in "")}} selected{{end}}>None (whole vault)</option></select>{{end}}
+
+{{define "account-leave"}}{{template "head" .}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge warn">{{template "icon-alert"}}</span>Leave {{.F.Name}}?</h1>
+{{if eq (len .F.Members) 1}}<p>You are the last member, so its files move to the server's archive. The admin can restore them, or delete them for good.</p>
+{{else}}<p>The other members keep it.{{if eq .F.Owner .Me}} The one who joined earliest becomes its owner.{{end}}</p>{{end}}
+<p class="muted">Its notes leave your vault on every one of your devices.</p>
+<form method="post" action="/account/leave">{{template "shared-hidden" (dict "Token" .Token "ID" .F.ID "User" "")}}<button class="btn solid-danger">Leave {{.F.Name}}</button></form>
+</div>
+<div class="actions-row"><a class="btn" href="/account/share?id={{.F.ID}}">Cancel</a></div>
+{{template "foot"}}{{end}}
+
+{{define "account-remove"}}{{template "head" .}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge warn">{{template "icon-alert"}}</span>Remove {{.F.Name}} for everyone?</h1>
+<p>Its notes leave every member's vault, yours included. To go on your own and let the others keep it, leave it instead.</p>
+<p class="muted">The files move to the server's archive. The admin can restore them, or delete them for good.</p>
+{{template "remove-shared-form" (dict "Action" "/account/remove" "Token" .Token "F" .F)}}
+</div>
+<div class="actions-row"><a class="btn" href="/account/share?id={{.F.ID}}">Cancel</a></div>
+{{template "foot"}}{{end}}
+
+{{define "account-password"}}{{template "head" .}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge">{{template "icon-check"}}</span>Your password has changed</h1>
+<p>Enter the new one in Slate on each of your devices, under Settings → Sync. This page asks for it too, the next time you open it.</p>
+</div>
+<div class="actions-row"><a class="btn primary" href="/account/">Done</a></div>
+{{template "foot"}}{{end}}

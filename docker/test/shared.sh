@@ -157,7 +157,7 @@ expect "and bob can write" 204 "$(code "${B[@]}" -X PUT --data-binary fourth "$F
 
 echo "The admin page"
 token() { grep -o 'name="token" value="[0-9a-f]*"' | head -1 | grep -o '[0-9a-f]\{64\}'; }
-TOKEN=$(body "${ADMIN[@]}" "$U/admin/" | token)
+TOKEN=$(body "${ADMIN[@]}" "$U/admin/shared/new" | token)
 adminpost() { # ACTION [field=value...]
   local action=$1 args=(); shift
   for f in "$@"; do args+=(--data-urlencode "$f"); done
@@ -170,7 +170,7 @@ expect "she has the files at once, no restart" fourth "$(body "${K[@]}" "$U/dav/
 expect "and sees the folder in her own vault" 1 "$(hrefs "${K[@]}" "$U/dav/carol/Shared/" | grep -c '/dav/carol/Shared/Family/')"
 expect "her record, through her own address" "Family Shared/Family alice alice,bob,carol" \
   "$(body "${K[@]}" "$U/dav/carol/.backstage/shared-folders.json" | field '" ".join([r["folders"][0][k] for k in ("name","path","owner")]+[",".join(r["folders"][0]["members"])])')"
-PAGE=$(body "${ADMIN[@]}" "$U/admin/")
+PAGE=$(body "${ADMIN[@]}" "$U/admin/shared" "$U/admin/share?id=family")
 expect "the page shows it" 1 "$(echo "$PAGE" | grep -c 'id="shared-family"')"
 expect "and no file names" 0 "$(echo "$PAGE" | grep -c 'Plan\|Trips')"
 expect "a post from another origin is refused" 403 "$(code "${ADMIN[@]}" -H 'Origin: https://evil.example' --data-urlencode "token=$TOKEN" --data-urlencode id=family --data-urlencode user=bob "$U/admin/shared/member-remove")"
@@ -212,10 +212,11 @@ expect "/account/ needs credentials" 401 "$(code "$U/account/")"
 expect "the admin password does not open it" 401 "$(code "${ADMIN[@]}" "$U/account/")"
 expect "a user's does not open /admin/ through it" 401 "$(code "${A[@]}" --path-as-is "$U/account/../admin/")"
 expect "a user's password opens it" 200 "$(code "${A[@]}" "$U/account/")"
+expect "her setup code is a PNG" image/png "$(body -o /dev/null -w '%{content_type}' "${A[@]}" "$U/account/qr")"
 expect "it cannot be framed, and runs nothing inline" 1 "$(body -D - -o /dev/null "${A[@]}" "$U/account/" | grep -c "style-src 'self'; script-src 'self'.*frame-ancestors 'none'")"
 expect "its script is served" 200 "$(code "${A[@]}" "$U/account/account.js")"
 declare -A TOK
-for n in alice bob carol; do TOK[$n]=$(body -u "$n:$n-password-for-tests" "$U/account/" | token); done
+for n in alice bob carol; do TOK[$n]=$(body -u "$n:$n-password-for-tests" "$U/account/profile" | token); done
 me() { # USER ACTION [field=value...]
   local n=$1 action=$2 args=(); shift 2
   for f in "$@"; do args+=(--data-urlencode "$f"); done
@@ -225,7 +226,7 @@ expect "alice creates a shared folder" 303 "$(me alice create folder=Home)"
 expect "and invites bob" 303 "$(me alice invite id=home user=bob)"
 expect "nothing is in his vault yet" 403 "$(code "${B[@]}" -X PROPFIND -H 'Depth: 1' "$U/dav/bob/Shared/Home/")"
 expect "he sees the invitation" 1 "$(body "${B[@]}" "$U/account/" | grep -c 'alice wants to share Home with you')"
-expect "carol does not" 0 "$(body "${K[@]}" "$U/account/" | grep -c Home)"
+expect "carol does not" 0 "$(body "${K[@]}" "$U/account/" "$U/account/shared" "$U/account/share?id=home" | grep -c Home)"
 expect "and cannot accept it" 400 "$(me carol accept id=home path=Shared/Home)"
 expect "bob accepts, choosing where it goes" 303 "$(me bob accept id=home path=Team/Home)"
 expect "alice writes" 201 "$(code "${A[@]}" -X PUT --data-binary hello "$U/dav/alice/Shared/Home/h.md")"
@@ -272,10 +273,51 @@ expect "she cannot take bob out" 400 "$(api carol member-remove '{"id":"plans","
 expect "bob can take her out" '{"ok":true} 200' "$(api bob member-remove '{"id":"plans","user":"carol"}')"
 expect "and she is" 403 "$(code "${K[@]}" -X PROPFIND -H 'Depth: 1' "$U/dav/carol/Shared/Plans%202/")"
 
-expect "alice changes her password" 200 "$(me alice password 'password=alice chose this one' 'again=alice chose this one')"
+expect "a new password takes the current one" 400 "$(me alice password current=wrong 'password=alice chose this one' 'again=alice chose this one')"
+expect "and with it, alice changes hers" 200 "$(me alice password current=alice-password-for-tests 'password=alice chose this one' 'again=alice chose this one')"
 expect "the old one is refused at once" 401 "$(code "${A[@]}" "$U/account/")"
 A=(-u "alice:alice chose this one")
 expect "and the new one opens her vault" 207 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 0' "$U/dav/alice/")"
+
+echo "Photos"
+python3 - "$WORK/photo.png" <<'PY'
+import struct, sys, zlib
+def chunk(kind, data): return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+w, h = 900, 600
+rows = b''.join(b'\0' + bytes([200, 80, 40]) * w for _ in range(h))
+open(sys.argv[1], 'wb').write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'tEXt', b'Comment\0GPS-51.5') + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+PY
+expect "bob adds a photo" 303 "$(code "${B[@]}" -H "Origin: $U" -F "token=${TOK[bob]}" -F "photo=@$WORK/photo.png" "$U/account/photo")"
+expect "it is a JPEG" "200 image/jpeg" "$(body -o "$WORK/got.jpg" -w '%{http_code} %{content_type}' "${B[@]}" "$U/account/photo?name=bob")"
+expect "without what else was in the file" 0 "$(grep -c GPS "$WORK/got.jpg")"
+expect "alice, in a folder with him, sees it" 200 "$(code "${A[@]}" "$U/account/photo?name=bob")"
+expect "a sign-in is needed" 401 "$(code "$U/account/photo?name=bob")"
+expect "it is private on disk" "600 1000" "$(docker exec "$C" stat -c '%a %u' /config/photos/bob.jpg)"
+head -c 12000000 /dev/zero >"$WORK/big.jpg"
+expect "one that is too large says so" 1 "$(body "${B[@]}" -H "Origin: $U" -H 'Expect:' -F "token=${TOK[bob]}" -F "photo=@$WORK/big.jpg" "$U/account/photo" | grep -c 'too large')"
+expect "the admin takes it away" 303 "$(code "${ADMIN[@]}" -H "Origin: $U" --data-urlencode "token=$TOKEN" --data-urlencode name=bob "$U/admin/photo/remove")"
+expect "and it is gone" 404 "$(code "${B[@]}" "$U/account/photo?name=bob")"
+
+echo "The archive"
+archive() { # ACTION [field=value...]
+  local action=$1 args=(); shift
+  for f in "$@"; do args+=(--data-urlencode "$f"); done
+  code "${ADMIN[@]}" -H "Origin: $U" --data-urlencode "token=$TOKEN" "${args[@]}" "$U/admin/archive/$action"
+}
+admin shared add Attic alice bob >/dev/null
+code "${B[@]}" -X PUT --data-binary old "$U/dav/bob/Shared/Attic/o.md" >/dev/null
+expect "removing a shared folder archives it" 200 "$(adminpost remove id=attic confirm=Attic)"
+ITEM=$(inside ls /vault/.deleted | grep '^space.attic-')
+expect "and the archive lists it" 1 "$(body "${ADMIN[@]}" "$U/admin/archive" | grep -c "id=\"item-$ITEM\"")"
+expect "a restore gives it back" 303 "$(archive restore "item=$ITEM" member=bob member=alice)"
+expect "at once, with its files" old "$(body "${A[@]}" "$U/dav/alice/Shared/Attic/o.md")"
+adminpost remove id=attic confirm=Attic >/dev/null
+ITEM=$(inside ls /vault/.deleted | grep '^space.attic-')
+expect "deleting for good takes its name" 400 "$(archive delete "item=$ITEM" confirm=attic)"
+expect "and never a path" 400 "$(archive delete "item=../bob" confirm=../bob)"
+expect "with its name it goes" 303 "$(archive delete "item=$ITEM" confirm=Attic)"
+expect "and nothing of it is left" 0 "$(inside ls -A /vault/.deleted | grep -c 'attic\|erasing')"
+expect "its address stays refused" 403 "$(code "${B[@]}" -X PROPFIND -H 'Depth: 1' "$U/dav/bob/Shared/Attic/")"
 
 echo "Removing, restarting, logs"
 expect "a vault folder with a shared one in it" 0 "$(admin folder add alice Work >/dev/null && admin shared add Deep alice >/dev/null && admin shared member-add deep bob Work/Deep >/dev/null; echo $?)"
@@ -292,6 +334,8 @@ expect "removing alice leaves our-trips to bob" bob "$(admin shared list | awk '
 expect "and archives what only she was in" 1 "$(inside sh -c 'ls /vault/.deleted' | grep -c '^space.home-')"
 expect "the CLI removes one" 0 "$(admin shared remove our-trips >/dev/null; echo $?)"
 expect "and its files are archived" 1 "$(inside sh -c 'ls /vault/.deleted/space.our-trips-*' | grep -c t.md)"
+PW=$(admin archive restore "$(inside ls /vault/.deleted | grep '^alice-')" | sed 's/.*: //')
+expect "the CLI restores alice, with a new password" 207 "$(code -u "alice:$PW" -X PROPFIND -H 'Depth: 0' "$U/dav/alice/")"
 expect "made as PUID:PGID, though docker exec runs as root" "" "$(docker exec "$C" find /vault /config ! -uid 1000 | head -3)"
 # Without the two addresses above that are not under /dav/, and so not a note's.
 LOGS=$(docker logs "$C" 2>&1 | grep -v 'GET /.spaces/\|GET /vault/')

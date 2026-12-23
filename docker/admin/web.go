@@ -1,7 +1,7 @@
 package main
 
 import (
-	_ "embed"
+	"embed"
 
 	"crypto/hmac"
 	"crypto/sha256"
@@ -27,6 +27,11 @@ type web struct {
 	now       func() time.Time
 	account   bool // serving /account/, a user's own page (account.go), not /admin/
 	hideUsers bool // SLATE_ACCOUNT_USER_LIST=off
+
+	// On /account/, for the navigation: who is signed in, and how many
+	// invitations wait for them.
+	me      string
+	invites int
 }
 
 func newWeb(env Env, admin *Admin) *web {
@@ -76,7 +81,7 @@ func sameOrigin(r *http.Request) bool {
 func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	rw.Header().Set("Cache-Control", "no-store")
 	if !w.adminEnabled() {
-		w.page(rw, http.StatusServiceUnavailable, "off", nil)
+		w.page(rw, http.StatusServiceUnavailable, "off", map[string]any{"Bare": true})
 		return
 	}
 	if w.user(r) != "admin" {
@@ -91,55 +96,43 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		if w.adminPage(rw, r, path, tok) {
+			return
+		}
 		switch path {
 		case "/admin/admin.css":
 			asset(rw, "text/css; charset=utf-8", adminCSS)
 		case "/admin/admin.js":
 			asset(rw, "text/javascript; charset=utf-8", adminJS)
+		case "/admin/photo":
+			w.servePhoto(rw, r)
 		case "/admin/qr":
-			w.serveQR(rw, r)
-		case "/admin":
-			if !strings.HasSuffix(r.URL.Path, "/") {
-				http.Redirect(rw, r, "/admin/", http.StatusMovedPermanently)
-				return
-			}
-			if err := w.admin.RepairShared(); err != nil {
-				w.fail(rw, err)
-				return
-			}
-			o, err := w.admin.Overview()
-			if err != nil {
-				w.fail(rw, err)
-				return
-			}
-			base := w.davBase(r)
-			w.page(rw, http.StatusOK, "overview", map[string]any{
-				"O": o, "Token": tok, "Base": base, "Plain": strings.HasPrefix(base, "http:"),
-				"Server": serverStatus(w.env),
-			})
+			w.serveQR(rw, r, r.URL.Query().Get("name"))
 		case "/admin/remove":
 			name := r.URL.Query().Get("name")
 			if validName(name) != nil {
-				w.refused(rw, refuse("There is no user called %q.", name))
+				w.refused(rw, r, refuse("There is no user called %q.", name))
 				return
 			}
 			w.page(rw, http.StatusOK, "confirm", map[string]any{"Name": name, "Token": tok})
 		case "/admin/reset":
 			name := r.URL.Query().Get("name")
 			if validName(name) != nil {
-				w.refused(rw, refuse("There is no user called %q.", name))
+				w.refused(rw, r, refuse("There is no user called %q.", name))
 				return
 			}
 			w.page(rw, http.StatusOK, "reset", map[string]any{"Name": name, "Token": tok})
 		case "/admin/folder/remove":
 			name, folder := r.URL.Query().Get("name"), r.URL.Query().Get("folder")
 			if validName(name) != nil || validFolder(folder) != nil {
-				w.refused(rw, refuse("There is no such vault folder."))
+				w.refused(rw, r, refuse("There is no such vault folder."))
 				return
 			}
 			w.page(rw, http.StatusOK, "confirm-folder", map[string]any{"Name": name, "Folder": folder, "Token": tok})
 		case "/admin/shared/remove":
 			w.confirmShared(rw, r, tok)
+		case "/admin/archive/restore", "/admin/archive/delete":
+			w.archivePage(rw, r, strings.TrimPrefix(path, "/admin/archive/"), tok)
 		default:
 			http.NotFound(rw, r)
 		}
@@ -151,6 +144,12 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if path == "/admin/photo" && sameOrigin(r) {
+		if err := w.readPhotoForm(rw, r, r.Body); err != nil {
+			w.refused(rw, r, err)
+			return
+		}
+	}
 	if !sameOrigin(r) || !hmac.Equal([]byte(r.PostFormValue("token")), []byte(tok)) {
 		http.Error(rw, "This form did not come from this admin page. Reload the page and try again.", http.StatusForbidden)
 		return
@@ -159,12 +158,18 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		w.adminShared(rw, r, strings.TrimPrefix(path, "/admin/shared/"))
 		return
 	}
+	if strings.HasPrefix(path, "/admin/archive/") {
+		w.adminArchive(rw, r, strings.TrimPrefix(path, "/admin/archive/"))
+		return
+	}
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	switch path {
+	case "/admin/photo", "/admin/photo/remove":
+		w.postPhoto(rw, r, name, "/admin/user?name="+url.QueryEscape(name), path != "/admin/photo")
 	case "/admin/add":
 		pw, kept, err := w.admin.AddUser(name, r.PostFormValue("password"))
 		if err != nil {
-			w.refused(rw, err)
+			w.refused(rw, r, err)
 			return
 		}
 		w.page(rw, http.StatusOK, "password", map[string]any{
@@ -176,7 +181,7 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		folder := strings.TrimSpace(r.PostFormValue("folder"))
 		kept, err := w.admin.AddFolder(name, folder)
 		if err != nil {
-			w.refused(rw, err)
+			w.refused(rw, r, err)
 			return
 		}
 		w.page(rw, http.StatusOK, "folder", map[string]any{
@@ -186,12 +191,12 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	case "/admin/folder/remove":
 		folder := r.PostFormValue("folder")
 		if r.PostFormValue("confirm") != folder {
-			w.refused(rw, refuse("To remove %s, type its name exactly.", folder))
+			w.refused(rw, r, refuse("To remove %s, type its name exactly.", folder))
 			return
 		}
 		archived, err := w.admin.RemoveFolder(name, folder)
 		if err != nil {
-			w.refused(rw, err)
+			w.refused(rw, r, err)
 			return
 		}
 		w.page(rw, http.StatusOK, "removed", map[string]any{"Name": name, "Folder": folder, "Archived": archived})
@@ -201,19 +206,19 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		chosen := r.PostFormValue("password")
 		pw, err := w.admin.ResetPassword(name, chosen)
 		if err != nil {
-			w.refused(rw, err)
+			w.refused(rw, r, err)
 			return
 		}
 		w.page(rw, http.StatusOK, "password", map[string]any{"Name": name, "Password": pw, "URL": w.davURL(r, name), "Base": w.davBase(r),
 			"Plain": strings.HasPrefix(w.davURL(r, name), "http:"), "Chosen": chosen != ""})
 	case "/admin/remove":
 		if r.PostFormValue("confirm") != name {
-			w.refused(rw, refuse("To remove %s, type their name exactly.", name))
+			w.refused(rw, r, refuse("To remove %s, type their name exactly.", name))
 			return
 		}
 		archived, err := w.admin.RemoveUser(name)
 		if err != nil {
-			w.refused(rw, err)
+			w.refused(rw, r, err)
 			return
 		}
 		w.page(rw, http.StatusOK, "removed", map[string]any{"Name": name, "Archived": archived})
@@ -257,13 +262,27 @@ func asset(rw http.ResponseWriter, contentType string, body []byte) {
 	rw.Write(body)
 }
 
-func (w *web) refused(rw http.ResponseWriter, err error) {
+func (w *web) refused(rw http.ResponseWriter, r *http.Request, err error) {
 	var ue userError
 	if errors.As(err, &ue) {
-		w.page(rw, http.StatusBadRequest, "error", map[string]any{"Message": ue.msg})
+		w.page(rw, http.StatusBadRequest, "error", map[string]any{"Message": ue.msg, "Back": w.cameFrom(r)})
 		return
 	}
 	w.fail(rw, err)
+}
+
+// cameFrom is the page of this portal that a refused form was on, so Back goes
+// there. Browsers send it to this server only (Referrer-Policy).
+func (w *web) cameFrom(r *http.Request) string {
+	home := "/admin/"
+	if w.account {
+		home = "/account/"
+	}
+	u, err := url.Parse(r.Header.Get("Referer"))
+	if err != nil || !strings.EqualFold(u.Host, r.Host) || !strings.HasPrefix(u.Path, home) || r.Method != http.MethodPost {
+		return home
+	}
+	return u.RequestURI()
 }
 
 // fail logs the detail to Apache's error log and shows a plain message: the
@@ -272,6 +291,7 @@ func (w *web) fail(rw http.ResponseWriter, err error) {
 	log.Printf("slate-admin: %v", err)
 	w.page(rw, http.StatusInternalServerError, "error", map[string]any{
 		"Message": "Something went wrong on the server. The container's log has the details.",
+		"Back":    map[bool]string{false: "/admin/", true: "/account/"}[w.account],
 	})
 }
 
@@ -281,6 +301,10 @@ func (w *web) page(rw http.ResponseWriter, status int, name string, data map[str
 	}
 	data["Now"] = w.now()
 	data["Account"] = w.account
+	data["Me"], data["InviteCount"] = w.me, w.invites
+	data["Section"] = sectionOf[name]
+	data["Photos"] = w.photoURLs()
+	data["Title"] = sectionTitle[sectionOf[name]]
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.WriteHeader(status)
 	if err := pages.ExecuteTemplate(rw, name, data); err != nil {
@@ -326,8 +350,8 @@ func plural(n int, word string) string {
 	return fmt.Sprintf("%d %ss", n, word)
 }
 
-//go:embed assets/pages.html
-var pagesHTML string
+//go:embed assets/*.html
+var pagesHTML embed.FS
 
 //go:embed assets/admin.css
 var adminCSS []byte
@@ -350,4 +374,4 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 		}
 		return m
 	},
-}).Parse(pagesHTML))
+}).ParseFS(pagesHTML, "assets/*.html"))

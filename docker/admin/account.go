@@ -25,7 +25,7 @@ func byScript(w *web) http.Handler {
 		// it cut the connection five seconds later, before the answer was
 		// complete.
 		body := r.Body
-		defer io.Copy(io.Discard, io.LimitReader(body, 1<<20))
+		defer io.Copy(io.Discard, io.LimitReader(body, drainLimit))
 		script, info := os.Getenv("SCRIPT_NAME"), os.Getenv("PATH_INFO")
 		r.URL.Path = script + info
 		switch script {
@@ -48,6 +48,19 @@ func seeOther(rw http.ResponseWriter, r *http.Request, where string) {
 	http.Redirect(rw, r, where, http.StatusSeeOther)
 }
 
+// toShare goes to a shared folder's page, or to the list when the change took
+// it away: the last member has gone, or this user has.
+func (w *web) toShare(rw http.ResponseWriter, r *http.Request, portal, id string) {
+	s, err := readShared(w.env.sharedFile())
+	if err == nil {
+		if f := s.find(id); f != nil && (!w.account || f.member(w.me) != nil) {
+			seeOther(rw, r, portal+"share?id="+url.QueryEscape(id))
+			return
+		}
+	}
+	seeOther(rw, r, portal+"shared")
+}
+
 func (w *web) confirmShared(rw http.ResponseWriter, r *http.Request, tok string) {
 	rows, err := w.admin.SharedList()
 	if err != nil {
@@ -60,7 +73,7 @@ func (w *web) confirmShared(rw http.ResponseWriter, r *http.Request, tok string)
 			return
 		}
 	}
-	w.refused(rw, unknownShared())
+	w.refused(rw, r, unknownShared())
 }
 
 func (w *web) adminShared(rw http.ResponseWriter, r *http.Request, action string) {
@@ -89,10 +102,10 @@ func (w *web) adminShared(rw http.ResponseWriter, r *http.Request, action string
 		return
 	}
 	if err != nil {
-		w.refused(rw, err)
+		w.refused(rw, r, err)
 		return
 	}
-	seeOther(rw, r, "/admin/#shared-"+id)
+	w.toShare(rw, r, "/admin/", id)
 }
 
 // confirmed: the shared folder's name was typed.
@@ -119,7 +132,8 @@ func (w *web) confirmed(r *http.Request, id string) error {
 func (w *web) serveAccount(rw http.ResponseWriter, r *http.Request) {
 	w.account = true
 	rw.Header().Set("Cache-Control", "no-store")
-	r.Body = http.MaxBytesReader(rw, r.Body, maxBody)
+	body := r.Body
+	r.Body = http.MaxBytesReader(rw, body, maxBody)
 	me := w.user(r)
 	users, err := readUsers(w.env.usersFile())
 	if err != nil {
@@ -130,6 +144,7 @@ func (w *web) serveAccount(rw http.ResponseWriter, r *http.Request) {
 		http.Error(rw, "Forbidden", http.StatusForbidden)
 		return
 	}
+	w.me = me
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	switch {
 	case strings.HasPrefix(path, "/account/dav-leave/"):
@@ -138,6 +153,14 @@ func (w *web) serveAccount(rw http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/account/api/"):
 		w.accountAPI(rw, r, me, path)
 		return
+	}
+	if shared, err := readShared(w.env.sharedFile()); err == nil {
+		w.invites = 0
+		for _, f := range shared.Folders {
+			if f.Removed == nil && f.invited(me) {
+				w.invites++
+			}
+		}
 	}
 	tok, err := w.tokenFor("slate account form v1 " + me)
 	if err != nil {
@@ -151,26 +174,42 @@ func (w *web) serveAccount(rw http.ResponseWriter, r *http.Request) {
 			asset(rw, "text/css; charset=utf-8", adminCSS)
 		case "/account/account.js":
 			asset(rw, "text/javascript; charset=utf-8", adminJS)
+		case "/account/photo":
+			w.servePhoto(rw, r)
+		case "/account/qr":
+			w.serveQR(rw, r, me)
 		case "/account":
 			if !strings.HasSuffix(r.URL.Path, "/") {
 				http.Redirect(rw, r, "/account/", http.StatusMovedPermanently)
 				return
 			}
-			w.accountPage(rw, r, me, users, tok)
+			w.accountPage(rw, r, path, users, tok)
+		case "/account/shared", "/account/shared/new", "/account/share", "/account/device", "/account/profile":
+			w.accountPage(rw, r, path, users, tok)
 		case "/account/remove", "/account/leave":
 			f, err := w.mine(me, r.URL.Query().Get("id"), path == "/account/remove")
 			if err != nil {
-				w.refused(rw, err)
+				w.refused(rw, r, err)
 				return
 			}
 			w.page(rw, http.StatusOK, "account-"+strings.TrimPrefix(path, "/account/"), map[string]any{
-				"F": w.admin.sharedRow(f, nil), "Me": me, "Path": f.member(me).Path, "Token": tok})
+				"F": w.admin.sharedRow(f, nil), "Path": f.member(me).Path, "Token": tok})
 		default:
 			http.NotFound(rw, r)
 		}
 	case http.MethodPost:
+		if path == "/account/photo" && sameOrigin(r) {
+			if err := w.readPhotoForm(rw, r, body); err != nil {
+				w.refused(rw, r, err)
+				return
+			}
+		}
 		if !sameOrigin(r) || !hmac.Equal([]byte(r.PostFormValue("token")), []byte(tok)) {
 			http.Error(rw, "This form did not come from this page. Reload the page and try again.", http.StatusForbidden)
+			return
+		}
+		if path == "/account/photo" || path == "/account/photo/remove" {
+			w.postPhoto(rw, r, me, "/account/profile", path != "/account/photo")
 			return
 		}
 		w.accountForm(rw, r, me, strings.TrimPrefix(path, "/account/"))
@@ -234,7 +273,8 @@ func placeIn(vault, path string) string {
 
 type accountInvite struct{ ID, Name, Owner, Path string }
 
-func (w *web) accountPage(rw http.ResponseWriter, r *http.Request, me string, users []entry, tok string) {
+func (w *web) accountPage(rw http.ResponseWriter, r *http.Request, path string, users []entry, tok string) {
+	me := w.me
 	s, err := readShared(w.env.sharedFile())
 	if err != nil {
 		w.fail(rw, err)
@@ -252,6 +292,10 @@ func (w *web) accountPage(rw http.ResponseWriter, r *http.Request, me string, us
 			continue
 		}
 		if m := f.member(me); m != nil {
+			// Measured only for the pages that show it.
+			if path == "/account/share" && f.ID != r.URL.Query().Get("id") || path == "/account/device" || path == "/account/profile" {
+				continue
+			}
 			row := w.admin.sharedRow(f, users)
 			if w.hideUsers {
 				row.Others = nil
@@ -272,10 +316,28 @@ func (w *web) accountPage(rw http.ResponseWriter, r *http.Request, me string, us
 	sort.SliceStable(folders, func(i, j int) bool {
 		return strings.ToLower(folders[i].Name) < strings.ToLower(folders[j].Name)
 	})
-	w.page(rw, http.StatusOK, "account", map[string]any{
-		"Me": me, "Folders": folders, "Invites": invites, "Token": tok, "Listed": !w.hideUsers,
-		"Vaults": vaults,
-	})
+	base := w.davBase(r)
+	data := map[string]any{
+		"Folders": folders, "Invites": invites, "Token": tok, "Listed": !w.hideUsers, "Vaults": vaults,
+		"Base": base, "URL": w.davURL(r, me), "Plain": strings.HasPrefix(base, "http:"),
+	}
+	page := map[string]string{"/account/shared": "account-shared", "/account/shared/new": "account-new-share",
+		"/account/share": "account-share", "/account/device": "account-device", "/account/profile": "account-profile"}[path]
+	switch page {
+	case "account-share":
+		if len(folders) == 0 {
+			w.refused(rw, r, unknownShared())
+			return
+		}
+		data["F"] = folders[0]
+	case "":
+		page = "account"
+		if data["Storage"], err = w.storageOf(me, vaults, folders); err != nil {
+			w.fail(rw, err)
+			return
+		}
+	}
+	w.page(rw, http.StatusOK, page, data)
 }
 
 func (w *web) accountForm(rw http.ResponseWriter, r *http.Request, me, action string) {
@@ -285,7 +347,7 @@ func (w *web) accountForm(rw http.ResponseWriter, r *http.Request, me, action st
 	// "." is the form's "none": the path counts from the top of the user's vault.
 	if vault := r.PostFormValue("vault"); vault != "" && vault != "." {
 		if !w.admin.isVaultFolder(me, vault) {
-			w.refused(rw, refuse("You have no vault folder called %s.", vault))
+			w.refused(rw, r, refuse("You have no vault folder called %s.", vault))
 			return
 		}
 		if place == "" && action == "create" && validSharedName(name) == nil {
@@ -297,17 +359,15 @@ func (w *web) accountForm(rw http.ResponseWriter, r *http.Request, me, action st
 	switch action {
 	case "invite", "uninvite", "member-remove", "rename", "remove":
 		if _, err := w.mine(me, id, true); err != nil {
-			w.refused(rw, err)
+			w.refused(rw, r, err)
 			return
 		}
 	}
 	var err error
-	where := "/account/#shared-" + url.PathEscape(id)
+	where := "" // the shared folder's own page
 	switch action {
 	case "create":
-		if id, err = w.admin.CreateShared(name, place, []string{me}); err == nil {
-			where = "/account/#shared-" + id
-		}
+		id, err = w.admin.CreateShared(name, place, []string{me})
 	case "invite":
 		err = w.admin.InviteShared(id, user)
 	case "uninvite":
@@ -319,11 +379,11 @@ func (w *web) accountForm(rw http.ResponseWriter, r *http.Request, me, action st
 	case "remove":
 		if err = w.confirmed(r, id); err == nil {
 			_, err = w.admin.RemoveShared(id)
-			where = "/account/"
+			where = "/account/shared"
 		}
 	case "leave":
 		err = w.admin.LeaveShared(id, me)
-		where = "/account/"
+		where = "/account/shared"
 	case "move":
 		if err = validSharedPath(place); err == nil {
 			err = w.admin.MoveShared(id, me, place)
@@ -338,8 +398,11 @@ func (w *web) accountForm(rw http.ResponseWriter, r *http.Request, me, action st
 			err = refuse("Type the new password.")
 		} else if r.PostFormValue("password") != r.PostFormValue("again") {
 			err = refuse("The two passwords are not the same.")
+		} else if err = w.currentPassword(me, r.PostFormValue("current")); err != nil {
+			// Said as it is: a browser left signed in is not enough to lock
+			// its owner out.
 		} else if _, err = w.admin.ResetPassword(me, r.PostFormValue("password")); err == nil {
-			w.page(rw, http.StatusOK, "account-password", map[string]any{"Me": me})
+			w.page(rw, http.StatusOK, "account-password", nil)
 			return
 		}
 	default:
@@ -347,10 +410,31 @@ func (w *web) accountForm(rw http.ResponseWriter, r *http.Request, me, action st
 		return
 	}
 	if err != nil {
-		w.refused(rw, err)
+		w.refused(rw, r, err)
+		return
+	}
+	if where == "" {
+		w.toShare(rw, r, "/account/", id)
 		return
 	}
 	seeOther(rw, r, where)
+}
+
+// currentPassword refuses unless the password given is the one the user has.
+func (w *web) currentPassword(me, password string) error {
+	users, err := readUsers(w.env.usersFile())
+	if err != nil {
+		return err
+	}
+	i := find(users, me)
+	if i < 0 {
+		return refuse("There is no user called %s.", me)
+	}
+	ok, err := w.admin.check(users[i], password)
+	if err == nil && !ok {
+		err = refuse("That is not your current password.")
+	}
+	return err
 }
 
 // cleanPlace takes the slashes and spaces people put around a path.

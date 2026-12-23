@@ -66,7 +66,7 @@ echo "The admin page"
 expect "/admin/ needs credentials" 401 "$(code "$U/admin/")"
 expect "/admin/ refuses a wrong password" 401 "$(code -u admin:wrong "$U/admin/")"
 expect "/admin/ with the admin password" 200 "$(code "${ADMIN[@]}" "$U/admin/")"
-TOKEN=$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/" | grep -o 'name="token" value="[0-9a-f]*"' | head -1 | grep -o '[0-9a-f]\{64\}')
+TOKEN=$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/users/new" | grep -o 'name="token" value="[0-9a-f]*"' | head -1 | grep -o '[0-9a-f]\{64\}')
 add() { # add NAME [PASSWORD] -> prints the password shown
   local out
   out=$(curl -s --noproxy '*' "${ADMIN[@]}" -H "Origin: $U" --data-urlencode "token=$TOKEN" \
@@ -90,6 +90,7 @@ expect "over plain HTTP it says so" 1 "$(curl -s --noproxy '*' "${ADMIN[@]}" -H 
 PAGE=$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/")
 expect "the admin page links to the app" 1 "$(echo "$PAGE" | grep -c 'href="/" target="_blank" rel="noopener">Open Slate')"
 expect "and shows the free space on the vault volume" 1 "$(echo "$PAGE" | grep -c '<b>[0-9.]* [KMGT]\?i\?B</b> free of')"
+PAGE=$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/server")
 expect "and the image's version" "$(docker exec slate-it-main /opt/slate/slate-admin version)" "$(echo "$PAGE" | tr -d '\n' | grep -o 'Version</span><span class="v plain">[^<]*' | sed 's/.*>//')"
 expect "a user's password does not open /admin/" 401 "$(code -u "alice:$PW_ALICE" "$U/admin/")"
 A=(-u "alice:$PW_ALICE")
@@ -217,7 +218,7 @@ expect "alice can move a note into it" 201 "$(code "${A[@]}" -X MOVE -H "Destina
 expect "bob cannot move a note into it" 403 "$(code "${B[@]}" -X MOVE -H "Destination: https://notes.example.com/dav/alice/Work/b.md" "$U/dav/bob/b.md")"
 expect "nor alice out of it into bob's" 403 "$(code "${A[@]}" -X MOVE -H "Destination: https://notes.example.com/dav/bob/x.md" "$U/dav/alice/Work/inbox.md")"
 expect "a folder named like it is not covered by it" 201 "$(code "${A[@]}" -X MKCOL "$U/dav/alice/Workshop")"
-PAGE=$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/")
+PAGE=$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/user?name=alice")
 expect "the admin page lists the folder, with a copy button" 1 "$(echo "$PAGE" | grep -c 'data-copy="My Notes"')"
 expect "and does not list folders alice made herself" 0 "$(echo "$PAGE" | grep -c 'Workshop')"
 expect "the page's stylesheet is served" 200 "$(code "${ADMIN[@]}" "$U/admin/admin.css")"
@@ -237,7 +238,7 @@ docker exec -u 1000:1000 slate-it-main rm -rf "/vault/alice/My Notes"
 expect "a vault folder deleted on the server answers 403, never 404" 403 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 1' "$U/dav/alice/My%20Notes/")"
 docker restart slate-it-main >/dev/null
 for _ in $(seq 50); do [ "$(code "$U/")" = 200 ] && break; sleep 0.2; done
-TOKEN=$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/" | grep -o 'name="token" value="[0-9a-f]*"' | head -1 | grep -o '[0-9a-f]\{64\}')
+TOKEN=$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/users/new" | grep -o 'name="token" value="[0-9a-f]*"' | head -1 | grep -o '[0-9a-f]\{64\}')
 expect "after a restart, the removed folder is still refused" 403 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 0' "$U/dav/alice/Work/")"
 expect "adding it again" 200 "$(folder add alice Work)"
 expect "makes it work again" 207 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 0' "$U/dav/alice/Work/")"
@@ -253,10 +254,11 @@ expect "the typed password works at once" 207 "$(code -u 'bob:bob typed this one
 expect "and the generated one no longer does" 401 "$(code -u "bob:$NEW" -X PROPFIND -H 'Depth: 0' "$U/dav/bob/")"
 expect "a typed password that is too short is refused" 400 "$(code "${ADMIN[@]}" -H "Origin: $U" --data-urlencode "token=$TOKEN" --data-urlencode name=bob --data-urlencode 'password=short' "$U/admin/reset")"
 NEW='bob typed this one'
-OVERVIEW=$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/")
+OVERVIEW=$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/" "$U/admin/users" "$U/admin/user?name=alice")
 if echo "$OVERVIEW" | grep -q 'Moved.md\|Two.md\|big.bin'; then bad "the admin page shows no file names" "it does"; else ok "the admin page shows no file names"; fi
 WANT=$(find "$WORK/main/vault/alice" -type f ! -name '.davfs.tmp*' ! -name shared-folders.json | wc -l | xargs)
-expect "the admin page counts alice's files" 1 "$(echo "$OVERVIEW" | tr -d '\n' | grep -o 'id="user-alice".\{0,800\}' | grep -c "<p class=\"meta\">$WANT files")"
+expect "the admin page counts alice's files" 1 "$(echo "$OVERVIEW" | grep -c "<p class=\"meta\">$WANT files")"
+expect "searching finds her, and hides bob" "0 1" "$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/users?q=ali" | grep -o 'id="user-[^>]*>' | awk '/user-alice/ {a = / hidden>/} /user-bob/ {b = / hidden>/} END {print a+0, b+0}')"
 expect "removing alice" 200 "$(code "${ADMIN[@]}" -H "Origin: $U" --data-urlencode "token=$TOKEN" --data-urlencode name=alice --data-urlencode confirm=alice "$U/admin/remove")"
 expect "her URL then answers 403, never 404" 403 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 1' "$U/dav/alice/")"
 expect "and so does her vault folder's" 403 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 1' "$U/dav/alice/Work/")"

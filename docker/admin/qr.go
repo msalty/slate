@@ -14,7 +14,7 @@ import (
 // and takes only a path, resolved against the origin it was opened from — so
 // the link only ever works for the server that serves both, as this one does.
 //
-// The admin page shows each link as a QR code, so a phone can be set up by
+// The admin page, and each user's own, shows each link as a QR code, so a phone can be set up by
 // pointing its camera at the screen and typing the password.
 
 // setupLink is the link for user's vault, or for one vault folder in it.
@@ -50,8 +50,10 @@ func (a *Admin) HasVault(user, folder string) (bool, error) {
 
 // serveQR answers GET /admin/qr?name=alice&folder=Work with the setup link
 // for that vault as a PNG.
-func (w *web) serveQR(rw http.ResponseWriter, r *http.Request) {
-	name, folder := r.URL.Query().Get("name"), r.URL.Query().Get("folder")
+//
+// On /account/qr it is a code for one of the signed-in user's own vaults.
+func (w *web) serveQR(rw http.ResponseWriter, r *http.Request, name string) {
+	folder := r.URL.Query().Get("folder")
 	ok, err := w.admin.HasVault(name, folder)
 	if err != nil {
 		w.fail(rw, err)

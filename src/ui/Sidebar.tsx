@@ -4,8 +4,10 @@ import { useEffect, useRef } from 'preact/hooks'
 import { allTags, attachments, contentNotes, tasks, trashItems, unresolvedLinks } from '../core/vault'
 import {
   isFolderOpen,
+  isSharedOpen,
   isTagFolderOpen,
   setFolderOpen,
+  setSharedOpen,
   setTagFolderOpen,
 } from '../core/disclosure'
 import {
@@ -141,6 +143,34 @@ function Row({
       )}
       {count !== undefined && count > 0 && <span class="side-count">{count}</span>}
     </button>
+  )
+}
+
+/** The chevron on a row with others under it. The row itself still opens what it names. */
+function Disclose({ open, onToggle, of }: { open: boolean; onToggle: (want: boolean) => void; of?: string }) {
+  const label = open ? 'Collapse' : 'Expand'
+  return (
+    <span
+      class="disclose"
+      data-open={open}
+      role="button"
+      tabIndex={0}
+      aria-expanded={open}
+      aria-label={of ? `${label} ${of}` : label}
+      onClick={(e) => {
+        e.stopPropagation()
+        onToggle(!open)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.stopPropagation()
+          e.preventDefault()
+          onToggle(!open)
+        }
+      }}
+    >
+      <IconChevron size={11} />
+    </span>
   )
 }
 
@@ -290,30 +320,7 @@ function FolderRow({ node, depth }: { node: FolderNode; depth: number }) {
           openMenu(e, folderMenu(node), folderTitle(node))
         }}
       >
-        {hasKids ? (
-          <span
-            class="disclose"
-            data-open={open}
-            role="button"
-            tabIndex={0}
-            aria-label={open ? 'Collapse' : 'Expand'}
-            onClick={(e) => {
-              e.stopPropagation()
-              setOpen(!open)
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.stopPropagation()
-                e.preventDefault()
-                setOpen(!open)
-              }
-            }}
-          >
-            <IconChevron size={11} />
-          </span>
-        ) : (
-          <span class="disclose" />
-        )}
+        {hasKids ? <Disclose open={open} onToggle={setOpen} /> : <span class="disclose" />}
       </Row>
       {open && node.children.map((c) => <FolderRow key={c.path} node={c} depth={depth + 1} />)}
     </>
@@ -473,30 +480,7 @@ function SmartFolderRow({ node }: { node: SmartNode }) {
           openMenu(e, items, sf.name)
         }}
       >
-        {hasKids ? (
-          <span
-            class="disclose"
-            data-open={open}
-            role="button"
-            tabIndex={0}
-            aria-label={open ? 'Collapse' : 'Expand'}
-            onClick={(e) => {
-              e.stopPropagation()
-              setOpen(!open)
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.stopPropagation()
-                e.preventDefault()
-                setOpen(!open)
-              }
-            }}
-          >
-            <IconChevron size={11} />
-          </span>
-        ) : (
-          <span class="disclose" />
-        )}
+        {hasKids ? <Disclose open={open} onToggle={setOpen} /> : <span class="disclose" />}
       </Row>
       {open && node.children.map((c) => <SmartFolderRow key={c.folder.id} node={c} />)}
     </>
@@ -562,8 +546,16 @@ function SideGroup({
   )
 }
 
-/** Shared, with its folders under it: they are listed here and not among your own. */
+/**
+ * Shared, with its folders under it: they are listed here and not among your own.
+ *
+ * Folded until opened, like any row with others under it, and then it says how
+ * many there are. The chevron follows the name, so the icon stays in line with
+ * the rows above, which have none.
+ */
 function SharedRows() {
+  const folders = sharedFolders.value
+  const open = isSharedOpen()
   const items = (): MenuItem[] => [
     { label: 'New shared folder…', disabled: !sharing.value.actions, onSelect: openNewShared },
   ]
@@ -573,7 +565,13 @@ function SharedRows() {
       <Row
         target={{ kind: 'shared' }}
         icon={<IconPeople size={15} />}
-        name="Shared"
+        name={
+          <>
+            Shared
+            {folders.length > 0 && <Disclose open={open} onToggle={setSharedOpen} of="Shared" />}
+          </>
+        }
+        count={open ? undefined : folders.length}
         badge={inviteCount.value}
         longPress={longPress}
         onContextMenu={(e) => {
@@ -581,10 +579,11 @@ function SharedRows() {
           openMenu(e, items(), 'Shared')
         }}
       />
-      {sharedFolders.value.map((f) => {
-        const node = folderNode(f.path)
-        return node && <FolderRow key={f.id} node={node} depth={1} />
-      })}
+      {open &&
+        folders.map((f) => {
+          const node = folderNode(f.path)
+          return node && <FolderRow key={f.id} node={node} depth={1} />
+        })}
     </>
   )
 }
