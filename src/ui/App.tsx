@@ -23,6 +23,7 @@ import { ConfirmDialog } from './ConfirmDialog'
 import { SharedDialogs } from './SharedView'
 import { escapeClaimed, modalOpen } from './modal'
 import { NewEventDialog } from './NewEventDialog'
+import { SuggestNameDialog } from './SuggestNameDialog'
 import { TranscribeDialog } from './TranscribeDialog'
 import { TransformDialog, canTransform, openTransform } from './TransformDialog'
 import { SummaryDialog } from './SummaryDialog'
@@ -707,6 +708,7 @@ export function App() {
       <NewEventDialog />
       <Lightbox />
       <FileUsesDialog />
+      <SuggestNameDialog />
       <TranscribeDialog />
       <TransformDialog />
       <SummaryDialog />

@@ -44,15 +44,17 @@ import { claimEscape, useModalLayer } from './modal'
 type Tab = 'vaults' | 'sync' | 'editor' | 'files' | 'ai' | 'encryption' | 'about'
 
 /**
- * The four features, and what each of them needs to be switched on.
+ * The features, and what each of them needs to be switched on.
  *
- * Only the first wants a model that can see. The rest are text, which is why
+ * Only the first two want a model that can see. The rest are text, which is why
  * they are offered to somebody who has never filled the vision field in — and
  * why this list says so rather than leaving it to be inferred from an empty
  * screen.
  */
 const AI_FEATURES: Array<{ label: string; capability: Capability; missing: string }> = [
   { label: 'Transcribe', capability: 'vision', missing: 'needs a vision model' },
+  { label: 'Suggest a name, for pictures', capability: 'vision', missing: 'needs a vision model' },
+  { label: 'Suggest a name, for text and PDFs', capability: 'text', missing: 'needs a model' },
   { label: 'Change this passage', capability: 'text', missing: 'needs a model' },
   { label: 'Summarise these notes', capability: 'text', missing: 'needs a model' },
   { label: 'Ask your notes', capability: 'text', missing: 'needs a model' },
@@ -906,7 +908,7 @@ export function Settings() {
                     <input
                       type="text"
                       list="ai-models"
-                      placeholder={preset.sampleModel ? `e.g. ${preset.sampleModel}` : 'Blank — no transcription'}
+                      placeholder={preset.sampleModel ? `e.g. ${preset.sampleModel}` : 'Blank — nothing that reads pictures'}
                       value={s.ai.visionModel}
                       onInput={(e) => updateAi({ visionModel: (e.target as HTMLInputElement).value })}
                     />
@@ -916,7 +918,8 @@ export function Settings() {
                       ))}
                     </datalist>
                     <small>
-                      Only <em>Transcribe</em> uses this, and it has to be a model that can see — a
+                      Only <em>Transcribe</em>, and <em>Suggest a name</em> for a picture or a
+                      scanned PDF, use this, and it has to be a model that can see — a
                       text-only one will take the picture and answer about nothing. Leave it blank
                       if you have no vision model; everything else still works.
                     </small>
@@ -1088,14 +1091,15 @@ export function Settings() {
                   </div>
 
                   <div class="callout">
-                    <strong>What this switches on.</strong> Three things, each of which you start
+                    <strong>What this switches on.</strong> A few things, each of which you start
                     and each of which shows you the result before anything is written:{' '}
-                    <em>Transcribe</em> in the image viewer, <em>Change this passage</em> from the ✦
+                    <em>Transcribe</em> in the image viewer, <em>Suggest a name</em> in the menu of a
+                    file in Files, <em>Change this passage</em> from the ✦
                     in a note's header (⌘⇧U), and <em>Summarise these notes</em> in the ⋯ menu
                     above the note list — which is also where <em>Ask your notes</em> starts a
                     conversation.
                     Nothing runs on its own and nothing is sent in the background — the only things
-                    that ever leave this device are a picture you pressed the button on, a passage
+                    that ever leave this device are a picture or file you asked about, a passage
                     you selected, or notes you confirmed by count.
                   </div>
                 </>
