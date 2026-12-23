@@ -36,8 +36,9 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{env: env}
 	var mu sync.Mutex
 	f.admin = &Admin{
-		env:  env,
-		hash: func(name, pw string) (string, error) { return "hash(" + pw + ")", nil },
+		env:   env,
+		hash:  func(name, pw string) (string, error) { return "hash(" + pw + ")", nil },
+		check: func(u entry, pw string) (bool, error) { return u.Hash == "hash("+pw+")", nil },
 		reload: func(names []string) error {
 			mu.Lock()
 			defer mu.Unlock()
@@ -608,11 +609,11 @@ func TestWebFolders(t *testing.T) {
 		t.Fatalf("a bad folder: %d", rec.Code)
 	}
 
-	rec = get(w, "/admin/")
+	rec = get(w, "/admin/user?name=alice")
 	body = rec.Body.String()
 	for _, want := range []string{"My Notes", `data-copy="https://notes.example.com/dav/alice/"`, "/admin/folder/remove?name=alice&amp;folder=My%20Notes"} {
 		if !strings.Contains(body, want) {
-			t.Errorf("the overview lacks %s", want)
+			t.Errorf("the user's page lacks %s", want)
 		}
 	}
 	if rec := get(w, "/admin/folder/remove?name=alice&folder=My%20Notes"); rec.Code != 200 || !strings.Contains(rec.Body.String(), "Type My Notes to confirm") {
@@ -628,8 +629,13 @@ func TestWebFolders(t *testing.T) {
 	}
 }
 
+var adminPages = []string{"/admin/", "/admin/users", "/admin/users/new", "/admin/user?name=alice", "/admin/shared", "/admin/shared/new",
+	"/admin/share?id=family", "/admin/archive", "/admin/server"}
+
 func TestWebAssetsAndNoInlineCode(t *testing.T) {
-	_, w, _ := newTestWeb(t)
+	f, w, _ := newTestWeb(t)
+	f.admin.AddUser("alice", "")
+	f.admin.CreateShared("Family", "", []string{"alice"})
 	for path, ct := range map[string]string{"/admin/admin.css": "text/css", "/admin/admin.js": "text/javascript"} {
 		rec := get(w, path)
 		if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), ct) || rec.Body.Len() < 100 {
@@ -637,10 +643,15 @@ func TestWebAssetsAndNoInlineCode(t *testing.T) {
 		}
 	}
 	// The CSP allows no inline script or style, so the pages must have none.
-	body := get(w, "/admin/").Body.String()
-	for _, bad := range []string{"<style", "style=", "<script>", "onclick", "javascript:"} {
-		if strings.Contains(body, bad) {
-			t.Errorf("the page has %s", bad)
+	for _, path := range adminPages {
+		rec := get(w, path)
+		if rec.Code != 200 {
+			t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+		for _, bad := range []string{"<style", "style=", "<script>", "onclick", "javascript:"} {
+			if strings.Contains(rec.Body.String(), bad) {
+				t.Errorf("%s has %s", path, bad)
+			}
 		}
 	}
 }
@@ -720,10 +731,13 @@ func TestServerStatus(t *testing.T) {
 func TestWebServerPanelAndAppLink(t *testing.T) {
 	_, w, _ := newTestWeb(t)
 	body := get(w, "/admin/").Body.String()
-	for _, want := range []string{`href="/" target="_blank" rel="noopener">Open Slate`, "Free space", `<progress`, ">" + version + "<"} {
+	for _, want := range []string{`href="/" target="_blank" rel="noopener">Open Slate`, "Free space", `<progress`, `<a class="side-row" href="/admin/" aria-current="page">`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the overview lacks %s", want)
 		}
+	}
+	if body := get(w, "/admin/server").Body.String(); !strings.Contains(body, ">"+version+"<") || !strings.Contains(body, `<progress`) {
+		t.Error("the server page lacks the version or the free space")
 	}
 	// The link to the app is on every page, not only the overview.
 	if !strings.Contains(get(w, "/admin/reset?name=alice").Body.String(), "Open Slate") {
@@ -738,15 +752,117 @@ func TestCLIVersion(t *testing.T) {
 	}
 }
 
-func TestLowSpaceWarning(t *testing.T) {
+func TestDashboardIssues(t *testing.T) {
+	low := Server{Version: "1.2.3", Free: 1 << 30, Total: 100 << 30, UsedPct: 99, Low: true}
+	there := Stats{Exists: true}
+	o := Overview{
+		Users: []UserRow{
+			{Name: "alice", SignIn: true, Stats: there, Folders: []FolderRow{{Name: "Work"}}},
+			{Name: "bob", SignIn: true},
+			{Name: "carol", Stats: there},
+			{Name: "dave", SignIn: true, Stats: there},
+		},
+		Shared: []SharedRow{{ID: "family", Name: "Family"}, {ID: "home", Name: "Home", Stats: there}},
+	}
 	var b bytes.Buffer
-	data := map[string]any{"O": Overview{}, "Now": time.Now(), "Base": "https://x",
-		"Server": Server{Version: "1.2.3", Free: 1 << 30, Total: 100 << 30, UsedPct: 99, Low: true}}
+	data := map[string]any{"O": o, "Now": time.Now(), "Server": low, "Issues": issues(o, low, true)}
 	if err := pages.ExecuteTemplate(&b, "overview", data); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(b.String(), "nearly full: 1.0 GiB left") || !strings.Contains(b.String(), `<progress class="low"`) {
-		t.Fatalf("no warning:\n%s", b.String())
+	for _, want := range []string{"nearly full: 1.0 GiB left", `<progress class="low"`, "Work is missing from alice", "bob&#39;s vault folder is missing",
+		"called carol with no sign-in", "shared folder Family are missing", "plain HTTP"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("no word of: %s", want)
+		}
+	}
+	if got := issues(o, low, true); len(got) != 6 {
+		t.Errorf("issues = %+v", got)
+	}
+	if got := issues(Overview{Users: o.Users[3:]}, Server{}, false); got != nil {
+		t.Errorf("nothing is wrong, yet %+v", got)
+	}
+}
+
+func TestUsersSearch(t *testing.T) {
+	f, w, _ := newTestWeb(t)
+	for _, u := range []string{"alice", "bob", "carol"} {
+		f.admin.AddUser(u, "")
+	}
+	f.admin.AddFolder("carol", "Work")
+	f.admin.CreateShared("Family", "", []string{"alice", "bob"})
+	f.admin.CreateShared("Trips", "", []string{"bob"})
+	f.admin.InviteShared("trips", "carol")
+	os.Mkdir(f.env.vaultOf("orphan"), 0o755)
+	os.WriteFile(filepath.Join(f.env.vaultOf("bob"), "a.md"), []byte("12345"), 0o644)
+	os.Chtimes(filepath.Join(f.env.vaultOf("bob"), "a.md"), w.now(), w.now())
+
+	// In order, the rows on the page that are not hidden.
+	shown := func(path string) string {
+		body := get(w, path).Body.String()
+		var out []string
+		for _, row := range strings.Split(body, `<a class="row" id="`)[1:] {
+			tag, _, _ := strings.Cut(row, ">")
+			if id, _, _ := strings.Cut(tag, `"`); !strings.HasSuffix(tag, " hidden") {
+				_, name, _ := strings.Cut(id, "-")
+				out = append(out, name)
+			}
+		}
+		if none := strings.Contains(body, "data-none>"); none != (len(out) == 0) {
+			t.Errorf("%s: %v, and says nothing was found: %v", path, out, none)
+		}
+		return strings.Join(out, " ")
+	}
+	for path, want := range map[string]string{
+		"/admin/users":                       "alice bob carol orphan",
+		"/admin/users?q=AL":                  "alice",
+		"/admin/users?q=work":                "carol", // by vault folder
+		"/admin/users?q=carol+work":          "carol",
+		"/admin/users?q=%3Cb%3E":             "",
+		"/admin/users?show=attention":        "orphan",
+		"/admin/users?show=sharing":          "alice bob",
+		"/admin/users?show=sharing&q=bo":     "bob",
+		"/admin/users?show=idle":             "alice carol orphan",
+		"/admin/users?sort=size":             "bob alice carol orphan",
+		"/admin/users?sort=changed":          "bob alice carol orphan",
+		"/admin/shared":                      "family trips",
+		"/admin/shared?q=fam":                "family",
+		"/admin/shared?q=alice":              "family", // by member
+		"/admin/shared?q=carol":              "trips",  // and by who is invited
+		"/admin/shared?show=invited":         "trips",
+		"/admin/shared?show=alone":           "trips",
+		"/admin/shared?show=alone&q=nothing": "",
+	} {
+		if got := shown(path); got != want {
+			t.Errorf("%s: %q, want %q", path, got, want)
+		}
+	}
+	for path, want := range map[string]int{"/admin/user?name=nobody": 400, "/admin/user?name=../x": 400, "/admin/user": 400, "/admin/share?id=nope": 400,
+		"/admin/user?name=orphan": 200, "/admin/nothing": 404} {
+		if rec := get(w, path); rec.Code != want {
+			t.Errorf("%s: %d, want %d", path, rec.Code, want)
+		}
+	}
+}
+
+// Back on a refusal goes to the form, and never to another site.
+func TestBackAfterARefusal(t *testing.T) {
+	_, w, tok := newTestWeb(t)
+	for from, want := range map[string]string{
+		"http://notes.example.com/admin/users/new":       "/admin/users/new",
+		"http://notes.example.com/admin/user?name=alice": "/admin/user?name=alice",
+		"http://notes.example.com/account/":              "/admin/",
+		"https://evil.example/admin/users/new":           "/admin/",
+		"":                                               "/admin/",
+	} {
+		r := httptest.NewRequest("POST", "http://notes.example.com/admin/add", strings.NewReader(url.Values{"token": {tok}, "name": {"Bad"}}.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Origin", "https://notes.example.com")
+		r.Header.Set("Referer", from)
+		rec := httptest.NewRecorder()
+		w.ServeHTTP(rec, r)
+		if rec.Code != 400 || !strings.Contains(rec.Body.String(), `<a class="btn" href="`+want+`">Back</a>`) {
+			t.Errorf("from %q: %d, no link to %s", from, rec.Code, want)
+		}
 	}
 }
 
@@ -791,7 +907,7 @@ func TestWebQR(t *testing.T) {
 	}
 
 	w.user = func(*http.Request) string { return "admin" }
-	body := get(w, "/admin/").Body.String()
+	body := get(w, "/admin/user?name=alice").Body.String()
 	for _, want := range []string{
 		`src="/admin/qr?name=alice"`,
 		`src="/admin/qr?name=alice&amp;folder=Work"`,

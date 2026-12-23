@@ -45,6 +45,7 @@ func newAdmin(env Env, running bool) *Admin {
 	return &Admin{
 		env:    env,
 		hash:   htpasswdHasher(env.Htpasswd, userCost),
+		check:  htpasswdChecker(env.Htpasswd),
 		reload: func(names []string) error { return applyUsers(env, names, running) },
 		now:    time.Now,
 	}

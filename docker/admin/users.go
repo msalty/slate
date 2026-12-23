@@ -104,6 +104,38 @@ func htpasswdHasher(bin string, cost int) Hasher {
 	}
 }
 
+// htpasswdChecker asks the same program whether a password fits a hash.
+func htpasswdChecker(bin string) func(entry, string) (bool, error) {
+	return func(u entry, password string) (bool, error) {
+		if strings.ContainsAny(password, "\r\n\x00") || len(password) > 256 {
+			return false, nil
+		}
+		f, err := os.CreateTemp("", "check.*") // made readable only by its owner
+		if err != nil {
+			return false, err
+		}
+		defer os.Remove(f.Name())
+		if _, err := fmt.Fprintf(f, "%s:%s\n", u.Name, u.Hash); err != nil {
+			f.Close()
+			return false, err
+		}
+		if err := f.Close(); err != nil {
+			return false, err
+		}
+		cmd := exec.Command(bin, "-v", "-i", f.Name(), u.Name)
+		cmd.Stdin = strings.NewReader(password)
+		out, err := cmd.CombinedOutput()
+		var exit *exec.ExitError
+		switch {
+		case err == nil:
+			return true, nil
+		case errors.As(err, &exit) && exit.ExitCode() == 3: // "password verification failed"
+			return false, nil
+		}
+		return false, fmt.Errorf("htpasswd: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+}
+
 type entry struct{ Name, Hash string }
 
 func readUsers(path string) ([]entry, error) {
@@ -180,7 +212,8 @@ func find(users []entry, name string) int {
 type Admin struct {
 	env    Env
 	hash   Hasher
-	reload func(names []string) error // writes Apache's per-user config and reloads it
+	check  func(u entry, password string) (bool, error) // whether it is the user's password
+	reload func(names []string) error                   // writes Apache's per-user config and reloads it
 	now    func() time.Time
 }
 

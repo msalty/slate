@@ -212,14 +212,27 @@ password file, create correctly owned folders and reload Apache without root.
   `ADMIN_PASSWORD_FILE` (a Docker secret) or `ADMIN_PASSWORD`, at least 12
   characters. `ADMIN_PASSWORD` is removed from the environment before Apache
   starts. With no admin password set, `/admin/` answers 503 and says why.
+- **Its pages,** in a sidebar like the app's:
+
+  | Address | Holds |
+  | --- | --- |
+  | `/admin/` | Dashboard: what needs attention, totals, free space, the largest and the last changed vaults |
+  | `/admin/users`, `/admin/users/new`, `/admin/user?name=` | The user list, a new user, and one user |
+  | `/admin/shared`, `/admin/shared/new`, `/admin/share?id=` | The same for shared folders |
+  | `/admin/archive` | What has been removed and is still on the server |
+  | `/admin/server` | Version, disk and address |
+
+  They work without JavaScript. The search above a list is a form the server
+  answers; every row is on the page, the ones that don't match hidden, so the
+  script only has to show and hide them to search while somebody types.
 - **The user list:** each user's name, file count, total size and the time of
   the last change in their vault, worked out when the page loads. It never
-  shows file names or contents. Folders without a sign-in are listed too, with
-  a button to give them one. Each user shows their server URL, and their vault
-  folders with their own counts, each with a copy button.
+  shows file names or contents. Folders without a sign-in are listed too, and
+  their page has a button to give them one. A user's page shows their server
+  URL, and their vault folders with their own counts, each with a copy button.
 - **Vault folders:** added and removed per user. The page lists only the
   folders the admin made, never the folders a user made for their notes.
-- **Setup codes.** Each user's card has a QR code for their whole vault and one
+- **Setup codes.** Each user's page has a QR code for their whole vault and one
   per vault folder, under "Set up a phone or another device"; the pages shown
   after adding a user or a vault folder have one too. Each is a Slate setup
   link (`/?connect=/dav/<name>/&user=<name>&folder=<folder>`, on `SLATE_URL` or
@@ -243,10 +256,11 @@ password file, create correctly owned folders and reload Apache without root.
   page lists archived folders and their sizes, so the space they hold stays
   visible. Removing asks for the name to be typed.
 - **Server:** the image's version and the free space on the volume that holds
-  the vaults, with a bar. Below 2 GiB or 5% free, a warning shows at the top of
-  the page. Raw logs are not shown: they stay with `docker logs`, and the access
+  the vaults, with a bar. Below 2 GiB or 5% free, the dashboard says so under
+  "Needs attention", with vaults and shared folders missing on the disk and
+  vaults with no sign-in. Raw logs are not shown: they stay with `docker logs`, and the access
   log holds no WebDAV paths anyway.
-- **Open Slate:** a link in the header opens the app, at `/`, in a new tab.
+- **Open Slate:** a link in the sidebar opens the app, at `/`, in a new tab.
 - **Every change is a POST** with a token from the page, and the `Origin` header
   must match. A browser sends Basic auth credentials on its own, so this is what
   stops another site from making changes as a signed-in admin. The page sends a
@@ -430,9 +444,12 @@ in it can only be removed once that has been moved out.
 #### The account page
 
 `/account/` is `slate-admin` too, for each user: Basic auth with the name and
-password of their vault. There they make shared folders, invite people, accept,
-move, leave, and change their own password. A new password stops every device
-until it is entered there. The page has the admin page's protections: a token
+password of their vault. It opens on what their vault and shared folders take
+up, and any invitations. There they make shared folders, invite people, accept,
+move, leave, set up a device with a code (`GET /account/qr`, only ever for
+whoever is signed in), and change their own password. That takes the current one,
+which `htpasswd -v` checks, so a browser left signed in cannot lock its owner
+out. A new password stops every device until it is entered there. The page has the admin page's protections: a token
 bound to the user, a matching `Origin`, a strict Content-Security-Policy.
 
 If the user has vault folders, the forms ask which one a shared folder goes in. A

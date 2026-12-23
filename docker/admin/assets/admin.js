@@ -1,5 +1,5 @@
-// The admin page's copy buttons. Without this script the values are still on
-// the page, selectable with one click; the buttons only appear when it runs.
+// The portals work without this script: it adds copy buttons, a Show button on
+// passwords, and searching as you type.
 'use strict'
 
 async function copyText(text) {
@@ -60,4 +60,33 @@ for (const button of document.querySelectorAll('button[data-reveal]')) {
     button.setAttribute('aria-label', show ? 'Hide password' : 'Show password')
     input.focus()
   })
+}
+
+// Search a list as somebody types. The server puts every row on the page and
+// hides those that don't match, so there is nothing to fetch.
+for (const form of document.querySelectorAll('form[data-filter]')) {
+  const box = form.querySelector('input[type=search]')
+  const list = document.querySelector('[data-rows]')
+  const none = document.querySelector('[data-none]')
+  form.querySelector('[data-apply]').hidden = true
+  const search = () => {
+    const words = box.value.toLowerCase().split(/\s+/).filter(Boolean)
+    let shown = 0
+    for (const row of list.children) {
+      const text = row.dataset.search.toLowerCase()
+      row.hidden = !words.every((w) => text.includes(w))
+      if (!row.hidden) shown++
+    }
+    list.hidden = shown === 0
+    none.hidden = shown > 0
+  }
+  box.addEventListener('input', () => {
+    search()
+    // In the address too, so opening a row and coming back keeps the search.
+    const url = new URL(location.href)
+    if (box.value) url.searchParams.set('q', box.value)
+    else url.searchParams.delete('q')
+    history.replaceState(null, '', url)
+  })
+  for (const select of form.querySelectorAll('select')) select.addEventListener('change', () => form.submit())
 }

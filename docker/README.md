@@ -43,14 +43,19 @@ it.
 
 ## Users
 
-The admin page lists every user with their vault's file count, size and last
-change. It never shows file names. It can add a user (with a generated
-password, or one you choose), reset a password (again generated, or one you
-type), and remove a user. Removing
+The admin pages open on a dashboard: what needs attention, the free space, the
+largest vaults and the ones that changed last. Its sidebar leads to the rest.
+Nothing there ever shows file names.
+
+**Users** lists everyone, with a search (by name or vault folder), filters and
+sorting. **New user** at its top adds one, with a generated password or one you
+choose. Each user has a page with their storage, setup codes, vault folders and
+shared folders, where you can also reset their password (again generated, or
+typed) and remove them. Removing
 moves their vault to `/vault/.deleted/<name>-<date>/`; nothing is erased. To
 give a vault back, move its folder to `/vault/<name>` and add the user again.
 
-Each user's card shows their server URL with a copy button. It can also hold
+Each user's page shows their server URL with a copy button. It can also hold
 **vault folders**: named folders at the top of their vault, such as `Work` and
 `Personal`, each synced by its own Slate vault. In Slate, enter the user's URL
 as usual and the folder's name under "Vault folder on the server". A vault
@@ -59,15 +64,15 @@ Removing a vault folder archives it to `/vault/.deleted/<user>.<folder>-<date>/`
 and keeps its address refused until it is added again, so a device still
 syncing it stops with an error instead of reading it as empty.
 
-To set up a phone, open "Set up a phone or another device" on the user's card
-and scan the code for the vault you want with the phone's camera. Slate opens
+To set up a phone, open "Set up a phone or another device" on the user's page
+and scan the code for the vault you want with the phone's camera. Users have the
+same codes for themselves at `/account/`, under *Set up a device*. Slate opens
 with the server, the user and the vault folder filled in; type the password and
 press **Connect and test**. The password is never in the code. Each code has a
 copy button for its link too, to send to a computer.
 
-The page also shows the image's version and how much space is left on the vault
-volume, and warns at the top when it is nearly full. "Open Slate" in the header
-opens the app.
+The dashboard warns when the vault volume is nearly full, and **Server** shows
+the image's version. "Open Slate" in the sidebar opens the app.
 
 The same changes from a shell:
 
@@ -137,18 +142,21 @@ invitation, see who is in a folder and leave it. A folder starts empty: drag
 notes in to share them. Slate puts it inside the vault it syncs, so there is no
 path to type. This needs Slate opened from the container's own address.
 
-**From the admin page,** under *Shared folders*: name it, tick the members and
-create it. It is in their vaults at the next sync. The first member owns it.
-Each folder's card adds and removes members and changes the owner.
+**From the admin page,** under *Shared folders*: press **New share**, name it and
+tick the members. It is in their vaults at the next sync. The first member owns it.
+Each folder's page adds and removes members and changes the owner.
 
 **From `/account/`,** each user signs in with the name and password of their
 vault. There they can:
 
+- see how much their vault and their shared folders take up;
+- set up another device with a code to scan;
 - make a shared folder, and invite others to it;
 - accept an invitation, and choose where the folder goes in their vault;
 - move it in their own vault, which changes nobody else's;
 - leave it, or remove it for everyone if they own it;
-- change their own password. Every device then needs the new one.
+- change their own password, by giving the current one. Every device then needs
+  the new one.
 
 **With vault folders,** and when you don't use Slate's own *Shared*, a shared folder has to be inside the one your Slate syncs
 (Settings → Sync, "Vault folder on the server"), or Slate doesn't see it. Choose

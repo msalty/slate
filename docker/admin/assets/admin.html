@@ -1,0 +1,299 @@
+{{define "off"}}{{template "head" .}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge warn">{{template "icon-alert"}}</span>The admin page is off</h1>
+<p class="muted">No admin password is set. Set <code>ADMIN_PASSWORD_FILE</code> (or <code>ADMIN_PASSWORD</code>) for the container and restart it.</p>
+</div>
+{{template "foot"}}{{end}}
+
+{{define "overview"}}{{template "head" .}}<main>
+<h1>Dashboard</h1>
+{{with .Issues}}<section class="card issues"><h2>{{template "icon-alert"}}Needs attention</h2>
+<ul>{{range .}}<li><span>{{.Text}}</span><a class="btn small" href="{{.Link}}">{{.Label}}</a></li>{{end}}</ul></section>{{end}}
+
+<div class="stats">
+<a class="card tile" href="/admin/users"><span class="k">Users</span><span class="v">{{len .O.Users}}</span><span class="s">{{count .O.FolderCount "vault folder"}}</span></a>
+<a class="card tile" href="/admin/shared"><span class="k">Shared folders</span><span class="v">{{len .O.Shared}}</span></a>
+<div class="card tile"><span class="k">Storage</span><span class="v">{{bytes .O.Total.Bytes}}</span><span class="s">{{count .O.Total.Files "file"}}</span></div>
+<a class="card tile" href="/admin/archive"><span class="k">Archive</span><span class="v">{{bytes .O.Archive.Bytes}}</span><span class="s">{{count (len .O.Archived) "item"}}</span></a>
+</div>
+
+<div class="card server space-card">{{template "space" .Server}}</div>
+
+{{if .O.Users}}<div class="columns">
+<section><div class="section-title">Largest vaults</div>
+{{template "mini-list" (dict "Rows" .Largest "Now" .Now "By" "size")}}</section>
+<section><div class="section-title">Last changed</div>
+{{template "mini-list" (dict "Rows" .Recent "Now" .Now "By" "changed")}}</section>
+</div>{{else}}<div class="card empty">{{template "icon-users"}}<p>No users yet. Everyone syncs Slate to a vault of their own on this server.</p><a class="btn primary" href="/admin/users/new">Add the first user</a></div>{{end}}
+{{template "foot"}}{{end}}
+
+{{define "mini-list"}}{{if .Rows}}<div class="card rows">{{range .Rows}}<a class="row" href="/admin/user?name={{.Name}}">{{template "avatar" .Name}}<span class="who"><span class="name">{{.Name}}</span></span><span class="row-end">{{if eq $.By "size"}}{{bytes .Stats.Bytes}}{{else}}<span title="{{utc .Stats.LastChange}}">{{ago .Stats.LastChange $.Now}}</span>{{end}}</span></a>{{end}}</div>
+{{else}}<div class="card empty"><p>Every vault is empty.</p></div>{{end}}{{end}}
+
+{{define "space"}}<div class="kv"><span class="k">Free space</span>{{if .Err}}<span class="v plain">Could not be measured.</span>{{else}}<span class="v plain space"><span><b>{{bytes .Free}}</b> free of {{bytes .Total}}</span><progress class="{{if .Low}}low{{end}}" max="100" value="{{.UsedPct}}" aria-label="{{.UsedPct}}% used">{{.UsedPct}}% used</progress></span>{{end}}</div>{{end}}
+
+{{define "server"}}{{template "head" .}}<main>
+<h1>Server</h1>
+<div class="card server">
+<div class="kv"><span class="k">Version</span><span class="v plain">{{.Server.Version}}</span></div>
+{{template "space" .Server}}
+<div class="kv"><span class="k">Address</span><span class="v">{{.Base}}/</span>{{template "copy" (print .Base "/")}}</div>
+<p class="hint">Free space is on the volume that holds the vaults, the shared folders and the archive. Logs are in <code>docker logs</code>.</p>
+</div>
+{{if .Server.Low}}<div class="callout">The vault volume is nearly full: {{bytes .Server.Free}} left. When it runs out, syncs fail and Slate reports the server as out of space.</div>{{end}}
+{{if .Plain}}<div class="callout">This page was opened over plain HTTP, so every address it shows is too. Slate needs HTTPS to work offline, install and encrypt: open this page at the address your HTTPS proxy serves, or set <code>SLATE_URL</code>.</div>{{end}}
+{{template "foot"}}{{end}}
+
+{{define "users"}}{{template "head" .}}<main>
+<div class="page-head"><h1>Users</h1><a class="btn primary" href="/admin/users/new">{{template "icon-plus"}}New user</a></div>
+{{if .L.All}}<form method="get" action="/admin/users" class="filter" data-filter role="search">
+{{template "search-input" (dict "Q" .L.Query.Q "Label" "Search users")}}
+<select name="show" aria-label="Show"><option value="">Everyone</option><option value="sharing"{{if eq .L.Query.Show "sharing"}} selected{{end}}>In a shared folder</option><option value="idle"{{if eq .L.Query.Show "idle"}} selected{{end}}>No change in 90 days</option><option value="attention"{{if eq .L.Query.Show "attention"}} selected{{end}}>Needs attention</option></select>
+{{template "sort-select" .L.Query.Sort}}
+</form>
+<div class="card rows"{{if not .L.Shown}} hidden{{end}} data-rows>
+{{range .L.Rows}}{{$u := .Row}}<a class="row" id="user-{{$u.Name}}" href="/admin/user?name={{$u.Name}}" data-search="{{.Search}}"{{if .Hidden}} hidden{{end}}>{{template "avatar" $u.Name}}
+<span class="who"><span class="name">{{$u.Name}}{{template "user-tags" $u}}</span>
+<span class="meta">{{if $u.Stats.LastChange.IsZero}}Empty{{else}}Changed {{ago $u.Stats.LastChange $.Now}}{{end}}{{if $u.Folders}}<span class="dot">·</span>{{count (len $u.Folders) "vault folder"}}{{end}}{{if $u.Shares}}<span class="dot">·</span>in {{count $u.Shares "shared folder"}}{{end}}</span></span>
+<span class="row-end">{{bytes $u.Stats.Bytes}}<small>{{count $u.Stats.Files "file"}}</small></span>{{template "icon-chevron"}}</a>
+{{end}}</div>
+{{template "nothing-found" (dict "Shown" .L.Shown "All" "/admin/users")}}
+{{else}}<div class="card empty">{{template "icon-users"}}<p>No users yet.</p></div>{{end}}
+{{template "foot"}}{{end}}
+
+{{define "user-tags"}}{{if not .SignIn}}<span class="tag warn">No sign-in</span>{{end}}{{if not .Stats.Exists}}<span class="tag warn">Folder missing</span>{{end}}{{if .StatsErr}}<span class="tag warn">Could not be read</span>{{end}}{{end}}
+
+{{define "new-user"}}{{template "head" .}}<main class="narrow">
+<a class="back" href="/admin/users">{{template "icon-chevron"}}Users</a>
+<h1>New user</h1>
+<form method="post" action="/admin/add" class="card stack" autocomplete="off">
+<input type="hidden" name="token" value="{{.Token}}">
+<label><span>Name</span><input name="name" required pattern="[a-z0-9][a-z0-9_\-]{0,31}" maxlength="32" placeholder="alice" autocapitalize="none" spellcheck="false" autofocus></label>
+<p class="hint">Lowercase letters, digits, - and _. The name becomes part of the user's address, so it cannot be changed later.</p>
+<label><span>Password <small>· optional, generated if empty</small></span>{{template "password-input" false}}</label>
+<div class="actions-row"><button class="btn primary">Add user</button><a class="btn" href="/admin/users">Cancel</a></div>
+</form>
+{{template "foot"}}{{end}}
+
+{{define "user"}}{{template "head" .}}{{$u := .U}}<main>
+<a class="back" href="/admin/users">{{template "icon-chevron"}}Users</a>
+<div class="page-head who-head">{{template "avatar" $u.Name}}<div class="who"><h1>{{$u.Name}}{{template "user-tags" $u}}</h1>
+{{template "meta" (dict "S" $u.Stats "Now" .Now)}}</div></div>
+
+{{if $u.SignIn}}
+<div class="section-title">Address</div>
+<div class="card">
+<div class="kv"><span class="k">Server URL</span><span class="v">{{$.Base}}/dav/{{$u.Name}}/</span>{{template "copy" (print $.Base "/dav/" $u.Name "/")}}</div>
+<details class="setup">
+<summary>Set up a phone or another device</summary>
+<p class="hint">Scan one of these, or open its link, on the device. Slate opens with this server, {{$u.Name}} and the vault folder filled in: type {{$u.Name}}'s password and press <b>Connect and test</b>. The password is not in the code. {{$u.Name}} has the same codes at <code>/account/</code>.</p>
+<div class="qr-grid">
+{{template "qr" (dict "Base" $.Base "Name" $u.Name "Folder" "" "Account" false)}}
+{{range $u.Folders}}{{template "qr" (dict "Base" $.Base "Name" $u.Name "Folder" .Name "Account" false)}}{{end}}
+</div>
+</details>
+{{if .Plain}}{{template "http-callout" "this address is"}}{{end}}
+</div>
+
+<div class="section-title">Vault folders</div>
+<div class="card">
+{{with $u.Folders}}<ul class="folder-list">
+{{range .}}<li>{{template "icon-folder"}}<span class="finfo"><span class="fname">{{.Name}}</span>{{if not .Stats.Exists}}<span class="tag warn">Missing</span>{{end}}
+<span class="meta">{{count .Stats.Files "file"}}<span class="dot">·</span>{{bytes .Stats.Bytes}}</span></span>
+<span class="tools"><button type="button" class="btn small quiet" data-copy="{{.Name}}" hidden>{{template "icon-copy"}}<span>Copy name</span></button><a class="btn small quiet danger" href="/admin/folder/remove?name={{$u.Name}}&amp;folder={{.Name}}">Remove…</a></span></li>
+{{end}}</ul>
+{{else}}<p class="hint first">None yet. Slate can sync the whole vault, or one folder in it per Slate vault: Work, Personal, and so on.</p>{{end}}
+<form method="post" action="/admin/folder/add" class="add-folder" autocomplete="off">
+<input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="name" value="{{$u.Name}}">
+<input name="folder" required maxlength="64" pattern="[A-Za-z0-9]([A-Za-z0-9 ._\-]{0,62}[A-Za-z0-9_\-])?" placeholder="New vault folder" aria-label="New vault folder for {{$u.Name}}" spellcheck="false">
+<button class="btn">Add folder</button>
+</form>
+</div>
+
+<div class="section-title">Shared folders</div>
+{{if .Shares}}<div class="card rows">{{range .Shares}}<a class="row" href="/admin/share?id={{.ID}}"><span class="avatar" aria-hidden="true">{{template "icon-users"}}</span><span class="who"><span class="name">{{.Name}}{{if eq .Owner $u.Name}}<span class="tag">Owner</span>{{end}}</span><span class="meta">at {{.Path}}</span></span><span class="row-end">{{bytes .Stats.Bytes}}</span>{{template "icon-chevron"}}</a>{{end}}</div>
+{{else}}<div class="card"><p class="hint first">{{$u.Name}} is in none.</p></div>{{end}}
+{{end}}
+
+<div class="section-title">Manage</div>
+<div class="card manage">
+{{if $u.SignIn}}<div><p><b>Password</b><span class="hint">The old one stops working at once, on every device.</span></p><a class="btn" href="/admin/reset?name={{$u.Name}}">Reset password…</a></div>
+{{else}}<div><p><b>Sign-in</b><span class="hint">There is a vault of this name, and no way to sign in to it.</span></p><form method="post" action="/admin/add"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="name" value="{{$u.Name}}"><button class="btn">Give a sign-in</button></form></div>
+{{end}}<div><p><b>Remove {{$u.Name}}</b><span class="hint">Their vault moves to the archive.</span></p><a class="btn danger" href="/admin/remove?name={{$u.Name}}">Remove…</a></div>
+</div>
+{{template "foot"}}{{end}}
+
+{{define "shares"}}{{template "head" .}}<main>
+<div class="page-head"><h1>Shared folders</h1><a class="btn primary" href="/admin/shared/new">{{template "icon-plus"}}New share</a></div>
+{{if .L.All}}<form method="get" action="/admin/shared" class="filter" data-filter role="search">
+{{template "search-input" (dict "Q" .L.Query.Q "Label" "Search by folder or member")}}
+<select name="show" aria-label="Show"><option value="">All</option><option value="invited"{{if eq .L.Query.Show "invited"}} selected{{end}}>Invitations waiting</option><option value="alone"{{if eq .L.Query.Show "alone"}} selected{{end}}>Only one member</option></select>
+{{template "sort-select" .L.Query.Sort}}
+</form>
+<div class="card rows"{{if not .L.Shown}} hidden{{end}} data-rows>
+{{range .L.Rows}}{{$f := .Row}}<a class="row" id="shared-{{$f.ID}}" href="/admin/share?id={{$f.ID}}" data-search="{{.Search}}"{{if .Hidden}} hidden{{end}}><span class="avatar" aria-hidden="true">{{template "icon-users"}}</span>
+<span class="who"><span class="name">{{$f.Name}}{{if not $f.Stats.Exists}}<span class="tag warn">Files missing</span>{{end}}{{with $f.Invites}}<span class="tag">{{len .}} invited</span>{{end}}</span>
+<span class="meta">{{range $i, $m := $f.Members}}{{if $i}}, {{end}}{{$m.User}}{{end}}</span></span>
+<span class="row-end">{{bytes $f.Stats.Bytes}}<small>{{count $f.Stats.Files "file"}}</small></span>{{template "icon-chevron"}}</a>
+{{end}}</div>
+{{template "nothing-found" (dict "Shown" .L.Shown "All" "/admin/shared")}}
+{{else}}<div class="card empty">{{template "icon-users"}}<p>Nothing is shared yet. A shared folder is one folder that sits inside each member's own vault.</p></div>{{end}}
+{{template "foot"}}{{end}}
+
+{{define "new-share"}}{{template "head" .}}<main class="narrow">
+<a class="back" href="/admin/shared">{{template "icon-chevron"}}Shared folders</a>
+<h1>New shared folder</h1>
+{{if .SignIns}}<form method="post" action="/admin/shared/create" class="card stack" autocomplete="off">
+<input type="hidden" name="token" value="{{.Token}}">
+<label><span>Name</span><input name="folder" required maxlength="64" pattern="[A-Za-z0-9]([A-Za-z0-9 ._\-]{0,62}[A-Za-z0-9_\-])?" placeholder="Family" spellcheck="false" autofocus></label>
+<fieldset class="ticks"><legend class="k">Members</legend>{{range .SignIns}}<label class="tick"><input type="checkbox" name="member" value="{{.}}">{{.}}</label>{{end}}</fieldset>
+<p class="hint">It appears in each member's vault as <code>Shared/&lt;name&gt;</code> on their next sync, with nothing to set up. The first one ticked owns it, which you can change afterwards. Someone whose Slate syncs a vault folder moves it in there at <code>/account/</code>.</p>
+<div class="actions-row"><button class="btn primary">Share</button><a class="btn" href="/admin/shared">Cancel</a></div>
+</form>{{else}}<div class="card empty">{{template "icon-users"}}<p>Add a user first, then share a folder between them.</p><a class="btn primary" href="/admin/users/new">New user</a></div>{{end}}
+{{template "foot"}}{{end}}
+
+{{define "share"}}{{template "head" .}}{{$f := .F}}<main>
+<a class="back" href="/admin/shared">{{template "icon-chevron"}}Shared folders</a>
+<div class="page-head who-head"><span class="avatar" aria-hidden="true">{{template "icon-users"}}</span><div class="who"><h1>{{$f.Name}}{{if not $f.Stats.Exists}}<span class="tag warn">Files missing</span>{{end}}</h1>
+{{template "meta" (dict "S" $f.Stats "Now" .Now)}}</div></div>
+<div class="section-title">Members</div>
+<div class="card">
+<ul class="folder-list">
+{{range $m := $f.Members}}<li>{{template "avatar" $m.User}}<span class="finfo"><a class="fname" href="/admin/user?name={{$m.User}}">{{$m.User}}</a>{{if eq $m.User $f.Owner}}<span class="tag">Owner</span>{{end}}<span class="meta">at {{$m.Path}}<span class="dot">·</span>since {{day $m.Joined}}</span></span>
+<span class="tools">{{if ne $m.User $f.Owner}}<form method="post" action="/admin/shared/owner">{{template "shared-hidden" (dict "Token" $.Token "ID" $f.ID "User" $m.User)}}<button class="btn small quiet">Make owner</button></form>{{end}}
+<form method="post" action="/admin/shared/member-remove">{{template "shared-hidden" (dict "Token" $.Token "ID" $f.ID "User" $m.User)}}<button class="btn small quiet danger">Remove</button></form></span></li>
+{{end}}{{range $f.Invites}}<li>{{template "avatar" .User}}<span class="finfo"><a class="fname" href="/admin/user?name={{.User}}">{{.User}}</a><span class="tag">Invited</span></span></li>
+{{end}}</ul>
+{{if $f.Others}}<form method="post" action="/admin/shared/member-add" class="add-folder">
+<input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="id" value="{{$f.ID}}">
+<select name="user" required aria-label="Add a member to {{$f.Name}}">{{range $f.Others}}<option>{{.}}</option>{{end}}</select>
+<button class="btn">Add member</button>
+</form>{{end}}
+</div>
+<div class="section-title">Manage</div>
+<div class="card manage"><div><p><b>Remove {{$f.Name}} for everyone</b><span class="hint">It leaves every member's vault, and its files move to the archive.</span></p><a class="btn danger" href="/admin/shared/remove?id={{$f.ID}}">Remove…</a></div></div>
+{{template "foot"}}{{end}}
+
+{{define "archive"}}{{template "head" .}}<main>
+<h1>Archive</h1>
+<p class="lede">Removing a user, a vault folder or a shared folder moves it here, under <code>.deleted/</code> in the vault volume. Nothing is erased. To give one back, move its folder back into place on the server and add the user or the vault folder again. To free the space, delete the folder on the server.</p>
+{{with .Archived}}<div class="card table-card"><table>
+<thead><tr><th>Folder</th><th class="num">Files</th><th class="num">Size</th></tr></thead>
+<tbody>{{range .}}<tr><td class="mono">{{.Name}}</td><td class="num">{{.Stats.Files}}</td><td class="num">{{bytes .Stats.Bytes}}</td></tr>{{end}}</tbody>
+</table></div>{{else}}<div class="card empty">{{template "icon-trash"}}<p>The archive is empty.</p></div>{{end}}
+{{template "foot"}}{{end}}
+
+{{define "connect"}}
+<div class="section-title">Connect Slate</div>
+<div class="card">
+<ol class="steps"><li>In Slate, open <b>Settings → Sync</b> and choose <b>WebDAV</b>.</li><li>Fill in:</li></ol>
+<div class="kv"><span class="k">URL</span><span class="v">{{.URL}}</span>{{template "copy" .URL}}</div>
+<div class="kv"><span class="k">User</span><span class="v">{{.Name}}</span>{{template "copy" .Name}}</div>
+{{if .Folder}}<div class="kv"><span class="k">Vault folder on the server</span><span class="v">{{.Folder}}</span>{{template "copy" .Folder}}</div>
+{{else}}<div class="kv"><span class="k">Vault folder on the server</span><span class="v plain">Leave empty for the whole vault, or name one of {{.Name}}'s vault folders.</span><span></span></div>{{end}}
+{{if .Base}}<p class="hint">Or, on a phone, scan this: Slate opens with all of the above filled in, ready for the password.</p>
+<div class="qr-grid">{{template "qr" (dict "Base" .Base "Name" .Name "Folder" (or .Folder "") "Account" false)}}</div>{{end}}
+{{if .Plain}}<div class="callout">This page was opened over plain HTTP, so this address is too. Slate needs HTTPS to work offline, install and encrypt: use the address your HTTPS proxy serves, with the same <code>/dav/{{.Name}}/</code> at the end.</div>{{end}}
+</div>
+{{end}}
+
+{{define "password"}}{{template "head" .}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge">{{template "icon-check"}}</span>{{if .New}}{{.Name}} can sign in{{else}}New password for {{.Name}}{{end}}</h1>
+{{if .Kept}}<p class="muted">A folder called {{.Name}} was already there. It is now {{.Name}}'s vault, as it was.</p>{{end}}
+{{if .Chosen}}<p class="muted">The password is the one you chose.</p>{{else}}
+<p class="muted">This password is shown once. Copy it now and give it to {{.Name}}.</p>
+<div class="secret-box"><span class="secret">{{.Password}}</span>{{template "copy" .Password}}</div>{{end}}
+</div>
+{{template "connect" .}}
+<div class="actions-row"><a class="btn primary" href="/admin/user?name={{.Name}}">Done</a></div>
+{{template "foot"}}{{end}}
+
+{{define "folder"}}{{template "head" .}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge">{{template "icon-check"}}</span>{{.Folder}} is ready</h1>
+<p class="muted">{{if .Kept}}A folder called {{.Folder}} was already in {{.Name}}'s vault. It is now one of their vault folders, as it was.{{else}}A new vault folder in {{.Name}}'s vault.{{end}} Each Slate vault syncs one folder; a vault synced at the top level sees this one as a folder inside it.</p>
+</div>
+{{template "connect" .}}
+<div class="actions-row"><a class="btn primary" href="/admin/user?name={{.Name}}">Done</a></div>
+{{template "foot"}}{{end}}
+
+{{define "reset"}}{{template "head" .}}<main class="narrow">
+<div class="card result">
+<h1>Reset {{.Name}}'s password</h1>
+<p class="muted">The old password stops working at once, so {{.Name}}'s devices stop syncing until they sign in with the new one. Their vault is not touched.</p>
+<form method="post" action="/admin/reset" class="choice">
+<input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="name" value="{{.Name}}">
+<div><h2>Generate one</h2><p class="hint">Random and hard to guess. It is shown once, with a copy button.</p></div>
+<button class="btn primary">Generate a password</button>
+</form>
+<div class="or"><span>or</span></div>
+<form method="post" action="/admin/reset" class="choice" autocomplete="off">
+<input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="name" value="{{.Name}}">
+<label><span>Type one <small>· at least 12 characters</small></span>{{template "password-input" true}}</label>
+<button class="btn">Set this password</button>
+</form>
+</div>
+<div class="actions-row"><a class="btn" href="/admin/user?name={{.Name}}">Cancel</a></div>
+{{template "foot"}}{{end}}
+
+{{define "confirm"}}{{template "head" .}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge warn">{{template "icon-alert"}}</span>Remove {{.Name}}?</h1>
+<p>{{.Name}} will no longer be able to sign in, and their devices will stop syncing. The notes on those devices stay where they are.</p>
+<p class="muted">Their vault is not erased: it moves to <code>.deleted/</code> in the vault volume, where it can be given back.</p>
+<form method="post" action="/admin/remove" autocomplete="off">
+<input type="hidden" name="token" value="{{.Token}}">
+<input type="hidden" name="name" value="{{.Name}}">
+<div class="form-row spaced">
+<label>Type {{.Name}} to confirm<input name="confirm" required autocapitalize="none" spellcheck="false"></label>
+<button class="btn solid-danger">Remove {{.Name}}</button>
+</div>
+</form>
+</div>
+<div class="actions-row"><a class="btn" href="/admin/user?name={{.Name}}">Cancel</a></div>
+{{template "foot"}}{{end}}
+
+{{define "confirm-folder"}}{{template "head" .}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge warn">{{template "icon-alert"}}</span>Remove {{.Folder}}?</h1>
+<p>This removes the vault folder {{.Folder}} from {{.Name}}'s vault. Devices syncing it will stop with an error until they are pointed elsewhere. The notes on those devices stay where they are.</p>
+<p class="muted">Nothing is erased: the folder moves to <code>.deleted/</code> in the vault volume. Its address stays refused until you add a vault folder called {{.Folder}} again.</p>
+<form method="post" action="/admin/folder/remove" autocomplete="off">
+<input type="hidden" name="token" value="{{.Token}}">
+<input type="hidden" name="name" value="{{.Name}}">
+<input type="hidden" name="folder" value="{{.Folder}}">
+<div class="form-row spaced">
+<label>Type {{.Folder}} to confirm<input name="confirm" required autocapitalize="none" spellcheck="false"></label>
+<button class="btn solid-danger">Remove {{.Folder}}</button>
+</div>
+</form>
+</div>
+<div class="actions-row"><a class="btn" href="/admin/user?name={{.Name}}">Cancel</a></div>
+{{template "foot"}}{{end}}
+
+{{define "removed"}}{{template "head" .}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge">{{template "icon-check"}}</span>{{if .Folder}}{{.Folder}}{{else}}{{.Name}}{{end}} has been removed</h1>
+{{if .Archived}}<p class="muted">{{if .Folder}}Its files are{{else}}Their vault is{{end}} now in <code>.deleted/{{.Archived}}</code>.</p>{{end}}
+</div>
+<div class="actions-row">{{if .Folder}}<a class="btn primary" href="/admin/user?name={{.Name}}">Back to {{.Name}}</a>{{else}}<a class="btn primary" href="/admin/users">Back to users</a>{{end}}<a class="btn" href="/admin/archive">See the archive</a></div>
+{{template "foot"}}{{end}}
+
+{{define "confirm-shared"}}{{template "head" .}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge warn">{{template "icon-alert"}}</span>Remove {{.F.Name}} for everyone?</h1>
+<p>This takes the shared folder out of the vault of every member: {{range $i, $m := .F.Members}}{{if $i}}, {{end}}{{$m.User}}{{end}}. On their devices its notes move to Deleted.</p>
+<p class="muted">Nothing is erased here: the files move to <code>.deleted/</code> in the vault volume.</p>
+{{template "remove-shared-form" (dict "Action" "/admin/shared/remove" "Token" .Token "F" .F)}}
+</div>
+<div class="actions-row"><a class="btn" href="/admin/share?id={{.F.ID}}">Cancel</a></div>
+{{template "foot"}}{{end}}
+
+{{define "removed-shared"}}{{template "head" .}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge">{{template "icon-check"}}</span>{{.Name}} is no longer shared</h1>
+{{if .Archived}}<p class="muted">Its files are now in <code>.deleted/{{.Archived}}</code>.</p>{{end}}
+</div>
+<div class="actions-row"><a class="btn primary" href="/admin/shared">Back to shared folders</a><a class="btn" href="/admin/archive">See the archive</a></div>
+{{template "foot"}}{{end}}
