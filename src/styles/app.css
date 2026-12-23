@@ -3624,6 +3624,25 @@ button.property-kind:hover {
   padding: 4px 12px;
   font-size: 12.5px;
 }
+/* In Settings › Sync, for Slate's own server. */
+.server-signin h4 {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+.account-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.server-signin .account-row {
+  margin: 16px 0 20px;
+}
+a.btn {
+  text-decoration: none;
+}
+a.btn:not(.btn-primary) {
+  color: var(--text);
+}
 /* In Settings › About, beside "Request persistent storage". */
 .install-row {
   margin: 14px 0 0 8px;

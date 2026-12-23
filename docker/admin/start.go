@@ -97,10 +97,15 @@ func start(env Env) error {
 	} else {
 		log.Print("No admin password is set (ADMIN_PASSWORD_FILE or ADMIN_PASSWORD), so the admin page is off.")
 	}
-	if err := os.WriteFile(env.adminConf(), renderAdminConf(env, adminPassword != ""), 0o600); err != nil {
+
+	enforced := enforcedURL()
+	if enforced != "" {
+		log.Printf("Pages opened at any address but %s are sent there (SLATE_URL). SLATE_URL_ENFORCE=off stops that.", enforced)
+	}
+	if err := os.WriteFile(env.addressConf(), renderAddressConf(enforced), 0o600); err != nil {
 		return err
 	}
-	if err := own(env.adminConf()); err != nil {
+	if err := own(env.addressConf()); err != nil {
 		return err
 	}
 
@@ -209,8 +214,8 @@ func envID(name string, fallback int) (int, error) {
 	return n, nil
 }
 
-// publicURL checks SLATE_URL, the address users are shown on the admin page,
-// and gives it as scheme://host[:port]. It is optional; nothing else uses it.
+// publicURL checks SLATE_URL, the address users are shown and sent to
+// (address.go), and gives it as scheme://host[:port]. It is optional.
 func publicURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {

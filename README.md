@@ -2473,7 +2473,7 @@ all of this in except the password with a link such as
 [container](docs/hosting.md) shows one per user and vault folder as a QR code
 on its admin page. Opening it brings up Settings → Sync with the WebDAV address,
 username and vault folder filled in; type the password and press **Connect and
-test**. Nothing is saved, switched or connected until that works. If the vault
+test** (or **Sign in**, on the container, which asks for nothing more). Nothing is saved, switched or connected until that works. If the vault
 already syncs somewhere, the form says so: connecting moves *this* vault, so to
 keep it, add a new vault first and open the link again. The password is never
 in the link, and `connect` must be a path on the address the app was opened
@@ -2650,7 +2650,9 @@ permission, as in `rwmd.`):
 WebDAV endpoint (e.g. `https://cloud.example.com/notes/`). Same-origin requests
 skip CORS entirely and nothing above applies. The `slate` container image does
 exactly this, with a vault per user and an admin page for adding them: see
-[`docker/README.md`](docker/README.md).
+[`docker/README.md`](docker/README.md). Slate recognizes the container it was
+opened from: Settings → Sync asks only for a username and password, then links to
+your account page there, which lists the devices that sync.
 
 ### Google Drive
 

@@ -78,6 +78,8 @@ import {
 } from './state'
 import { Toaster } from './Toast'
 import { InstallBanner } from './InstallBanner'
+import { ServerBanner, serverNotice } from './ServerCard'
+import { askServer, watchCheckIns } from '../app/server'
 import { installMirror, resumePopouts } from './popout'
 import {
   closeDrawer,
@@ -218,6 +220,13 @@ export function App() {
     const v = activeVault()
     document.title = hasMultipleVaults() && v ? `${v.name} — Slate` : 'Slate'
   }, [activeVault()?.name, hasMultipleVaults()])
+
+  /* ---- the server this came from, if it is Slate's own --------------- */
+  useEffect(() => {
+    void askServer()
+    return watchCheckIns()
+  }, [])
+  const notice = serverNotice()
 
   /* ---- backend ----------------------------------------------------- */
   useEffect(() => {
@@ -695,7 +704,10 @@ export function App() {
        * Asking to install waits its turn behind the two banners above, which
        * are about notes, and stays off a note being written on a phone.
        */}
-      {conflicts.length === 0 && failures.length === 0 && !editorOverlay && <InstallBanner />}
+      {conflicts.length === 0 &&
+        failures.length === 0 &&
+        !editorOverlay &&
+        (notice ? <ServerBanner what={notice} /> : <InstallBanner />)}
 
       {mode !== 'compact' && !zen && <StatusBar />}
       <CommandPalette />

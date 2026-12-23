@@ -86,8 +86,8 @@ docker/
   admin/             Go source of slate-admin: the container's entrypoint,
                      the admin page, a CLI and the healthcheck
   test/integration.sh  starts real containers and runs the checks below,
-                     with test/shared.sh for shared folders and test/ai.sh
-                     for the AI relay
+                     with test/shared.sh for shared folders, test/ai.sh
+                     for the AI relay and test/portal.sh for signing in
   compose.yaml       example
   README.md          running it
 .github/workflows/docker.yml   tests on pull requests, publishes on release tags
@@ -95,7 +95,8 @@ docker/
 
 1. `docker/` never requires a change in `src/`. If Slate ever needs something
    new from its server, the change goes in `slate.conf`, with a note here. What
-   Slate knows about shared folders does nothing on a host without them.
+   Slate knows about shared folders, or about this server at all
+   (`src/app/server.ts`), does nothing on a host without them.
 2. The image ships `dist/` as tracked in the repo, the same build every other
    host gets. It does not run its own `npm run build`.
 3. Slate keeps working on every other host (any WebDAV server, Google Drive, a
@@ -117,8 +118,10 @@ port on Umbrel).
 | `/dav/` | Nothing. 403 for everyone, so no listing shows user names | None |
 | `/dav/<name>/` | `/vault/<name>` over WebDAV | Basic auth as `<name>` |
 | `/dav/<name>/<path>/` | `/vault/.spaces/<id>`, where that user has a shared folder | Basic auth as `<name>`, a member |
-| `/account/` | Each user's own page: shared folders and their password (`slate-admin`) | Basic auth as that user |
-| `/admin/` | The admin page (`slate-admin`, over CGI) | Basic auth as `admin` |
+| `/account/` | The sign-in page, and each user's own page: devices, shared folders, password (`slate-admin`) | A session, from the sign-in page |
+| `/account/api/`, `/account/ai/` | What Slate itself calls | Basic auth as that user |
+| `/account/server` | What Slate asks before it is signed in: that this is its container, whether people can make accounts, and `SLATE_URL` | None |
+| `/admin/` | The admin page (`slate-admin`, over CGI) | A session, from the sign-in page, as `admin` |
 
 **Starting.** `slate-admin start` is the entrypoint. As root, it hands the top
 folders of `/vault` and `/config` to `PUID`/`PGID` (never the files inside
@@ -202,6 +205,86 @@ healthcheck is left out of the access log.
 of a URL and part of Apache's config, so nothing else can appear in one, and a
 folder whose name starts with `.` can never be reached over WebDAV.
 
+### Signing in
+
+The portals have a sign-in page (`session.go`), at `/account/sign-in` and
+`/admin/sign-in`, which look the same. The app stays at `/`: installed copies
+start there, and their service worker answers for every address except
+`/account/` and `/admin/`, so a sign-in page anywhere else would not open for
+somebody who already has Slate.
+
+- **Where it leads.** `admin` goes to `/admin/`, and a user to `/account/`, or to
+  the page they had asked for. A user with no device yet goes to
+  `/account/welcome` first.
+- **The admin password is only looked at under `/admin/`.** A name typed at the
+  other portal's page is sent on with the form (a 307). So a proxy that allows
+  `/admin` only from the LAN also keeps everybody else from trying admin
+  passwords: they get the proxy's refusal, right or wrong.
+- **The name `admin` is kept.** Nobody new can have it. A vault user called that
+  from before still signs in with their own password.
+- **A session** is 32 random bytes in a cookie (`HttpOnly`, `SameSite=Lax`,
+  `Secure` when the proxy says HTTPS), sent only to its own portal. The record is
+  a file in `/tmp/slate/sessions/`, named by the cookie's hash. It ends when they
+  sign out, after 12 hours for the admin or 30 days for a user, when the password
+  changes, and when the container restarts.
+- **Who is asking.** Apache checks the password for `/dav/`, `/account/api/`,
+  `/account/ai/` and `/account/dav-leave/`, and `slate-admin` takes the name from
+  Apache there and nowhere else (`checkedByApache`). A cookie does nothing at
+  those addresses, and a password sent to a page does nothing there.
+- **Guessing.** Ten tries in five minutes for one name from one address, 50 from
+  one address, and 200 in 15 minutes for one name from everywhere. The address is
+  the last in `X-Forwarded-For`, the one the nearest proxy adds. WebDAV has no
+  such limit: see *Password guessing* below.
+
+**Making an account** is off until the admin allows it, on the Server page
+(`/config/settings.json`). It never hands over a folder that is already in
+`/vault`, as adding a user does: a name with a folder and no sign-in reads as
+taken. Ten tries an hour from one address, 100 a day in all.
+
+### One address
+
+A browser keeps an app and its notes apart by address, so a Slate installed from
+`http://umbrel.local:1124` is not the one at `https://notes.example.com`, and
+can't sync with it without CORS. With `SLATE_URL` set, a page opened at any
+other host is sent there (`address.go`): the app's own page, by a rewrite in
+`/tmp/slate/address.conf`, and both portals. `SLATE_URL_ENFORCE=off` stops it.
+
+- **By way of `/account/arrive`.** If the request that arrives there still has
+  another host, the proxy is hiding the original `Host`, and the page says so. A
+  plain redirect would go round in circles.
+- **Not WebDAV, nor what Slate calls.** A device that syncs through another
+  address today goes on doing so.
+- **Not a service worker's own requests.** They are told apart by
+  `Sec-Fetch-Mode`, or by the revision in the query. A copy installed from
+  another address goes on getting updates, and says in a banner where Slate is
+  used now, which it reads from `/account/server`.
+- **Only the host is compared.** What `slate-admin` knows of the scheme is what
+  the proxy says, and one that says it wrong would shut everybody out. Sending
+  `http` to `https` is the proxy's job.
+
+### Devices
+
+After a sync, Slate posts its device's name, platform and version to
+`/account/api/device`, at most every 15 minutes. `/config/devices.json` keeps the
+last 50 for each user, and `/account/device` and the user's page in the admin
+portal list them. A Slate from before this is listed from the record it leaves in
+the vault (`.backstage/devices/`), which it only writes once it has changed a
+note, so a phone that only reads is missing until it is updated.
+
+The list is what devices say of themselves, not a lock. Taking one off it stops
+nothing. A lost device is stopped by a new password, which stops the others too.
+A password for each device would do better: see *Next steps*.
+
+`/account/welcome` shows how to install and connect Slate, starting with the
+device it is opened on, and says so when one has synced. On an iPhone, iPad or
+Mac with Safari, installing comes first: the installed app has storage of its
+own, so what is set up in Safari does not come along.
+
+Slate's Settings → Sync links to `/account/`. The link is meant to open the
+browser rather than the installed app, which no web standard provides for: on
+iOS it uses Safari's address scheme, on Android an intent naming the browser, and
+on a computer a new tab. A *Copy link* button is beside it.
+
 ### The admin page
 
 `/admin/` is `slate-admin`, a small static Go program that Apache runs over CGI
@@ -209,7 +292,7 @@ folder whose name starts with `.` can never be reached over WebDAV.
 runs only while the page is in use, as `PUID`/`PGID`, so it can write the
 password file, create correctly owned folders and reload Apache without root.
 
-- **Sign-in.** Basic auth as `admin`, with the password from
+- **Sign-in.** As `admin`, on the sign-in page, with the password from
   `ADMIN_PASSWORD_FILE` (a Docker secret) or `ADMIN_PASSWORD`, at least 12
   characters. `ADMIN_PASSWORD` is removed from the environment before Apache
   starts. With no admin password set, `/admin/` answers 503 and says why.
@@ -222,7 +305,7 @@ password file, create correctly owned folders and reload Apache without root.
   | `/admin/shared`, `/admin/shared/new`, `/admin/share?id=` | The same for shared folders |
   | `/admin/ai`, `/admin/ai/new`, `/admin/ai/profile?id=` | AI set up once for the people who sync here: [ai-profiles.md](ai-profiles.md) |
   | `/admin/archive` | What has been removed and is still on the server |
-  | `/admin/server` | Version, disk and address |
+  | `/admin/server` | Version, disk, address, and who can make an account |
 
   They work without JavaScript. The search above a list is a form the server
   answers; every row is on the page, the ones that don't match hidden, so the
@@ -241,7 +324,7 @@ password file, create correctly owned folders and reload Apache without root.
   the address the page was opened at), drawn as a PNG by `GET /admin/qr`,
   which needs the admin sign-in like the rest of the page and answers 404 for a
   user or vault folder that does not exist. Scanning it opens Slate with
-  Settings → Sync filled in except for the password. The password is never in
+  the sign-in form in Settings → Sync filled in except for the password. The password is never in
   the code. This is a general Slate feature (`src/core/connectlink.ts`, in
   the README under WebDAV): the app takes only a path, on the address it was
   opened from, which is exactly what one origin for the app and WebDAV gives.
@@ -289,7 +372,7 @@ password file, create correctly owned folders and reload Apache without root.
   log holds no WebDAV paths anyway.
 - **Open Slate:** a link in the sidebar opens the app, at `/`, in a new tab.
 - **Every change is a POST** with a token from the page, and the `Origin` header
-  must match. A browser sends Basic auth credentials on its own, so this is what
+  must match. With the cookie's `SameSite`, this is what
   stops another site from making changes as a signed-in admin. The page sends a
   strict Content-Security-Policy and cannot be framed: its stylesheet and
   script are served by `slate-admin` itself, and nothing inline is allowed.
@@ -338,14 +421,15 @@ unchanged. Slate itself never moves or copies.
   `.deleted/`. The bridge, when it runs,
   mounts the same volume and writes into one user's folder.
 - `/config`: `users.htpasswd`, `vault-folders` and `shared-folders.json` (who is
-  in which shared folder, and where), `photos/`, `profiles.json` and `ai-profiles.json`. Back it up with the vaults; without it, every
+  in which shared folder, and where), `photos/`, `profiles.json`, `devices.json`, `settings.json` and `ai-profiles.json`. Back it up with the vaults; without it, every
   user needs a new password.
 
 **Environment.**
 
 | Variable | Meaning |
 | --- | --- |
-| `SLATE_URL` | Optional: the public HTTPS address, shown to new users on the admin page. Without it the page uses the address it was opened at, with the proxy's `X-Forwarded-Proto` |
+| `SLATE_URL` | The public HTTPS address. It is shown to users, and pages opened at any other are sent there (see *One address*). Without it the pages use the address they were opened at, with the proxy's `X-Forwarded-Proto` |
+| `SLATE_URL_ENFORCE` | `off`: show `SLATE_URL`, but send nobody there |
 | `ADMIN_PASSWORD_FILE` | Path of a Docker secret holding the admin password |
 | `ADMIN_PASSWORD` | The admin password itself, for hosts without secrets; `ADMIN_PASSWORD_FILE` wins if both are set |
 | `SLATE_ACCOUNT_USER_LIST` | `off` keeps the other users' names off `/account/` |
@@ -388,9 +472,10 @@ gives it a domain and a certificate.
   - Cache Assets off, so `sw.js` is never served stale;
   - a custom location for `/admin` whose advanced settings allow only the LAN
     (`allow 192.168.0.0/16; deny all;`). The admin password still applies. This
-    keeps the page that can add users off the internet. `/account/` needs no
-    location of its own.
-- **Password guessing.** Apache has no rate limit on Basic auth. Generated
+    keeps the page that can add users off the internet, and the admin password
+    from being tried from there. `/account/` needs no location of its own. From
+    outside, signing in as `admin` then ends at NPM's own refusal.
+- **Password guessing.** The sign-in page is limited, but Apache has no rate limit on Basic auth, which `/dav/` uses. Generated
   passwords make guessing hopeless. If the domain is reachable from the
   internet, rate limiting in NPM or fail2ban on its logs adds a second line.
 
@@ -470,10 +555,10 @@ in it can only be removed once that has been moved out.
 
 #### The account page
 
-`/account/` is `slate-admin` too, for each user: Basic auth with the name and
+`/account/` is `slate-admin` too, for each user, who signs in with the name and
 password of their vault. It opens on what their vault and shared folders take
 up, and any invitations. There they make shared folders, invite people, accept,
-move, leave, set up a device with a code (`GET /account/qr`, only ever for
+move, leave, see their devices, set up another with a code (`GET /account/qr`, only ever for
 whoever is signed in), and change their own password. That takes the current one,
 which `htpasswd -v` checks, so a browser left signed in cannot lock its owner
 out. A new password stops every device until it is entered there. The page has the admin page's protections: a token
@@ -606,6 +691,10 @@ path of their own, and Slate looks there first (`candidatesFor` in
 
 #### Next steps
 
+- **A password for each device,** so that a lost phone can be cut off alone and a
+  new password stops nothing. Apache's password file can hold several names for
+  one vault (`alice+phone`), each with a `Require user` in the vault's block. A
+  setup code could then carry one that works once, with nothing to type.
 - **Read-only members.** Easy to refuse on the server, but Slate would send
   each refused edit again on every sync, forever. It has to learn that a folder
   is read-only first.
@@ -663,8 +752,8 @@ Access:
 
 The admin page:
 
-- [x] `/admin/` needs the admin password; a user's password gets 401. With no
-      admin password configured, it answers 503.
+- [x] `/admin/` needs the admin's session; a user's password or session does not
+      open it. With no admin password configured, it answers 503.
 - [x] Adding a user works at once, with no restart: their folder exists, owned
       by `PUID`/`PGID`, and they can connect. A bad or taken name is refused
       with a message.
@@ -696,6 +785,30 @@ The admin page:
 - [x] A vault's setup code is a PNG for the admin, refused without the admin
       password, and 404 for a user or vault folder that does not exist or was
       removed (unit test). It encodes a link the app reads as same-origin.
+
+Signing in, accounts, devices and `SLATE_URL` (`docker/test/portal.sh`, unless it
+says otherwise):
+
+- [x] No page asks with the browser's own dialog. The admin and a user each reach
+      their own page from either form, and the admin's password is never checked
+      at `/account/`.
+- [x] A session opens the pages and nothing Apache guards, however the address is
+      written, and Apache's name opens no page. It ends on the server at sign-out,
+      with the password, with the user and after its time (unit tests).
+- [x] Guessing is stopped after ten tries, and signing in uses none up (unit test).
+- [x] An account can be made only while the admin allows it, and never with a name
+      that is taken, kept, or has a folder.
+- [x] A device that checks in is on its owner's list and the admin's, and on
+      nobody else's. Records in a vault are read only if they are small ordinary
+      files (unit test).
+- [x] With `SLATE_URL` set, the app and the portals opened at another host are sent
+      there. WebDAV, Slate's own calls and an installed copy's updates are not. A
+      proxy that hides `Host` gets an explanation, not a loop.
+- [x] In a browser against the real container, by hand: from making an account to
+      a device on the welcome page.
+- [ ] The link in Settings opens the browser from an installed Slate on iOS,
+      Android, Windows and macOS.
+- [ ] The steps on `/account/welcome` are right on a real iPhone and Android phone.
 
 Shared folders (`docker/test/shared.sh`, run by `integration.sh`, unless it says
 otherwise):

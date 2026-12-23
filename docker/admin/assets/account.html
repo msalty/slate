@@ -1,7 +1,8 @@
 {{define "account"}}{{template "head" .}}<main>
 <h1>Welcome, {{or (index .Profiles .Me).First .Me}}</h1>
 {{template "invites" .}}
-<div class="section-title">Your storage</div>
+{{if not .Devices}}<section class="card start"><div><h2>Put Slate on a device</h2><p class="hint first">No device syncs with your vault yet. It takes a couple of minutes for a phone or a computer.</p></div><a class="btn primary" href="/account/welcome">Get started</a></section>
+{{end}}<div class="section-title">Your storage</div>
 <div class="stats three">
 <div class="card tile"><span class="k">Your vault</span><span class="v">{{bytes .Storage.Own.Bytes}}</span><span class="s">{{count .Storage.Own.Files "file"}}</span></div>
 <a class="card tile" href="/account/shared"><span class="k">Shared folders</span><span class="v">{{bytes .Storage.Shared.Bytes}}</span><span class="s">{{count (len .Folders) "folder"}}</span></a>
@@ -102,8 +103,13 @@
 {{template "foot"}}{{end}}
 
 {{define "account-device"}}{{template "head" .}}<main>
-<h1>Set up a device</h1>
-<p class="lede">Scan a code with a phone's camera, or open its link on the device. Slate opens with everything filled in except your password: type it and press <b>Connect and test</b>.</p>
+<div class="page-head"><h1>Devices</h1><a class="btn primary" href="/account/welcome">{{template "icon-plus"}}Add a device</a></div>
+{{if .Devices}}<div class="card">{{template "devices" (dict "Rows" .Devices "Now" .Now "Token" .Token "User" .Me "Action" "/account/device/forget")}}
+<p class="hint">Each device has the name it was given in Slate, under Settings → About. Taking one off the list doesn't disconnect it, and it comes back when it next syncs. If you lose a device, <a href="/account/profile">change your password</a>: every device then stops until it is given the new one. Other WebDAV apps, such as Finder, are not listed.</p></div>
+{{else}}<div class="card empty">{{template "icon-device"}}<p>No device syncs with your vault yet.</p><a class="btn primary" href="/account/welcome">Set one up</a></div>{{end}}
+
+<div class="section-title">Setup codes</div>
+<p class="lede">Scan a code with a phone's camera, or open its link on the device. Slate opens with everything filled in except your password: type it and press <b>Sign in</b>. On an iPhone, iPad or Mac with Safari, <a href="/account/welcome">install Slate first</a>.</p>
 <div class="card"><div class="qr-grid first">
 {{template "qr" (dict "Base" .Base "Name" .Me "Folder" "" "Account" true)}}
 {{range .Vaults}}{{template "qr" (dict "Base" $.Base "Name" $.Me "Folder" . "Account" true)}}{{end}}
@@ -112,7 +118,7 @@
 
 <div class="section-title">Or type it in</div>
 <div class="card">
-<ol class="steps"><li>In Slate, open <b>Settings → Sync</b> and choose <b>WebDAV</b>.</li><li>Fill in these, and your password:</li></ol>
+<ol class="steps"><li>In Slate, opened from this server, go to <b>Settings → Sync</b> and sign in with your user name and password. That is all.</li><li>In another WebDAV app, or a Slate from somewhere else, fill in these and your password:</li></ol>
 <div class="kv"><span class="k">URL</span><span class="v">{{.URL}}</span>{{template "copy" .URL}}</div>
 <div class="kv"><span class="k">User</span><span class="v">{{.Me}}</span>{{template "copy" .Me}}</div>
 {{range .Vaults}}<div class="kv"><span class="k">Vault folder on the server</span><span class="v">{{.}}</span>{{template "copy" .}}</div>
@@ -174,7 +180,53 @@
 {{define "account-password"}}{{template "head" .}}<main class="narrow">
 <div class="card result">
 <h1><span class="badge">{{template "icon-check"}}</span>Your password has changed</h1>
-<p>Enter the new one in Slate on each of your devices, under Settings → Sync. This page asks for it too, the next time you open it.</p>
+<p>Enter the new one in Slate on each of your devices, under Settings → Sync. Anywhere else you were signed in to this page, you are signed out.</p>
 </div>
 <div class="actions-row"><a class="btn primary" href="/account/">Done</a></div>
 {{template "foot"}}{{end}}
+
+{{/* After an account is made, and for each device after that. The steps for the
+     device this is opened on are the ones shown first. */}}
+{{define "account-welcome"}}{{template "head" .}}{{$setup := setup .Base .Me ""}}<main>
+<h1>{{if .Devices}}Add a device{{else}}Your account is ready{{end}}</h1>
+<p class="lede">{{if .Devices}}Follow the steps for the device you want to add.{{else}}Now put Slate on the devices you write on. Start with this one, or your phone.{{end}} On each, you sign in once as <b>{{.Me}}</b>, with the password you use here.</p>
+{{if .Plain}}{{template "http-callout" "these links are"}}<p></p>{{end}}
+
+<div class="card waiting" data-devices="{{range .Devices}}{{.ID}}:{{.Seen.Unix}} {{end}}" role="status"><span class="pulse" aria-hidden="true"></span><p data-waiting>Waiting for a device to sync. <a href="/account/device">See your devices</a></p></div>
+
+<div class="platforms">
+<details class="card platform" name="platform"{{if eq .On "ios"}} open{{end}}><summary>{{template "icon-device"}}<span>iPhone or iPad</span>{{template "icon-chevron"}}</summary>
+<div class="platform-body"><ol class="steps">
+<li>{{if eq .On "ios"}}Open <a href="{{$setup}}">Slate</a> in Safari.{{else}}Scan the code with the camera, and open it in Safari.{{end}}</li>
+<li>Tap <b>Share</b>, then <b>Add to Home Screen</b>.</li>
+<li>Open Slate from the Home Screen. Do this before you sign in: the app keeps its notes apart from Safari.</li>
+<li>In Slate, tap <b>Sign in</b> and enter <b>{{.Me}}</b> and your password.</li>
+</ol>{{if ne .On "ios"}}{{template "welcome-code" .}}{{end}}</div></details>
+
+<details class="card platform" name="platform"{{if eq .On "android"}} open{{end}}><summary>{{template "icon-device"}}<span>Android</span>{{template "icon-chevron"}}</summary>
+<div class="platform-body"><ol class="steps">
+<li>{{if eq .On "android"}}Open <a href="{{$setup}}">Slate</a> in Chrome.{{else}}Scan the code with the camera, and open it in Chrome.{{end}}</li>
+<li>Slate opens with this server filled in. Enter your password and press <b>Sign in</b>.</li>
+<li>Close Settings and tap <b>Install</b>, or choose <b>Add to Home screen</b> in Chrome's menu.</li>
+</ol>{{if ne .On "android"}}{{template "welcome-code" .}}{{end}}</div></details>
+
+<details class="card platform" name="platform"{{if eq .On "computer"}} open{{end}}><summary>{{template "icon-server"}}<span>Windows, Mac or Linux, with Chrome or Edge</span>{{template "icon-chevron"}}</summary>
+<div class="platform-body"><ol class="steps">
+<li>{{if eq .On "computer"}}<a class="btn primary small" href="{{$setup}}" target="_blank" rel="noopener">Open Slate</a>{{else}}On the computer, open <span class="mono">{{.Base}}/</span>.{{end}}</li>
+<li>Enter your password{{if ne .On "computer"}} and user name{{end}}, and press <b>Sign in</b>.</li>
+<li>Close Settings and press <b>Install</b>, so that Slate has a window of its own. Firefox can't install it, but Slate works there in a tab.</li>
+</ol></div></details>
+
+<details class="card platform" name="platform"{{if eq .On "mac"}} open{{end}}><summary>{{template "icon-server"}}<span>Mac, with Safari</span>{{template "icon-chevron"}}</summary>
+<div class="platform-body"><ol class="steps">
+<li>{{if eq .On "mac"}}<a class="btn primary small" href="{{$setup}}" target="_blank" rel="noopener">Open Slate</a>{{else}}On the Mac, open <span class="mono">{{.Base}}/</span> in Safari.{{end}}</li>
+<li>Choose <b>File → Add to Dock</b>.</li>
+<li>Open Slate from the Dock. Do this before you sign in: the app keeps its notes apart from Safari.</li>
+<li>In Slate, press <b>Sign in</b> and enter <b>{{.Me}}</b> and your password.</li>
+</ol></div></details>
+</div>
+{{if .Vaults}}<p class="hint">You have vault folders ({{range $i, $v := .Vaults}}{{if $i}}, {{end}}{{$v}}{{end}}). To sync only one of them on a device, type its name under <b>Vault folder</b> when you sign in, or use its own code under <a href="/account/device">Devices</a>.</p>{{end}}
+<div class="actions-row"><a class="btn" href="/account/" data-later>{{if .Devices}}Done{{else}}Do this later{{end}}</a></div>
+{{template "foot"}}{{end}}
+
+{{define "welcome-code"}}{{template "qr" (dict "Base" .Base "Name" .Me "Folder" "" "Account" true)}}{{end}}

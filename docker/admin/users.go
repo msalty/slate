@@ -356,6 +356,9 @@ func (a *Admin) RemoveUser(name string) (archived string, err error) {
 		if err := a.dropAI(name); err != nil {
 			return err
 		}
+		if err := a.writeDevices(name, nil); err != nil {
+			return err
+		}
 		// Out of every shared folder first, while their vault is where it was.
 		if err := a.dropFromShared(users, name); err != nil {
 			return err

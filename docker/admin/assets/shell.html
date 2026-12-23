@@ -40,7 +40,7 @@
 <nav class="nav" aria-label="{{if .Account}}Your account{{else}}Admin{{end}}">
 {{$s := .Section}}{{if .Account}}<a class="side-row" href="/account/"{{if eq $s "home"}} aria-current="page"{{end}}>{{template "icon-home"}}<span>Overview</span>{{if .InviteCount}}<span class="invite-badge" aria-label="{{count .InviteCount "invitation"}}">{{.InviteCount}}</span>{{end}}</a>
 <a class="side-row" href="/account/shared"{{if eq $s "shared"}} aria-current="page"{{end}}>{{template "icon-users"}}<span>Shared folders</span></a>
-<a class="side-row" href="/account/device"{{if eq $s "device"}} aria-current="page"{{end}}>{{template "icon-device"}}<span>Set up a device</span></a>
+<a class="side-row" href="/account/device"{{if eq $s "device"}} aria-current="page"{{end}}>{{template "icon-device"}}<span>Devices</span></a>
 <a class="side-row" href="/account/profile"{{if eq $s "profile"}} aria-current="page"{{end}}>{{template "icon-person"}}<span>Profile &amp; password</span></a>
 {{else}}<a class="side-row" href="/admin/"{{if eq $s "home"}} aria-current="page"{{end}}>{{template "icon-home"}}<span>Dashboard</span></a>
 <a class="side-row" href="/admin/users"{{if eq $s "users"}} aria-current="page"{{end}}>{{template "icon-person"}}<span>Users</span></a>
@@ -50,7 +50,8 @@
 <a class="side-row" href="/admin/server"{{if eq $s "server"}} aria-current="page"{{end}}>{{template "icon-server"}}<span>Server</span></a>
 {{end}}
 <div class="side-foot"><a class="side-row open-app" href="/" target="_blank" rel="noopener">Open Slate{{template "icon-external"}}</a>
-{{if .Account}}<p class="side-me">{{template "avatar" (dict "Name" .Me "Photos" $.Photos)}}<span>{{or (index .Profiles .Me).Full .Me}}</span></p>{{end}}</div>
+{{if .Account}}<p class="side-me">{{template "avatar" (dict "Name" .Me "Photos" $.Photos)}}<span>{{or (index .Profiles .Me).Full .Me}}</span></p>{{end}}
+<form method="post" action="{{if .Account}}/account{{else}}/admin{{end}}/sign-out"><input type="hidden" name="token" value="{{.Out}}"><button class="side-row sign-out">Sign out</button></form></div>
 </nav>{{end}}
 </header>
 {{end}}
@@ -89,6 +90,12 @@
 <img src="{{if .Account}}/account/qr{{if .Folder}}?folder={{.Folder}}{{end}}{{else}}/admin/qr?name={{.Name}}{{if .Folder}}&amp;folder={{.Folder}}{{end}}{{end}}" width="200" height="200" loading="lazy" alt="QR code to set up {{if .Folder}}{{.Folder}}{{else}}{{.Name}}'s whole vault{{end}} in Slate">
 <figcaption><span class="fname">{{if .Folder}}{{.Folder}}{{else}}Whole vault{{end}}</span><button type="button" class="btn small" data-copy="{{setup .Base .Name .Folder}}" hidden>{{template "icon-copy"}}<span>Copy link</span></button></figcaption>
 </figure>{{end}}
+
+{{/* The devices that sync with one user's vault. */}}
+{{define "devices"}}<ul class="folder-list">{{range .Rows}}<li>{{template "icon-device"}}<span class="finfo"><span class="fname">{{.Name}}</span>
+<span class="meta">{{with .Platform}}{{.}}<span class="dot">·</span>{{end}}{{if .Older}}<span title="{{utc .Seen}}">last changed a note {{ago .Seen $.Now}}</span>{{else}}{{if not .App}}in a browser<span class="dot">·</span>{{end}}<span title="{{utc .Seen}}">synced {{ago .Seen $.Now}}</span>{{end}}</span></span>
+<span class="tools"><form method="post" action="{{$.Action}}"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="name" value="{{$.User}}"><input type="hidden" name="id" value="{{.ID}}"><button class="btn small quiet" aria-label="Take {{.Name}} off the list">Take off the list</button></form></span></li>
+{{end}}</ul>{{end}}
 
 {{define "error"}}{{template "head" .}}<main class="narrow">
 <div class="card result">

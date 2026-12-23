@@ -15,6 +15,8 @@ import {
 import { listModels } from '../adapters/llm'
 import { buildAdapter, connectBackend } from '../app/backend'
 import { activeAi, askServerAi, serverOffer, useServerAi } from '../app/serverai'
+import { askServer, server, vaultUser } from '../app/server'
+import { AccountRow, ServerSignIn } from './ServerCard'
 import { AiOffer, whereItGoes } from './AiOffer'
 import { currentAdapter, status, sync } from '../core/sync'
 import { requestPersistence, storageEstimate } from '../core/db'
@@ -23,6 +25,7 @@ import { InstallRow } from './InstallBanner'
 import { formatBytes } from '../core/util'
 import { connectLink, notify, settingsOpen, settingsTab } from './state'
 import type { ConnectLink } from '../core/connectlink'
+import type { AppSettings } from '../core/types'
 import { apply, BUILD_ID, check, reinstall, updateReady } from '../app/update'
 import { IconClose, IconWarn } from './Icons'
 import { FolderCard } from './FolderCard'
@@ -164,6 +167,8 @@ export function Settings() {
    * until the details are proved, as with any other typed change.
    */
   const [linkInfo, setLinkInfo] = useState<ConnectLink>()
+  /** Asked for the whole form, where signing in to this app's own server is offered. */
+  const [otherServer, setOtherServer] = useState(false)
   const passwordRef = useRef<HTMLInputElement>(null)
   const [aiTesting, setAiTesting] = useState(false)
   const [models, setModels] = useState<string[]>([])
@@ -208,13 +213,18 @@ export function Settings() {
     if (link) {
       connectLink.value = undefined
       setLinkInfo(link)
+      setOtherServer(false)
       setWebdavDraft({ url: link.url, username: link.username, password: '', root: link.root })
       return
     }
     if (!linkInfo) setWebdavDraft(settings.value.webdav)
   }, [settingsOpen.value, connectLink.value, s.webdav.url, s.webdav.username, s.webdav.password, s.webdav.root])
   useEffect(() => {
-    if (!settingsOpen.value) setLinkInfo(undefined)
+    if (settingsOpen.value) void askServer()
+    else {
+      setLinkInfo(undefined)
+      setOtherServer(false)
+    }
   }, [settingsOpen.value])
   useEffect(() => {
     if (linkInfo && tab === 'sync') passwordRef.current?.focus()
@@ -243,7 +253,10 @@ export function Settings() {
       ? JSON.stringify(webdavDraft) !== JSON.stringify(s.webdav)
       : backend === 'gdrive' && gdriveChanged)
 
-  const test = async () => {
+  /** Signing in here takes a name and a password, and no address. */
+  const signInHere = !otherServer && (linkInfo ? !!vaultUser(linkInfo.url) : !!server.value && s.backend === 'none')
+
+  const test = async (backend: AppSettings['backend'], webdavDraft: AppSettings['webdav']) => {
     setTesting(true)
     try {
       const gdrive = gdriveChanged
@@ -349,154 +362,176 @@ export function Settings() {
 
               <hr class="settings-rule" />
 
-              <label class="field">
-                <span>Backend</span>
-                <select
-                  value={backend}
-                  onChange={(e) => {
-                    setLinkInfo(undefined)
-                    update({ backend: (e.target as HTMLSelectElement).value as never })
-                  }}
-                >
-                  <option value="none">Local only — no sync</option>
-                  <option value="webdav">WebDAV (Nextcloud, Synology, rclone, Apache…)</option>
-                  <option value="gdrive">Google Drive</option>
-                </select>
-                <small>
-                  Notes are always saved on this device first. The backend is how they reach your
-                  other devices.
-                </small>
-              </label>
+              <AccountRow />
 
-              {backend === 'webdav' && (
-                <>
-                  {linkInfo && (
-                    <div class="callout">
-                      Set up from a link for <strong>{linkInfo.username}</strong> on this server. Enter
-                      the password, then press Connect and test.
-                      {s.backend !== 'none' && (
-                        <>
-                          {' '}
-                          This vault already syncs with{' '}
-                          {s.backend === 'gdrive' ? 'Google Drive' : s.webdav.url || 'a server'}; connecting
-                          moves it to the link's folder. To keep it as it is, add a new vault in
-                          Settings → Vaults and open the link again.
-                        </>
-                      )}
-                    </div>
-                  )}
-                  <label class="field">
-                    <span>Server URL</span>
-                    <input
-                      type="url"
-                      placeholder="https://cloud.example.com/remote.php/dav/files/mike"
-                      value={webdavDraft.url}
-                      onInput={(e) => setWebdavDraft({ ...webdavDraft, url: (e.target as HTMLInputElement).value })}
-                    />
-                  </label>
-                  <div class="field-row">
-                    <label class="field">
-                      <span>Username</span>
-                      <input
-                        type="text"
-                        autocomplete="username"
-                        value={webdavDraft.username}
-                        onInput={(e) =>
-                          setWebdavDraft({ ...webdavDraft, username: (e.target as HTMLInputElement).value })
-                        }
-                      />
-                    </label>
-                    <label class="field">
-                      <span>Password or app token</span>
-                      <input
-                        type="password"
-                        autocomplete="current-password"
-                        ref={passwordRef}
-                        value={webdavDraft.password}
-                        onInput={(e) =>
-                          setWebdavDraft({ ...webdavDraft, password: (e.target as HTMLInputElement).value })
-                        }
-                      />
-                    </label>
-                  </div>
-                  <label class="field">
-                    <span>Vault folder on the server</span>
-                    <input
-                      type="text"
-                      placeholder="Notes"
-                      value={webdavDraft.root}
-                      onInput={(e) => setWebdavDraft({ ...webdavDraft, root: (e.target as HTMLInputElement).value })}
-                    />
-                    <small>Leave blank to use the root of the WebDAV share.</small>
-                  </label>
-                  <div class="callout">
-                    <strong>If the connection fails,</strong> it is almost always CORS. Your server
-                    must allow this origin (<code>{location.origin}</code>), allow the{' '}
-                    <code>PROPFIND, PUT, DELETE, MKCOL</code> methods, allow the{' '}
-                    <code>Authorization, Depth, If-Match, Content-Type</code> headers, and expose{' '}
-                    <code>ETag</code>. The README has copy-paste config for Nextcloud, Apache and
-                    Caddy.
-                  </div>
-                  <div class="callout">
-                    Credentials are stored in this browser's local database and are sent only to the
-                    server above. They are never written into the vault, so they never sync.
-                  </div>
-                </>
-              )}
-
-              {backend === 'gdrive' && (
+              {signInHere ? (
+                <ServerSignIn
+                  username={linkInfo?.username}
+                  root={linkInfo?.root}
+                  busy={testing}
+                  note={
+                    linkInfo && s.backend !== 'none'
+                      ? `This vault already syncs with ${s.backend === 'gdrive' ? 'Google Drive' : s.webdav.url || 'a server'}; signing in moves it to this one. To keep it as it is, add a new vault in Settings → Vaults and open the link again.`
+                      : undefined
+                  }
+                  onSignIn={(webdav) => void test('webdav', webdav)}
+                  onOther={() => setOtherServer(true)}
+                />
+              ) : (
                 <>
                   <label class="field">
-                    <span>OAuth client ID</span>
-                    <input
-                      type="text"
-                      placeholder="1234567890-abcdef.apps.googleusercontent.com"
-                      value={gdriveDraft.clientId}
-                      onInput={(e) =>
-                        setGdriveDraft({ ...gdriveDraft, clientId: (e.target as HTMLInputElement).value })
-                      }
-                    />
+                    <span>Backend</span>
+                    <select
+                      value={backend}
+                      onChange={(e) => {
+                        setLinkInfo(undefined)
+                        update({ backend: (e.target as HTMLSelectElement).value as never })
+                      }}
+                    >
+                      <option value="none">Local only — no sync</option>
+                      <option value="webdav">WebDAV (Nextcloud, Synology, rclone, Apache…)</option>
+                      <option value="gdrive">Google Drive</option>
+                    </select>
                     <small>
-                      Create one free at console.cloud.google.com → APIs &amp; Services →
-                      Credentials → OAuth client ID → Web application, with{' '}
-                      <code>{location.origin}</code> as an authorized JavaScript origin. Full steps
-                      are in the README.
+                      Notes are always saved on this device first. The backend is how they reach your
+                      other devices.
                     </small>
                   </label>
-                  <label class="field">
-                    <span>Drive folder name</span>
-                    <input
-                      type="text"
-                      value={gdriveDraft.folderName}
-                      onInput={(e) =>
-                        setGdriveDraft({ ...gdriveDraft, folderName: (e.target as HTMLInputElement).value })
-                      }
-                    />
-                  </label>
-                  <div class="callout">
-                    This uses the <code>drive.file</code> scope, so the app can only see files it
-                    created itself — not the rest of your Drive.
-                  </div>
-                  <div class="callout callout-danger">
-                    <IconWarn size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />
-                    Drive has no conditional-write support, so a same-second edit on two devices has
-                    a small race window. Drive's own file version history is the backstop. WebDAV
-                    does not have this caveat.
-                  </div>
-                </>
-              )}
 
-              {backend !== 'none' && (
-                <div style={{ marginTop: 18, display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <button class="btn btn-primary" disabled={testing} onClick={test}>
-                    {testing ? 'Connecting…' : 'Connect and test'}
-                  </button>
-                  <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>
-                    {draftChanged
-                      ? 'Not saved yet: press Connect and test to use these details.'
-                      : (currentAdapter()?.describe() ?? 'Not connected')}
-                  </span>
-                </div>
+                  {backend === 'webdav' && (
+                    <>
+                      {linkInfo && (
+                        <div class="callout">
+                          Set up from a link for <strong>{linkInfo.username}</strong> on this server. Enter
+                          the password, then press Connect and test.
+                          {s.backend !== 'none' && (
+                            <>
+                              {' '}
+                              This vault already syncs with{' '}
+                              {s.backend === 'gdrive' ? 'Google Drive' : s.webdav.url || 'a server'}; connecting
+                              moves it to the link's folder. To keep it as it is, add a new vault in
+                              Settings → Vaults and open the link again.
+                            </>
+                          )}
+                        </div>
+                      )}
+                      <label class="field">
+                        <span>Server URL</span>
+                        <input
+                          type="url"
+                          placeholder="https://cloud.example.com/remote.php/dav/files/mike"
+                          value={webdavDraft.url}
+                          onInput={(e) => setWebdavDraft({ ...webdavDraft, url: (e.target as HTMLInputElement).value })}
+                        />
+                      </label>
+                      <div class="field-row">
+                        <label class="field">
+                          <span>Username</span>
+                          <input
+                            type="text"
+                            autocomplete="username"
+                            value={webdavDraft.username}
+                            onInput={(e) =>
+                              setWebdavDraft({ ...webdavDraft, username: (e.target as HTMLInputElement).value })
+                            }
+                          />
+                        </label>
+                        <label class="field">
+                          <span>Password or app token</span>
+                          <input
+                            type="password"
+                            autocomplete="current-password"
+                            ref={passwordRef}
+                            value={webdavDraft.password}
+                            onInput={(e) =>
+                              setWebdavDraft({ ...webdavDraft, password: (e.target as HTMLInputElement).value })
+                            }
+                          />
+                        </label>
+                      </div>
+                      <label class="field">
+                        <span>Vault folder on the server</span>
+                        <input
+                          type="text"
+                          placeholder="Notes"
+                          value={webdavDraft.root}
+                          onInput={(e) => setWebdavDraft({ ...webdavDraft, root: (e.target as HTMLInputElement).value })}
+                        />
+                        <small>Leave blank to use the root of the WebDAV share.</small>
+                      </label>
+                      {!vaultUser(webdavDraft.url) && (
+                        <div class="callout">
+                          <strong>If the connection fails,</strong> it is almost always CORS. Your server
+                          must allow this origin (<code>{location.origin}</code>), allow the{' '}
+                          <code>PROPFIND, PUT, DELETE, MKCOL</code> methods, allow the{' '}
+                          <code>Authorization, Depth, If-Match, Content-Type</code> headers, and expose{' '}
+                          <code>ETag</code>. The README has copy-paste config for Nextcloud, Apache and
+                          Caddy.
+                        </div>
+                      )}
+                      <div class="callout">
+                        Credentials are stored in this browser's local database and are sent only to the
+                        server above. They are never written into the vault, so they never sync.
+                      </div>
+                    </>
+                  )}
+
+                  {backend === 'gdrive' && (
+                    <>
+                      <label class="field">
+                        <span>OAuth client ID</span>
+                        <input
+                          type="text"
+                          placeholder="1234567890-abcdef.apps.googleusercontent.com"
+                          value={gdriveDraft.clientId}
+                          onInput={(e) =>
+                            setGdriveDraft({ ...gdriveDraft, clientId: (e.target as HTMLInputElement).value })
+                          }
+                        />
+                        <small>
+                          Create one free at console.cloud.google.com → APIs &amp; Services →
+                          Credentials → OAuth client ID → Web application, with{' '}
+                          <code>{location.origin}</code> as an authorized JavaScript origin. Full steps
+                          are in the README.
+                        </small>
+                      </label>
+                      <label class="field">
+                        <span>Drive folder name</span>
+                        <input
+                          type="text"
+                          value={gdriveDraft.folderName}
+                          onInput={(e) =>
+                            setGdriveDraft({ ...gdriveDraft, folderName: (e.target as HTMLInputElement).value })
+                          }
+                        />
+                      </label>
+                      <div class="callout">
+                        This uses the <code>drive.file</code> scope, so the app can only see files it
+                        created itself — not the rest of your Drive.
+                      </div>
+                      <div class="callout callout-danger">
+                        <IconWarn size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+                        Drive has no conditional-write support, so a same-second edit on two devices has
+                        a small race window. Drive's own file version history is the backstop. WebDAV
+                        does not have this caveat.
+                      </div>
+                    </>
+                  )}
+
+                  {backend !== 'none' && (
+                    <div style={{ marginTop: 18, display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <button class="btn btn-primary" disabled={testing} onClick={() => void test(backend, webdavDraft)}>
+                        {testing ? 'Connecting…' : 'Connect and test'}
+                      </button>
+                      <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>
+                        {draftChanged
+                          ? 'Not saved yet: press Connect and test to use these details.'
+                          : (currentAdapter()?.describe() ?? 'Not connected')}
+                      </span>
+                    </div>
+                  )}
+
+                </>
               )}
 
               {offerHere && <AiOffer onDismiss={() => setOfferHere(false)} />}
@@ -1217,7 +1252,7 @@ export function Settings() {
                 />
                 <small>
                   Labels conflict copies, and names this device in the version history on
-                  your other ones.
+                  your other ones, and on your account page if you sync with Slate's own server.
                 </small>
               </div>
 

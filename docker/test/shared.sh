@@ -7,6 +7,7 @@
 # Needs docker, curl and python3. Uses port 18395 and a temporary folder, and
 # removes its container when it ends.
 set -uo pipefail
+. "$(dirname "$0")/signin.sh"
 
 IMAGE=${1:-slate:test}
 C=slate-it-shared
@@ -42,10 +43,13 @@ docker run -d --name "$C" -p 127.0.0.1:18395:8080 -e ADMIN_PASSWORD=admin-passwo
   -v "$WORK/vault:/vault" -v "$WORK/config:/config" "$IMAGE" >/dev/null || exit 1
 for _ in $(seq 50); do [ "$(code "$U/")" = 200 ] && break; sleep 0.2; done
 for n in alice bob carol; do user "$n"; done
-A=(-u alice:alice-password-for-tests)
-B=(-u bob:bob-password-for-tests)
-K=(-u carol:carol-password-for-tests)
-ADMIN=(-u admin:admin-password-for-tests)
+# The password for WebDAV and what Slate calls, and a session for the pages.
+declare -A CK
+for n in alice bob carol; do CK[$n]=$(session "$U" account "$n" "$n-password-for-tests"); done
+A=(-u alice:alice-password-for-tests -b "${CK[alice]}")
+B=(-u bob:bob-password-for-tests -b "${CK[bob]}")
+K=(-u carol:carol-password-for-tests -b "${CK[carol]}")
+ADMIN=(-b "$(session "$U" admin admin admin-password-for-tests)")
 FA=$U/dav/alice/Shared/Family
 FB=$U/dav/bob/Shared/Family
 
@@ -208,19 +212,19 @@ expect "alice's old address answers 403" 403 "$(code "${A[@]}" -X PROPFIND -H 'D
 expect "and so does bob's" 403 "$(code "${B[@]}" -X PROPFIND -H 'Depth: 1' "$FB/")"
 
 echo "The account page"
-expect "/account/ needs credentials" 401 "$(code "$U/account/")"
-expect "the admin password does not open it" 401 "$(code "${ADMIN[@]}" "$U/account/")"
-expect "a user's does not open /admin/ through it" 401 "$(code "${A[@]}" --path-as-is "$U/account/../admin/")"
+expect "/account/ needs a sign-in" 303 "$(code "$U/account/")"
+expect "the admin does not open it" 303 "$(code "${ADMIN[@]}" "$U/account/")"
+expect "a user's does not open /admin/ through it" 303 "$(code "${A[@]}" --path-as-is "$U/account/../admin/")"
 expect "a user's password opens it" 200 "$(code "${A[@]}" "$U/account/")"
 expect "her setup code is a PNG" image/png "$(body -o /dev/null -w '%{content_type}' "${A[@]}" "$U/account/qr")"
 expect "it cannot be framed, and runs nothing inline" 1 "$(body -D - -o /dev/null "${A[@]}" "$U/account/" | grep -c "style-src 'self'; script-src 'self'.*frame-ancestors 'none'")"
 expect "its script is served" 200 "$(code "${A[@]}" "$U/account/account.js")"
 declare -A TOK
-for n in alice bob carol; do TOK[$n]=$(body -u "$n:$n-password-for-tests" "$U/account/profile" | token); done
+for n in alice bob carol; do TOK[$n]=$(body -b "${CK[$n]}" "$U/account/profile" | token); done
 me() { # USER ACTION [field=value...]
   local n=$1 action=$2 args=(); shift 2
   for f in "$@"; do args+=(--data-urlencode "$f"); done
-  code -u "$n:$n-password-for-tests" -H "Origin: $U" --data-urlencode "token=${TOK[$n]}" "${args[@]}" "$U/account/$action"
+  code -b "${CK[$n]}" -H "Origin: $U" --data-urlencode "token=${TOK[$n]}" "${args[@]}" "$U/account/$action"
 }
 expect "alice creates a shared folder" 303 "$(me alice create folder=Home)"
 expect "and invites bob" 303 "$(me alice invite id=home user=bob)"
@@ -275,8 +279,9 @@ expect "and she is" 403 "$(code "${K[@]}" -X PROPFIND -H 'Depth: 1' "$U/dav/caro
 
 expect "a new password takes the current one" 400 "$(me alice password current=wrong 'password=alice chose this one' 'again=alice chose this one')"
 expect "and with it, alice changes hers" 200 "$(me alice password current=alice-password-for-tests 'password=alice chose this one' 'again=alice chose this one')"
-expect "the old one is refused at once" 401 "$(code "${A[@]}" "$U/account/")"
-A=(-u "alice:alice chose this one")
+expect "the old one is refused at once" 401 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 0' "$U/dav/alice/")"
+expect "and where she was signed in with it, she no longer is" 303 "$(code "${A[@]}" "$U/account/")"
+A=(-u "alice:alice chose this one" -b "$(session "$U" account alice 'alice chose this one')")
 expect "and the new one opens her vault" 207 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 0' "$U/dav/alice/")"
 
 echo "Photos"

@@ -22,7 +22,7 @@ var sectionOf = map[string]string{
 
 	"ai": "ai", "ai-profile": "ai", "ai-remove": "ai",
 
-	"account": "home", "account-device": "device",
+	"account": "home", "account-device": "device", "account-welcome": "device",
 	"account-shared": "shared", "account-share": "shared", "account-new-share": "shared",
 	"account-leave": "shared", "account-remove": "shared",
 	"account-profile": "profile", "account-password": "profile",
@@ -30,7 +30,7 @@ var sectionOf = map[string]string{
 
 var sectionTitle = map[string]string{
 	"users": "Users", "shared": "Shared folders", "archive": "Archive", "ai": "AI", "server": "Server",
-	"device": "Set up a device", "profile": "Profile & password",
+	"device": "Devices", "profile": "Profile & password",
 }
 
 /* ------------------------------------------------------- searching a list */
@@ -225,10 +225,13 @@ func (w *web) adminData(r *http.Request, path string, data map[string]any) (page
 		return "new-user", nil
 	case "/admin/server":
 		data["Server"] = serverStatus(w.env)
-		return "server", nil
+		s, err := readSettings(w.env.settingsFile())
+		data["SignUp"], data["Enforced"], data["Set"] = s.SignUp, w.enforced, w.public != ""
+		return "server", err
 	case "/admin/user":
 		u, shares, err := w.admin.UserDetail(r.URL.Query().Get("name"))
 		data["U"], data["Shares"] = u, shares
+		data["Devices"] = w.devicesFor(u.Name)
 		if err == nil {
 			data["AI"], err = w.aiChoiceOf(u.Name)
 		}
@@ -268,6 +271,11 @@ func (w *web) adminData(r *http.Request, path string, data map[string]any) (page
 	}
 	if path == "/admin/users" {
 		data["L"] = usersListing(readQuery(r), o.Users, w.profiles(), w.now())
+		devices := map[string][]DeviceRow{}
+		for _, u := range o.Users {
+			devices[u.Name] = w.devicesFor(u.Name)
+		}
+		data["Devices"], data["SignUp"] = devices, w.signUpOpen()
 		return "users", nil
 	}
 	s := serverStatus(w.env)

@@ -17,13 +17,14 @@ import (
 	"time"
 )
 
-// web is the admin page. Apache runs slate-admin over CGI for each request to
-// /admin, after checking the admin password; this checks again.
+// web is the two portals. Apache runs slate-admin over CGI for each request to
+// /admin and /account. Who is asking is decided in session.go.
 type web struct {
 	env       Env
 	admin     *Admin
-	user      func(*http.Request) string // the signed-in user, from Apache
+	user      func(*http.Request) string // the signed-in user, "" for none (session.go)
 	public    string                     // SLATE_URL, if set, for showing users their address
+	enforced  string                     // the same, when pages opened elsewhere are sent there (address.go)
 	now       func() time.Time
 	account   bool // serving /account/, a user's own page (account.go), not /admin/
 	hideUsers bool // SLATE_ACCOUNT_USER_LIST=off
@@ -35,14 +36,16 @@ type web struct {
 }
 
 func newWeb(env Env, admin *Admin) *web {
-	return &web{
+	w := &web{
 		env:       env,
 		admin:     admin,
-		user:      func(*http.Request) string { return os.Getenv("REMOTE_USER") },
+		enforced:  enforcedURL(),
 		public:    publicOrEmpty(os.Getenv("SLATE_URL")),
 		now:       time.Now,
 		hideUsers: strings.EqualFold(strings.TrimSpace(os.Getenv("SLATE_ACCOUNT_USER_LIST")), "off"),
 	}
+	w.user = w.signedIn
+	return w
 }
 
 func (w *web) adminEnabled() bool {
@@ -80,11 +83,28 @@ func sameOrigin(r *http.Request) bool {
 
 func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	rw.Header().Set("Cache-Control", "no-store")
+	switch r.URL.Path { // the sign-in page needs these too
+	case "/admin/admin.css":
+		asset(rw, "text/css; charset=utf-8", adminCSS)
+		return
+	case "/admin/admin.js":
+		asset(rw, "text/javascript; charset=utf-8", adminJS)
+		return
+	}
 	if !w.adminEnabled() {
 		w.page(rw, http.StatusServiceUnavailable, "off", map[string]any{"Bare": true})
 		return
 	}
-	if w.user(r) != "admin" {
+	if r.URL.Path == "/admin/sign-in" {
+		w.serveSignIn(rw, r)
+		return
+	}
+	switch w.user(r) {
+	case adminName:
+	case "":
+		w.askToSignIn(rw, r)
+		return
+	default:
 		http.Error(rw, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -100,10 +120,6 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch path {
-		case "/admin/admin.css":
-			asset(rw, "text/css; charset=utf-8", adminCSS)
-		case "/admin/admin.js":
-			asset(rw, "text/javascript; charset=utf-8", adminJS)
 		case "/admin/photo":
 			w.servePhoto(rw, r)
 		case "/admin/qr":
@@ -168,6 +184,20 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	switch path {
+	case "/admin/sign-out":
+		w.serveSignOut(rw, r)
+	case "/admin/sign-up":
+		if err := w.admin.SetSignUp(r.PostFormValue("open") == "on"); err != nil {
+			w.refused(rw, r, err)
+			return
+		}
+		seeOther(rw, r, "/admin/server#accounts")
+	case "/admin/device/forget":
+		if err := w.admin.ForgetDevice(name, r.PostFormValue("id")); err != nil {
+			w.refused(rw, r, err)
+			return
+		}
+		seeOther(rw, r, "/admin/user?name="+url.QueryEscape(name)+"#devices")
 	case "/admin/photo", "/admin/photo/remove":
 		w.postPhoto(rw, r, name, "/admin/user?name="+url.QueryEscape(name), path != "/admin/photo")
 	case "/admin/profile":
@@ -175,6 +205,9 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	case "/admin/add":
 		// Refused before there is a user, rather than after.
 		about, err := profileIn(r).clean()
+		if err == nil {
+			err = notReserved(name)
+		}
 		if err != nil {
 			w.refused(rw, r, err)
 			return
@@ -319,12 +352,34 @@ func (w *web) page(rw http.ResponseWriter, status int, name string, data map[str
 	}
 	data["Now"] = w.now()
 	data["Account"] = w.account
+	if tok, ok := data["Token"]; ok {
+		data["Out"] = tok
+	} else if w.account {
+		data["Out"], _ = w.tokenFor("slate account form v1 " + w.me)
+	} else {
+		data["Out"], _ = w.token()
+	}
 	data["Me"], data["InviteCount"] = w.me, w.invites
 	data["Section"] = sectionOf[name]
 	data["Photos"] = w.photoURLs()
 	data["Profiles"] = w.profiles()
 	data["Title"] = sectionTitle[sectionOf[name]]
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+	rw.WriteHeader(status)
+	if err := pages.ExecuteTemplate(rw, name, data); err != nil {
+		log.Printf("slate-admin: rendering %s: %v", name, err)
+	}
+}
+
+// authPage is a page for somebody who is not signed in: no navigation, and
+// nothing of anybody's on it.
+func (w *web) authPage(rw http.ResponseWriter, status int, name string, data map[string]any) {
+	if data == nil {
+		data = map[string]any{}
+	}
+	data["Account"] = w.account
+	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+	rw.Header().Set("Cache-Control", "no-store")
 	rw.WriteHeader(status)
 	if err := pages.ExecuteTemplate(rw, name, data); err != nil {
 		log.Printf("slate-admin: rendering %s: %v", name, err)

@@ -38,8 +38,18 @@
 <div class="kv"><span class="k">Version</span><span class="v plain">{{.Server.Version}}</span></div>
 {{template "space" .Server}}
 <div class="kv"><span class="k">Address</span><span class="v">{{.Base}}/</span>{{template "copy" (print .Base "/")}}</div>
+<p class="hint">{{if .Enforced}}From <code>SLATE_URL</code>. Slate and these pages, opened at any other address, are sent there.{{else if .Set}}From <code>SLATE_URL</code>. Slate also opens at other addresses, where it is a separate app with separate notes.{{else}}The address this page was opened at. Set <code>SLATE_URL</code> to keep everyone at one: a Slate installed from another address is a separate app with separate notes.{{end}}</p>
 <p class="hint">Free space is on the volume that holds the vaults, the shared folders and the archive. Logs are in <code>docker logs</code>.</p>
 </div>
+<div class="section-title" id="accounts">New accounts</div>
+<form method="post" action="/admin/sign-up" class="card stack">
+<input type="hidden" name="token" value="{{.Token}}">
+<fieldset class="ticks options"><legend class="k">Who can make one</legend>
+<label class="tick"><input type="radio" name="open" value="off"{{if not .SignUp}} checked{{end}}><span>Only you<small>You add each user, on the Users page.</small></span></label>
+<label class="tick"><input type="radio" name="open" value="on"{{if .SignUp}} checked{{end}}><span>Anyone who can open this server's sign-in page<small>They get a vault of their own on this disk, with no limit on its size. They are offered the default AI profile, if there is one, and can see the other users' names when they share a folder, unless <code>SLATE_ACCOUNT_USER_LIST=off</code> is set.</small></span></label>
+</fieldset>
+<div class="actions-row"><button class="btn primary">Save</button></div>
+</form>
 {{if .Server.Low}}<div class="callout">The vault volume is nearly full: {{bytes .Server.Free}} left. When it runs out, syncs fail and Slate reports the server as out of space.</div>{{end}}
 {{if .Plain}}<div class="callout">This page was opened over plain HTTP, so every address it shows is too. Slate needs HTTPS to work offline, install and encrypt: open this page at the address your HTTPS proxy serves, or set <code>SLATE_URL</code>.</div>{{end}}
 {{template "foot"}}{{end}}
@@ -52,13 +62,14 @@
 {{template "sort-select" .L.Query.Sort}}
 </form>
 <div class="card rows"{{if not .L.Shown}} hidden{{end}} data-rows>
-{{range .L.Rows}}{{$u := .Row}}<a class="row" id="user-{{$u.Name}}" href="/admin/user?name={{$u.Name}}" data-search="{{.Search}}"{{if .Hidden}} hidden{{end}}>{{template "avatar" (dict "Name" $u.Name "Photos" $.Photos)}}
+{{range .L.Rows}}{{$u := .Row}}{{$d := index $.Devices $u.Name}}<a class="row" id="user-{{$u.Name}}" href="/admin/user?name={{$u.Name}}" data-search="{{.Search}}"{{if .Hidden}} hidden{{end}}>{{template "avatar" (dict "Name" $u.Name "Photos" $.Photos)}}
 <span class="who"><span class="name">{{$u.Name}}{{template "real-name" (dict "Name" $u.Name "Profiles" $.Profiles)}}{{template "user-tags" $u}}</span>
-<span class="meta">{{if $u.Stats.LastChange.IsZero}}Empty{{else}}Changed {{ago $u.Stats.LastChange $.Now}}{{end}}{{if $u.Folders}}<span class="dot">·</span>{{count (len $u.Folders) "vault folder"}}{{end}}{{if $u.Shares}}<span class="dot">·</span>in {{count $u.Shares "shared folder"}}{{end}}</span></span>
+<span class="meta">{{if $u.Stats.LastChange.IsZero}}Empty{{else}}Changed {{ago $u.Stats.LastChange $.Now}}{{end}}{{if $u.Folders}}<span class="dot">·</span>{{count (len $u.Folders) "vault folder"}}{{end}}{{if $u.Shares}}<span class="dot">·</span>in {{count $u.Shares "shared folder"}}{{end}}<span class="dot">·</span>{{if $d}}{{count (len $d) "device"}}{{else}}no devices{{end}}</span></span>
 <span class="row-end">{{bytes $u.Stats.Bytes}}<small>{{count $u.Stats.Files "file"}}</small></span>{{template "icon-chevron"}}</a>
 {{end}}</div>
 {{template "nothing-found" (dict "Shown" .L.Shown "All" "/admin/users")}}
 {{else}}<div class="card empty">{{template "icon-users"}}<p>No users yet.</p></div>{{end}}
+<p class="hint">{{if .SignUp}}Anyone who can open the sign-in page can also make an account.{{else}}Only you can add users.{{end}} <a href="/admin/server#accounts">Change</a></p>
 {{template "foot"}}{{end}}
 
 {{define "user-tags"}}{{if not .SignIn}}<span class="tag warn">No sign-in</span>{{end}}{{if not .Stats.Exists}}<span class="tag warn">Folder missing</span>{{end}}{{if .StatsErr}}<span class="tag warn">Could not be read</span>{{end}}{{end}}
@@ -87,7 +98,7 @@
 <div class="kv"><span class="k">Server URL</span><span class="v">{{$.Base}}/dav/{{$u.Name}}/</span>{{template "copy" (print $.Base "/dav/" $u.Name "/")}}</div>
 <details class="setup">
 <summary>Set up a phone or another device</summary>
-<p class="hint">Scan one of these, or open its link, on the device. Slate opens with this server, {{$u.Name}} and the vault folder filled in: type {{$u.Name}}'s password and press <b>Connect and test</b>. The password is not in the code. {{$u.Name}} has the same codes at <code>/account/</code>.</p>
+<p class="hint">Scan one of these, or open its link, on the device. Slate opens with this server, {{$u.Name}} and the vault folder filled in: type {{$u.Name}}'s password and press <b>Sign in</b>. The password is not in the code. {{$u.Name}} has the same codes at <code>/account/</code>.</p>
 <div class="qr-grid">
 {{template "qr" (dict "Base" $.Base "Name" $u.Name "Folder" "" "Account" false)}}
 {{range $u.Folders}}{{template "qr" (dict "Base" $.Base "Name" $u.Name "Folder" .Name "Account" false)}}{{end}}
@@ -95,6 +106,11 @@
 </details>
 {{if .Plain}}{{template "http-callout" "this address is"}}{{end}}
 </div>
+
+<div class="section-title" id="devices">Devices</div>
+<div class="card">{{if .Devices}}{{template "devices" (dict "Rows" .Devices "Now" .Now "Token" .Token "User" $u.Name "Action" "/admin/device/forget")}}
+<p class="hint">Taking one off the list doesn't disconnect it, and it comes back when it next syncs. Resetting {{$u.Name}}'s password stops every device until it is given the new one.</p>
+{{else}}<p class="hint first">None has synced yet. {{$u.Name}} finds the steps for a phone or a computer at <code>/account/</code>.</p>{{end}}</div>
 
 <div class="section-title">Vault folders</div>
 <div class="card">

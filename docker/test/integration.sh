@@ -4,9 +4,10 @@
 #   docker build -f docker/Dockerfile -t slate:test .
 #   docker/test/integration.sh slate:test
 #
-# Needs docker, curl, openssl and python3. Uses ports 18390-18392 and 18395-18398, and temporary folders,
+# Needs docker, curl, openssl and python3. Uses ports 18390-18392 and 18395-18400, and temporary folders,
 # and removes its containers when it ends.
 set -uo pipefail
+. "$(dirname "$0")/signin.sh"
 
 IMAGE=${1:-slate:test}
 WORK=$(mktemp -d)
@@ -17,6 +18,7 @@ PASSED=0
 cleanup() {
   [ -n "${SHARED:-}" ] && kill "$SHARED" 2>/dev/null
   [ -n "${AI:-}" ] && kill "$AI" 2>/dev/null
+  [ -n "${PORTAL:-}" ] && kill "$PORTAL" 2>/dev/null
   for n in "${NAMES[@]}"; do docker rm -f "$n" >/dev/null 2>&1; done
   # The container wrote these as uid 1000; remove them from inside one.
   docker run --rm --entrypoint sh -v "$WORK:/w" "$IMAGE" -c 'rm -rf /w/*' >/dev/null 2>&1
@@ -49,12 +51,14 @@ run() {
   return 1
 }
 
-# The shared folders and the AI relay each have a container and a script of
+# The shared folders, the AI relay and signing in each have a container and a script of
 # their own, run beside these checks and reported after them.
 "$(dirname "$0")/shared.sh" "$IMAGE" >"$WORK/shared.log" 2>&1 &
 SHARED=$!
 "$(dirname "$0")/ai.sh" "$IMAGE" >"$WORK/ai.log" 2>&1 &
 AI=$!
+"$(dirname "$0")/portal.sh" "$IMAGE" >"$WORK/portal.log" 2>&1 &
+PORTAL=$!
 
 U=http://127.0.0.1:18390
 mkdir -p "$WORK/main/vault" "$WORK/main/config"
@@ -63,11 +67,11 @@ chmod 644 "$WORK/admin"
 run slate-it-main 18390 \
   -e ADMIN_PASSWORD_FILE=/run/secrets/admin -v "$WORK/admin:/run/secrets/admin:ro" \
   -v "$WORK/main/vault:/vault" -v "$WORK/main/config:/config" || exit 1
-ADMIN=(-u admin:admin-password-for-tests)
+ADMIN=(-b "$(session "$U" admin admin admin-password-for-tests)")
 
 echo "The admin page"
-expect "/admin/ needs credentials" 401 "$(code "$U/admin/")"
-expect "/admin/ refuses a wrong password" 401 "$(code -u admin:wrong "$U/admin/")"
+expect "/admin/ needs a sign-in" 303 "$(code "$U/admin/")"
+expect "/admin/ refuses a wrong password" 403 "$(code -H "Origin: $U" -d name=admin -d password=wrong "$U/admin/sign-in")"
 expect "/admin/ with the admin password" 200 "$(code "${ADMIN[@]}" "$U/admin/")"
 TOKEN=$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/users/new" | grep -o 'name="token" value="[0-9a-f]*"' | head -1 | grep -o '[0-9a-f]\{64\}')
 add() { # add NAME [PASSWORD] -> prints the password shown
@@ -95,7 +99,7 @@ expect "the admin page links to the app" 1 "$(echo "$PAGE" | grep -c 'href="/" t
 expect "and shows the free space on the vault volume" 1 "$(echo "$PAGE" | grep -c '<b>[0-9.]* [KMGT]\?i\?B</b> free of')"
 PAGE=$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/server")
 expect "and the image's version" "$(docker exec slate-it-main /opt/slate/slate-admin version)" "$(echo "$PAGE" | tr -d '\n' | grep -o 'Version</span><span class="v plain">[^<]*' | sed 's/.*>//')"
-expect "a user's password does not open /admin/" 401 "$(code -u "alice:$PW_ALICE" "$U/admin/")"
+expect "a user's password does not open /admin/" 303 "$(code -u "alice:$PW_ALICE" "$U/admin/")"
 A=(-u "alice:$PW_ALICE")
 B=(-u "bob:$PW_BOB")
 
@@ -241,6 +245,8 @@ docker exec -u 1000:1000 slate-it-main rm -rf "/vault/alice/My Notes"
 expect "a vault folder deleted on the server answers 403, never 404" 403 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 1' "$U/dav/alice/My%20Notes/")"
 docker restart slate-it-main >/dev/null
 for _ in $(seq 50); do [ "$(code "$U/")" = 200 ] && break; sleep 0.2; done
+expect "a restart ends every session" 303 "$(code "${ADMIN[@]}" "$U/admin/")"
+ADMIN=(-b "$(session "$U" admin admin admin-password-for-tests)")
 TOKEN=$(curl -s --noproxy '*' "${ADMIN[@]}" "$U/admin/users/new" | grep -o 'name="token" value="[0-9a-f]*"' | head -1 | grep -o '[0-9a-f]\{64\}')
 expect "after a restart, the removed folder is still refused" 403 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 0' "$U/dav/alice/Work/")"
 expect "adding it again" 200 "$(folder add alice Work)"
@@ -325,7 +331,7 @@ expect "the healthcheck reports healthy" healthy "$(docker inspect -f '{{.State.
 
 echo "Other ways to start"
 run slate-it-envpw 18391 -e ADMIN_PASSWORD=env-password-for-tests -v "$WORK/main/vault:/vault" -v "$WORK/main/config:/config" || exit 1
-expect "ADMIN_PASSWORD works" 200 "$(code -u admin:env-password-for-tests "http://127.0.0.1:18391/admin/")"
+expect "ADMIN_PASSWORD works" 200 "$(code -b "$(session http://127.0.0.1:18391 admin admin env-password-for-tests)" "http://127.0.0.1:18391/admin/")"
 expect "and is not passed on to Apache" "PUID=1000 0" "$(docker exec -u 1000:1000 slate-it-envpw sh -c 'tr "\0" "\n" < /proc/1/environ > /tmp/e; echo "$(grep ^PUID= /tmp/e) $(grep -c ADMIN_PASSWORD /tmp/e)"')"
 docker rm -f slate-it-envpw >/dev/null
 
@@ -355,5 +361,10 @@ wait "$AI" || FAILED=$((FAILED + 1))
 cat "$WORK/ai.log"
 
 echo
-echo "$PASSED passed, $FAILED failed, not counting the totals of the shared folders and the AI relay above"
+echo "Signing in, accounts, devices and SLATE_URL"
+wait "$PORTAL" || FAILED=$((FAILED + 1))
+cat "$WORK/portal.log"
+
+echo
+echo "$PASSED passed, $FAILED failed, not counting the totals of the scripts above"
 [ "$FAILED" = 0 ]

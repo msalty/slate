@@ -18,13 +18,21 @@ works. The design and the reasons for it are in
 docker compose -f docker/compose.yaml up -d
 ```
 
-Then open `https://<your address>/admin/`, sign in as `admin`, and add a user.
-The page shows their password once, and the address to enter in Slate under
-Settings → Sync → WebDAV: `https://<your address>/dav/<name>/`.
+Then open `https://<your address>/account/`, sign in as `admin`, and add a user.
+The page shows their password once. They sign in at the same page, which shows
+them how to put Slate on a phone or a computer. In Slate, opened from this
+server, Settings → Sync asks for their name and password and nothing else.
+Another WebDAV app needs the address too: `https://<your address>/dav/<name>/`.
+
+To let people make their own accounts, choose that on the admin page under
+**Server → New accounts**. It is off at first. Anyone who can open the sign-in
+page can then make one and use space on your disk, so think twice on a server
+that the internet can reach.
 
 | Variable | Meaning |
 | --- | --- |
-| `SLATE_URL` | Optional. The public HTTPS address, e.g. `https://notes.example.com`, shown to new users on the admin page. Without it the page shows the address it was opened at |
+| `SLATE_URL` | Recommended. The public HTTPS address, e.g. `https://notes.example.com`. Slate and the admin and account pages, opened at any other address, are sent there, so nobody installs Slate from an address it can't sync from. Devices already syncing through another address go on doing so. The proxy must pass the original `Host` header |
+| `SLATE_URL_ENFORCE` | `off` shows `SLATE_URL` on the pages but sends nobody there |
 | `ADMIN_PASSWORD_FILE` | A file, usually a Docker secret, holding the admin password |
 | `ADMIN_PASSWORD` | The admin password itself, for hosts without secrets. With neither, the admin page is off |
 | `SLATE_ACCOUNT_USER_LIST` | `off` keeps the other users' names off `/account/`, so inviting somebody means typing their name |

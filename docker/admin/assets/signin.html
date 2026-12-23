@@ -1,0 +1,70 @@
+{{/* The pages for somebody who is not signed in. */}}
+{{define "auth-head"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f2f2f2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#202022" media="(prefers-color-scheme: dark)">
+<title>{{.Title}} · Slate</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+{{if .Account}}<link rel="stylesheet" href="/account/account.css">
+<script src="/account/account.js" defer></script>
+{{else}}<link rel="stylesheet" href="/admin/admin.css">
+<script src="/admin/admin.js" defer></script>
+{{end}}</head><body class="auth"><main>
+<div class="auth-brand">{{template "icon-logo"}}<span>Slate</span></div>
+{{end}}
+
+{{define "auth-foot"}}<p class="auth-foot"><a href="/">Open Slate without signing in</a></p>
+</main></body></html>{{end}}
+
+{{define "auth-message"}}{{with .}}<p class="auth-message" role="alert">{{template "icon-alert"}}<span>{{.}}</span></p>{{end}}{{end}}
+
+{{define "sign-in"}}{{template "auth-head" (dict "Title" "Sign in" "Account" .Account)}}
+<div class="card auth-card">
+<h1>Sign in</h1>
+<p class="lede">Your notes, on your own server.</p>
+{{template "auth-message" .Message}}
+<form method="post" action="{{if .Account}}/account{{else}}/admin{{end}}/sign-in" class="stack" data-keep-hash>
+<input type="hidden" name="next" value="{{.Next}}">
+<label><span>User name</span><input name="name" value="{{.Name}}" required maxlength="32" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"{{if not .Name}} autofocus{{end}}></label>
+<label><span>Password</span><span class="pw"><input name="password" type="password" required maxlength="256" autocomplete="current-password"{{if .Name}} autofocus{{end}}><button type="button" class="btn small quiet reveal" data-reveal hidden><span>Show</span></button></span></label>
+<button class="btn primary wide">Sign in</button>
+</form>
+{{if .SignUp}}<p class="auth-other">New here? <a href="/account/sign-up">Create an account</a></p>
+{{else}}<p class="auth-other">Need an account, or a new password? Ask whoever runs this server.</p>{{end}}
+</div>
+{{template "auth-foot"}}{{end}}
+
+{{define "sign-up"}}{{template "auth-head" (dict "Title" "Create an account" "Account" .Account)}}
+<div class="card auth-card">
+<h1>Create an account</h1>
+<p class="lede">You get a private vault on this server, synced to all your devices.</p>
+{{template "auth-message" .Message}}
+<form method="post" action="/account/sign-up" class="stack">
+<label><span>User name</span><input name="name" value="{{.Name}}" required maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,31}" title="Letters, digits, - and _" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" autofocus></label>
+<p class="hint">Lowercase letters, digits, - and _. It can't be changed later.</p>
+<label><span>Password <small>· at least 12 characters</small></span><span class="pw"><input name="password" type="password" required minlength="12" maxlength="256" autocomplete="new-password"><button type="button" class="btn small quiet reveal" data-reveal hidden><span>Show</span></button></span></label>
+<label><span>Password again</span><input name="again" type="password" required minlength="12" maxlength="256" autocomplete="new-password"></label>
+<p class="hint">You type it once on each device. Only whoever runs this server can reset it.</p>
+<button class="btn primary wide">Create account</button>
+</form>
+<p class="auth-other">Have one already? <a href="/account/sign-in">Sign in</a></p>
+</div>
+{{template "auth-foot"}}{{end}}
+
+{{define "sign-up-off"}}{{template "auth-head" (dict "Title" "Create an account" "Account" .Account)}}
+<div class="card auth-card">
+<h1>Accounts are by invitation</h1>
+<p>Whoever runs this server makes the accounts here. Ask them for a user name and a password.</p>
+<div class="actions-row"><a class="btn primary" href="/account/sign-in">Sign in</a></div>
+</div>
+{{template "auth-foot"}}{{end}}
+
+{{define "wrong-address"}}{{template "auth-head" (dict "Title" "Wrong address" "Account" .Account)}}
+<div class="card auth-card">
+<h1>This server can't tell where it was opened</h1>
+<p>It is set to be used at <b>{{.Want}}</b> (<code>SLATE_URL</code>), but the request that reached it was for <b>{{.Got}}</b>.</p>
+<p>If you opened {{.Want}}, the reverse proxy in front of Slate is not passing on the original <code>Host</code> header. Set it to, or correct <code>SLATE_URL</code>. Until then, <code>SLATE_URL_ENFORCE=off</code> lets Slate open at any address.</p>
+</div>
+</main></body></html>{{end}}

@@ -15,8 +15,9 @@ services:
       # reverse proxy at it.
       - "8390:8080"
     environment:
-      # Optional: the address the proxy serves, shown to new users on the
-      # admin page. Without it the page uses the address it was opened at.
+      # Recommended: the address the proxy serves. Slate and the portals,
+      # opened at any other address, are sent there. Without it they open
+      # anywhere, and a Slate installed from each address is a separate app.
       SLATE_URL: https://notes.example.com
       ADMIN_PASSWORD_FILE: /run/secrets/slate_admin
       # Who the vault's files belong to on the host. Must match Slate
