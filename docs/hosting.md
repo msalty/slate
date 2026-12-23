@@ -246,15 +246,23 @@ password file, create correctly owned folders and reload Apache without root.
   The QR encoder is `rsc.io/qr` (BSD), vendored in `docker/admin/vendor/` so
   the build fetches nothing.
 - **Add a user:** a name and a generated password, shown once, or one the admin
-  types. A folder already there is kept as it is: that is how an archived vault
-  is given back.
+  types. A folder already there is kept as it is, so one put there by hand becomes
+  their vault.
 - **Reset a password:** a new generated one, shown once, or one the admin
   types. A typed one follows the same rules as when adding a user, and a Show
   button lets the admin check it before setting it.
 - **Remove a user:** the folder moves to `/vault/.deleted/<name>-<date>/` first,
-  so the URL answers 403 at once, then the sign-in goes. Nothing is erased. The
-  page lists archived folders and their sizes, so the space they hold stays
-  visible. Removing asks for the name to be typed.
+  so the URL answers 403 at once, then the sign-in goes. Removing asks for the name to be typed.
+- **Archive:** what is in `.deleted/`, with sizes, so the space it holds stays
+  visible. Removing something never erases it. *Restore* renames the folder back
+  and makes the sign-in, the vault folder or the shared folder again, all under
+  the lock, and puts it back in the archive if any of that fails. It never goes
+  over something that is there now. `shared-folders.json` remembers who was in a
+  removed shared folder and where, so they are offered again. *Delete* is the
+  one thing here that erases: it asks for the name to be typed, takes only the
+  name of a folder found in `.deleted/`, moves it to `.deleted/.erasing-*` in one
+  step so that it is never listed half gone, and then erases it. What a
+  container stopped halfway leaves there goes at the next start.
 - **Server:** the image's version and the free space on the volume that holds
   the vaults, with a bar. Below 2 GiB or 5% free, the dashboard says so under
   "Needs attention", with vaults and shared folders missing on the disk and
@@ -433,7 +441,7 @@ right after it sees the result.
 renames it (its name on the pages, not where anybody keeps it) and can remove it
 for everyone. Anybody can leave. When the owner leaves, the member who joined
 first owns it. When the last leaves, or it is removed, the files move to
-`.deleted/space.<id>-<date>/`. Nothing is erased. Removing a user takes them out
+`.deleted/space.<id>-<date>/`, the archive. Removing a user takes them out
 of their shared folders first.
 
 **Where it can go.** Path segments allow letters, digits, spaces, `.`, `_` and
@@ -645,6 +653,9 @@ The admin page:
       once. So does a password the admin types; a short one is refused.
 - [x] Removing a user moves their folder to `.deleted/` with nothing erased,
       and their URL answers 403 at once.
+- [x] The archive gives back a user, a vault folder and a shared folder, with
+      their files. Deleting one asks for its name, takes no path, and leaves
+      nothing behind.
 - [x] The counts match the folders on disk, and the page shows no file names.
 - [x] A change posted from another origin, or without the page's token, is
       refused.

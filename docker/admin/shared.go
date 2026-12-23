@@ -51,6 +51,7 @@ type sharedFolder struct {
 	Invites  []sharedInvite `json:"invites,omitempty"`
 	Removed  *time.Time     `json:"removed,omitempty"`
 	Archived string         `json:"archived,omitempty"` // its name under .deleted/
+	Was      []sharedMember `json:"was,omitempty"`      // who was in it when it was removed, its owner first
 }
 
 // leftPath is where a shared folder used to be in someone's vault. It answers
@@ -121,6 +122,16 @@ func (s *sharedState) find(id string) *sharedFolder {
 		}
 	}
 	return nil
+}
+
+// archivedAs gives where the files of a removed shared folder are.
+func (s *sharedState) archivedAs(id string) string {
+	for _, f := range s.Folders {
+		if f.ID == id && f.Removed != nil {
+			return f.Archived
+		}
+	}
+	return ""
 }
 
 type mapping struct{ User, Path, ID string }
@@ -325,6 +336,10 @@ func settle(old, s *sharedState, now time.Time) {
 			continue
 		}
 		if len(f.Members) == 0 {
+			if before := old.find(f.ID); before != nil {
+				f.Was = append([]sharedMember(nil), before.Members...)
+				sort.SliceStable(f.Was, func(i, j int) bool { return f.Was[i].User == before.Owner && f.Was[j].User != before.Owner })
+			}
 			f.Removed, f.Invites, f.Owner = &now, nil, ""
 			continue
 		}
@@ -428,6 +443,14 @@ func (a *Admin) changeSharedLocked(users []entry, fn func(s *sharedState) error)
 		case f.Removed == nil && before == nil:
 			if err = os.MkdirAll(a.env.spacesDir(), 0o700); err != nil {
 				return err
+			}
+			if item := old.archivedAs(f.ID); item != "" { // RestoreShared
+				var back func()
+				if back, err = a.moveBack(item, dir); err != nil {
+					return err
+				}
+				undo = append(undo, back)
+				continue
 			}
 			if err = os.Mkdir(dir, 0o755); err != nil {
 				return err

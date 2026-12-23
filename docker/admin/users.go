@@ -248,7 +248,7 @@ func passwordOrNew(password string) (string, error) {
 
 // AddUser creates the user's folder, if it is not there already, and their
 // sign-in. A folder that is already there is kept as it is: that is how an
-// archived vault is given back, and how a folder made by hand gets a user.
+// vault put back by hand gets its user again, and how one made by hand gets one.
 func (a *Admin) AddUser(name, password string) (pw string, keptFolder bool, err error) {
 	if err := validName(name); err != nil {
 		return "", false, err
@@ -257,42 +257,47 @@ func (a *Admin) AddUser(name, password string) (pw string, keptFolder bool, err 
 		return "", false, err
 	}
 	err = a.locked(func() error {
-		users, err := readUsers(a.env.usersFile())
-		if err != nil {
-			return err
-		}
-		if find(users, name) >= 0 {
-			return refuse("There is already a user called %s.", name)
-		}
-		hash, err := a.hash(name, pw)
-		if err != nil {
-			return err
-		}
-		// The folder first: a sign-in with no folder behind it would only get
-		// 403s until the folder appeared.
-		switch err := os.Mkdir(a.env.vaultOf(name), 0o755); {
-		case errors.Is(err, os.ErrExist):
-			keptFolder = true
-		case err != nil:
-			return err
-		}
-		// Apache's block for the user before their password: if the reload
-		// fails, nothing can sign in that Apache does not know about.
-		users = append(users, entry{name, hash})
-		if err := a.reload(names(users)); err != nil {
-			return err
-		}
-		if err := writeUsers(a.env.usersFile(), users); err != nil {
-			return err
-		}
-		s, err := readShared(a.env.sharedFile())
-		if err != nil {
-			return err
-		}
-		a.writeRecords(s, s)
-		return nil
+		keptFolder, err = a.addUserLocked(name, pw)
+		return err
 	})
 	return pw, keptFolder, err
+}
+
+func (a *Admin) addUserLocked(name, password string) (keptFolder bool, err error) {
+	users, err := readUsers(a.env.usersFile())
+	if err != nil {
+		return false, err
+	}
+	if find(users, name) >= 0 {
+		return false, refuse("There is already a user called %s.", name)
+	}
+	s, err := readShared(a.env.sharedFile())
+	if err != nil {
+		return false, err
+	}
+	hash, err := a.hash(name, password)
+	if err != nil {
+		return false, err
+	}
+	// The folder first: a sign-in with no folder behind it would only get
+	// 403s until the folder appeared.
+	switch err := os.Mkdir(a.env.vaultOf(name), 0o755); {
+	case errors.Is(err, os.ErrExist):
+		keptFolder = true
+	case err != nil:
+		return false, err
+	}
+	// Apache's block for the user before their password: if the reload
+	// fails, nothing can sign in that Apache does not know about.
+	users = append(users, entry{name, hash})
+	if err := a.reload(names(users)); err != nil {
+		return false, err
+	}
+	if err := writeUsers(a.env.usersFile(), users); err != nil {
+		return false, err
+	}
+	a.writeRecords(s, s)
+	return keptFolder, nil
 }
 
 // ResetPassword gives a user a new password. It takes effect on the next
@@ -322,7 +327,7 @@ func (a *Admin) ResetPassword(name, password string) (string, error) {
 }
 
 // RemoveUser archives the user's folder under .deleted/ and removes their
-// sign-in. Nothing is erased.
+// sign-in. Only DeleteArchived erases.
 //
 // The folder moves first. From that moment the user's URL answers 403, because
 // Apache refuses a user whose folder does not exist, and never 404: Slate reads

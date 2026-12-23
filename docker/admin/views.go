@@ -18,7 +18,7 @@ var sectionOf = map[string]string{
 	"users": "users", "user": "users", "new-user": "users", "password": "users", "folder": "users",
 	"reset": "users", "confirm": "users", "confirm-folder": "users", "removed": "users",
 	"shares": "shared", "share": "shared", "new-share": "shared", "confirm-shared": "shared", "removed-shared": "shared",
-	"archive": "archive",
+	"archive": "archive", "archive-restore": "archive", "archive-delete": "archive",
 
 	"account": "home", "account-device": "device",
 	"account-shared": "shared", "account-share": "shared", "account-new-share": "shared",

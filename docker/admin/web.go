@@ -129,6 +129,8 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			w.page(rw, http.StatusOK, "confirm-folder", map[string]any{"Name": name, "Folder": folder, "Token": tok})
 		case "/admin/shared/remove":
 			w.confirmShared(rw, r, tok)
+		case "/admin/archive/restore", "/admin/archive/delete":
+			w.archivePage(rw, r, strings.TrimPrefix(path, "/admin/archive/"), tok)
 		default:
 			http.NotFound(rw, r)
 		}
@@ -146,6 +148,10 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(path, "/admin/shared/") {
 		w.adminShared(rw, r, strings.TrimPrefix(path, "/admin/shared/"))
+		return
+	}
+	if strings.HasPrefix(path, "/admin/archive/") {
+		w.adminArchive(rw, r, strings.TrimPrefix(path, "/admin/archive/"))
 		return
 	}
 	name := strings.TrimSpace(r.PostFormValue("name"))

@@ -126,56 +126,61 @@ func (a *Admin) AddFolder(user, name string) (kept bool, err error) {
 		return false, err
 	}
 	err = a.locked(func() error {
-		users, err := readUsers(a.env.usersFile())
-		if err != nil {
-			return err
-		}
-		if find(users, user) < 0 {
-			return refuse("There is no user called %s.", user)
-		}
-		if fi, err := os.Stat(a.env.vaultOf(user)); err != nil || !fi.IsDir() {
-			return refuse("%s's vault folder is missing on the server, so nothing can be made in it.", user)
-		}
-		folders, err := readFolders(a.env.foldersFile())
-		if err != nil {
-			return err
-		}
-		i := findFolder(folders, user, name)
-		if i >= 0 && !folders[i].Removed {
-			return refuse("%s already has a vault folder called %s.", user, name)
-		}
-		shared, err := readShared(a.env.sharedFile())
-		if err != nil {
-			return err
-		}
-		for _, m := range shared.mappingsOf(user) {
-			if strings.EqualFold(m.Path, name) {
-				return refuse("%s is a shared folder in %s's vault, so it cannot be a vault folder.", name, user)
-			}
-		}
-		// The folder first, so its block answers as soon as Apache has it.
-		switch err := os.Mkdir(a.env.folderOf(user, name), 0o755); {
-		case errors.Is(err, os.ErrExist):
-			if fi, err := os.Stat(a.env.folderOf(user, name)); err != nil || !fi.IsDir() {
-				return refuse("There is a file called %s in %s's vault, so it cannot be a folder.", name, user)
-			}
-			kept = true
-		case err != nil:
-			return err
-		}
-		next := append([]folderEntry(nil), folders...)
-		if i >= 0 {
-			next[i].Removed = false
-		} else {
-			next = append(next, folderEntry{User: user, Name: name})
-		}
-		if err := a.changeFolders(users, folders, next); err != nil {
-			return err
-		}
-		a.writeRecords(shared, shared)
-		return nil
+		kept, err = a.addFolderLocked(user, name)
+		return err
 	})
 	return kept, err
+}
+
+func (a *Admin) addFolderLocked(user, name string) (kept bool, err error) {
+	users, err := readUsers(a.env.usersFile())
+	if err != nil {
+		return false, err
+	}
+	if find(users, user) < 0 {
+		return false, refuse("There is no user called %s.", user)
+	}
+	if fi, err := os.Stat(a.env.vaultOf(user)); err != nil || !fi.IsDir() {
+		return false, refuse("%s's vault folder is missing on the server, so nothing can be made in it.", user)
+	}
+	folders, err := readFolders(a.env.foldersFile())
+	if err != nil {
+		return false, err
+	}
+	i := findFolder(folders, user, name)
+	if i >= 0 && !folders[i].Removed {
+		return false, refuse("%s already has a vault folder called %s.", user, name)
+	}
+	shared, err := readShared(a.env.sharedFile())
+	if err != nil {
+		return false, err
+	}
+	for _, m := range shared.mappingsOf(user) {
+		if strings.EqualFold(m.Path, name) {
+			return false, refuse("%s is a shared folder in %s's vault, so it cannot be a vault folder.", name, user)
+		}
+	}
+	// The folder first, so its block answers as soon as Apache has it.
+	switch err := os.Mkdir(a.env.folderOf(user, name), 0o755); {
+	case errors.Is(err, os.ErrExist):
+		if fi, err := os.Stat(a.env.folderOf(user, name)); err != nil || !fi.IsDir() {
+			return false, refuse("There is a file called %s in %s's vault, so it cannot be a folder.", name, user)
+		}
+		kept = true
+	case err != nil:
+		return false, err
+	}
+	next := append([]folderEntry(nil), folders...)
+	if i >= 0 {
+		next[i].Removed = false
+	} else {
+		next = append(next, folderEntry{User: user, Name: name})
+	}
+	if err := a.changeFolders(users, folders, next); err != nil {
+		return false, err
+	}
+	a.writeRecords(shared, shared)
+	return kept, nil
 }
 
 // RemoveFolder archives a vault folder under .deleted/, as RemoveUser does a

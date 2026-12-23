@@ -64,6 +64,9 @@ const usage = `usage:
   slate-admin shared remove <id>
   slate-admin shared member-add <id> <user> [<path>]    default Shared/<name>
   slate-admin shared member-remove <id> <user>
+  slate-admin archive list                              what has been removed
+  slate-admin archive restore <item> [<user>…]          users: who a shared folder is for
+  slate-admin archive delete <item>                     erases it for good
   slate-admin version
   slate-admin start     the container's entrypoint
   slate-admin health    the container's healthcheck
@@ -82,7 +85,7 @@ func run(env Env, args []string, stdin io.Reader, stdout io.Writer) error {
 	case "version":
 		fmt.Fprintln(stdout, version)
 		return nil
-	case "user", "folder", "shared":
+	case "user", "folder", "shared", "archive":
 		if err := setApacheEnv(); err != nil {
 			return err
 		}
@@ -103,6 +106,9 @@ func run(env Env, args []string, stdin io.Reader, stdout io.Writer) error {
 		}
 		if args[0] == "shared" {
 			return sharedCommand(newAdmin(env, true), args[1:], stdout)
+		}
+		if args[0] == "archive" {
+			return archiveCommand(newAdmin(env, true), args[1:], stdout)
 		}
 		if args[0] == "folder" {
 			return folderCommand(newAdmin(env, true), args[1:], stdout)

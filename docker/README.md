@@ -52,15 +52,20 @@ sorting. **New user** at its top adds one, with a generated password or one you
 choose. Each user has a page with their storage, setup codes, vault folders and
 shared folders, where you can also reset their password (again generated, or
 typed) and remove them. Removing
-moves their vault to `/vault/.deleted/<name>-<date>/`; nothing is erased. To
-give a vault back, move its folder to `/vault/<name>` and add the user again.
+moves their vault to the archive.
+
+**Archive** holds every user, vault folder and shared folder that was removed,
+with its size. *Restore* puts one back as it was: a user gets a new password, and
+a shared folder goes to the members you tick. *Delete* erases one for good, once
+you type its name; only a backup brings it back after that. The archive is
+`/vault/.deleted/`, and nothing leaves it by itself.
 
 Each user's page shows their server URL with a copy button. It can also hold
 **vault folders**: named folders at the top of their vault, such as `Work` and
 `Personal`, each synced by its own Slate vault. In Slate, enter the user's URL
 as usual and the folder's name under "Vault folder on the server". A vault
 synced with that field empty sees every vault folder as a folder inside it.
-Removing a vault folder archives it to `/vault/.deleted/<user>.<folder>-<date>/`
+Removing a vault folder moves it to the archive
 and keeps its address refused until it is added again, so a device still
 syncing it stops with an error instead of reading it as empty.
 
@@ -128,6 +133,20 @@ docker exec slate /opt/slate/slate-admin shared member-remove family carol
 docker exec slate /opt/slate/slate-admin shared remove family
 ```
 
+```bash
+docker exec slate /opt/slate/slate-admin archive list
+```
+
+```bash
+docker exec slate /opt/slate/slate-admin archive restore space.family-20260102-030405 alice bob
+```
+
+```bash
+docker exec slate /opt/slate/slate-admin archive delete space.family-20260102-030405
+```
+
+The last one erases, and does not ask again.
+
 Add `--password-stdin` to `add` or `reset` to give a password rather than
 generate one. Every change takes effect at once, with no restart.
 
@@ -167,8 +186,8 @@ vault**.
 In Slate, *Leave shared folder…* in a shared folder's menu leaves it, and
 *Rename…* renames it in your vault only.
 
-When the last member leaves, or it is removed, its files move to
-`/vault/.deleted/space.<id>-<date>/`. Nothing is erased.
+When the last member leaves, or it is removed, its files move to the archive,
+where the admin can restore them or delete them for good.
 
 Tell your users:
 

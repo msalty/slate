@@ -326,15 +326,6 @@ label small { font-weight: 400; color: var(--text-faint); }
 }
 .actions-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 24px; }
 
-/* ---- the archive -------------------------------------------------------- */
-
-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
-th { font-size: 12px; font-weight: 600; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.06em; }
-tr:last-child td { border-bottom: 0; }
-td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-.table-card { padding: 4px 8px; overflow-x: auto; }
-
 footer.page { margin-top: 40px; font-size: 13px; color: var(--text-faint); text-align: center; }
 .spaced { margin-top: 16px; }
 
@@ -459,3 +450,8 @@ select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px
   .folder-list li { flex-wrap: nowrap; }
   .folder-list .tools { width: auto; padding-left: 0; flex-direction: column; align-items: flex-end; gap: 0; }
 }
+
+/* An archived item, with what can be done with it. */
+.row .tools { display: flex; gap: 6px; flex: none; }
+div.row:hover { background: none; }
+@media (max-width: 760px) { .row .tools { flex-direction: column; } .row .tools .btn { justify-content: center; } }

@@ -279,6 +279,27 @@ expect "the old one is refused at once" 401 "$(code "${A[@]}" "$U/account/")"
 A=(-u "alice:alice chose this one")
 expect "and the new one opens her vault" 207 "$(code "${A[@]}" -X PROPFIND -H 'Depth: 0' "$U/dav/alice/")"
 
+echo "The archive"
+archive() { # ACTION [field=value...]
+  local action=$1 args=(); shift
+  for f in "$@"; do args+=(--data-urlencode "$f"); done
+  code "${ADMIN[@]}" -H "Origin: $U" --data-urlencode "token=$TOKEN" "${args[@]}" "$U/admin/archive/$action"
+}
+admin shared add Attic alice bob >/dev/null
+code "${B[@]}" -X PUT --data-binary old "$U/dav/bob/Shared/Attic/o.md" >/dev/null
+expect "removing a shared folder archives it" 200 "$(adminpost remove id=attic confirm=Attic)"
+ITEM=$(inside ls /vault/.deleted | grep '^space.attic-')
+expect "and the archive lists it" 1 "$(body "${ADMIN[@]}" "$U/admin/archive" | grep -c "id=\"item-$ITEM\"")"
+expect "a restore gives it back" 303 "$(archive restore "item=$ITEM" member=bob member=alice)"
+expect "at once, with its files" old "$(body "${A[@]}" "$U/dav/alice/Shared/Attic/o.md")"
+adminpost remove id=attic confirm=Attic >/dev/null
+ITEM=$(inside ls /vault/.deleted | grep '^space.attic-')
+expect "deleting for good takes its name" 400 "$(archive delete "item=$ITEM" confirm=attic)"
+expect "and never a path" 400 "$(archive delete "item=../bob" confirm=../bob)"
+expect "with its name it goes" 303 "$(archive delete "item=$ITEM" confirm=Attic)"
+expect "and nothing of it is left" 0 "$(inside ls -A /vault/.deleted | grep -c 'attic\|erasing')"
+expect "its address stays refused" 403 "$(code "${B[@]}" -X PROPFIND -H 'Depth: 1' "$U/dav/bob/Shared/Attic/")"
+
 echo "Removing, restarting, logs"
 expect "a vault folder with a shared one in it" 0 "$(admin folder add alice Work >/dev/null && admin shared add Deep alice >/dev/null && admin shared member-add deep bob Work/Deep >/dev/null; echo $?)"
 docker exec "$C" sh -c 'rmdir /vault/bob/Work/Deep'
@@ -294,6 +315,8 @@ expect "removing alice leaves our-trips to bob" bob "$(admin shared list | awk '
 expect "and archives what only she was in" 1 "$(inside sh -c 'ls /vault/.deleted' | grep -c '^space.home-')"
 expect "the CLI removes one" 0 "$(admin shared remove our-trips >/dev/null; echo $?)"
 expect "and its files are archived" 1 "$(inside sh -c 'ls /vault/.deleted/space.our-trips-*' | grep -c t.md)"
+PW=$(admin archive restore "$(inside ls /vault/.deleted | grep '^alice-')" | sed 's/.*: //')
+expect "the CLI restores alice, with a new password" 207 "$(code -u "alice:$PW" -X PROPFIND -H 'Depth: 0' "$U/dav/alice/")"
 expect "made as PUID:PGID, though docker exec runs as root" "" "$(docker exec "$C" find /vault /config ! -uid 1000 | head -3)"
 # Without the two addresses above that are not under /dav/, and so not a note's.
 LOGS=$(docker logs "$C" 2>&1 | grep -v 'GET /.spaces/\|GET /vault/')

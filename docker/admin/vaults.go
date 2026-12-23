@@ -73,11 +73,6 @@ type FolderRow struct {
 	Stats Stats
 }
 
-type ArchivedRow struct {
-	Name  string // the folder's name under .deleted/
-	Stats Stats
-}
-
 type Overview struct {
 	Users       []UserRow // users with a sign-in, and folders without one
 	Archived    []ArchivedRow
@@ -157,26 +152,6 @@ func (a *Admin) Overview() (Overview, error) {
 		o.Archive.add(r.Stats)
 	}
 	return o, nil
-}
-
-// ArchiveList is what has been removed and is still there, under .deleted/.
-func (a *Admin) ArchiveList() ([]ArchivedRow, error) {
-	dirs, err := os.ReadDir(a.env.deletedDir())
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var out []ArchivedRow
-	for _, d := range dirs {
-		if !d.IsDir() {
-			continue
-		}
-		s, _ := vaultStats(filepath.Join(a.env.deletedDir(), d.Name()))
-		out = append(out, ArchivedRow{Name: d.Name(), Stats: s})
-	}
-	return out, nil
 }
 
 func (s *Stats) add(o Stats) {

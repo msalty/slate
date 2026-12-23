@@ -140,7 +140,7 @@
 {{define "account-leave"}}{{template "head" .}}<main class="narrow">
 <div class="card result">
 <h1><span class="badge warn">{{template "icon-alert"}}</span>Leave {{.F.Name}}?</h1>
-{{if eq (len .F.Members) 1}}<p>You are the last member, so its files are archived on the server. The admin can give them back.</p>
+{{if eq (len .F.Members) 1}}<p>You are the last member, so its files move to the server's archive. The admin can restore them, or delete them for good.</p>
 {{else}}<p>The other members keep it.{{if eq .F.Owner .Me}} The one who joined earliest becomes its owner.{{end}}</p>{{end}}
 <p class="muted">Its notes leave your vault on every one of your devices.</p>
 <form method="post" action="/account/leave">{{template "shared-hidden" (dict "Token" .Token "ID" .F.ID "User" "")}}<button class="btn solid-danger">Leave {{.F.Name}}</button></form>
@@ -152,7 +152,7 @@
 <div class="card result">
 <h1><span class="badge warn">{{template "icon-alert"}}</span>Remove {{.F.Name}} for everyone?</h1>
 <p>Its notes leave every member's vault, yours included. To go on your own and let the others keep it, leave it instead.</p>
-<p class="muted">The files are archived on the server, not erased. The admin can give them back.</p>
+<p class="muted">The files move to the server's archive. The admin can restore them, or delete them for good.</p>
 {{template "remove-shared-form" (dict "Action" "/account/remove" "Token" .Token "F" .F)}}
 </div>
 <div class="actions-row"><a class="btn" href="/account/share?id={{.F.ID}}">Cancel</a></div>

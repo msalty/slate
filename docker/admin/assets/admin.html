@@ -176,11 +176,50 @@
 
 {{define "archive"}}{{template "head" .}}<main>
 <h1>Archive</h1>
-<p class="lede">Removing a user, a vault folder or a shared folder moves it here, under <code>.deleted/</code> in the vault volume. Nothing is erased. To give one back, move its folder back into place on the server and add the user or the vault folder again. To free the space, delete the folder on the server.</p>
-{{with .Archived}}<div class="card table-card"><table>
-<thead><tr><th>Folder</th><th class="num">Files</th><th class="num">Size</th></tr></thead>
-<tbody>{{range .}}<tr><td class="mono">{{.Name}}</td><td class="num">{{.Stats.Files}}</td><td class="num">{{bytes .Stats.Bytes}}</td></tr>{{end}}</tbody>
-</table></div>{{else}}<div class="card empty">{{template "icon-trash"}}<p>The archive is empty.</p></div>{{end}}
+<p class="lede">What you remove is kept here until you delete it, and still takes up space. It is in <code>.deleted/</code> in the vault volume.</p>
+{{with .Archived}}<div class="card rows">
+{{range .}}<div class="row" id="item-{{.Name}}">{{template "archived-icon" .}}
+<span class="who"><span class="name">{{.Label}}</span>
+<span class="meta">{{template "archived-kind" .}}{{if not .Removed.IsZero}}<span class="dot">·</span><span title="{{utc .Removed}}">removed {{ago .Removed $.Now}}</span>{{end}}<span class="dot">·</span>{{bytes .Stats.Bytes}}, {{count .Stats.Files "file"}}</span></span>
+<span class="tools">{{if ne .Kind "other"}}<a class="btn small" href="/admin/archive/restore?item={{.Name}}">Restore…</a>{{end}}<a class="btn small danger" href="/admin/archive/delete?item={{.Name}}">Delete…</a></span></div>
+{{end}}</div>{{else}}<div class="card empty">{{template "icon-trash"}}<p>The archive is empty.</p></div>{{end}}
+{{template "foot"}}{{end}}
+
+{{define "archived-icon"}}{{if eq .Kind "user"}}{{template "avatar" .Label}}{{else}}<span class="avatar" aria-hidden="true">{{if eq .Kind "shared"}}{{template "icon-users"}}{{else}}{{template "icon-folder"}}{{end}}</span>{{end}}{{end}}
+
+{{define "archived-kind"}}{{if eq .Kind "user"}}User{{else if eq .Kind "folder"}}Vault folder of {{.User}}{{else if eq .Kind "shared"}}Shared folder{{else}}Not archived by Slate{{end}}{{end}}
+
+{{define "archive-restore"}}{{template "head" .}}{{$i := .Item}}<main class="narrow">
+<div class="card result">
+<h1>Restore {{$i.Label}}?</h1>
+<form method="post" action="/admin/archive/restore">
+<input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="item" value="{{$i.Name}}">
+{{if eq $i.Kind "user"}}<p>{{$i.User}}'s vault goes back as it was, {{count $i.Stats.Files "file"}} and {{bytes $i.Stats.Bytes}}, and they get a new password.</p>
+<p class="muted">Vault folders and shared folders are not set up again: add {{$i.User}}'s vault folders by name on their page, which keeps the notes in them, and add them to shared folders again.</p>
+{{else if eq $i.Kind "folder"}}<p>It goes back in {{$i.User}}'s vault as a vault folder, {{count $i.Stats.Files "file"}} and {{bytes $i.Stats.Bytes}}. A device that syncs it carries on.</p>
+{{else if eq $i.Kind "shared"}}<p>Its {{count $i.Stats.Files "file"}}, {{bytes $i.Stats.Bytes}}, come back into the vault of everyone you tick, at the next sync. Each gets it where they had it, if that place is free.</p>
+{{if .Ticks}}<fieldset class="ticks"><legend class="k">Members</legend>{{range .Ticks}}<label class="tick"><input type="checkbox" name="member" value="{{.User}}"{{if .On}} checked{{end}}>{{.User}}</label>{{end}}</fieldset>
+<p class="hint">The first one ticked owns it.</p>{{else}}<p class="muted">There are no users to share it with. Add one first.</p>{{end}}
+{{else}}<p>This was not archived by Slate, so it cannot be restored here.</p>{{end}}
+{{if ne $i.Kind "other"}}<div class="actions-row"><button class="btn primary">Restore {{$i.Label}}</button></div>{{end}}
+</form>
+</div>
+<div class="actions-row"><a class="btn" href="/admin/archive">Cancel</a></div>
+{{template "foot"}}{{end}}
+
+{{define "archive-delete"}}{{template "head" .}}{{$i := .Item}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge warn">{{template "icon-alert"}}</span>Delete {{$i.Label}} for good?</h1>
+<p>This erases {{if eq $i.Kind "user"}}{{$i.User}}'s archived vault{{else if eq $i.Kind "folder"}}the archived vault folder {{$i.Label}} of {{$i.User}}{{else if eq $i.Kind "shared"}}the files of the shared folder {{$i.Label}}{{else}}the folder {{$i.Label}}{{end}} from the server: {{count $i.Stats.Files "file"}}, {{bytes $i.Stats.Bytes}}.</p>
+<p><b>It cannot be undone.</b> <span class="muted">Only a backup of the server, or a device that still has the notes, could bring them back.</span></p>
+<form method="post" action="/admin/archive/delete" autocomplete="off">
+<input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="item" value="{{$i.Name}}">
+<div class="form-row spaced">
+<label>Type {{$i.Label}} to confirm<input name="confirm" required autocapitalize="none" spellcheck="false"></label>
+<button class="btn solid-danger">Delete for good</button>
+</div></form>
+</div>
+<div class="actions-row"><a class="btn" href="/admin/archive">Cancel</a></div>
 {{template "foot"}}{{end}}
 
 {{define "connect"}}
@@ -200,7 +239,7 @@
 {{define "password"}}{{template "head" .}}<main class="narrow">
 <div class="card result">
 <h1><span class="badge">{{template "icon-check"}}</span>{{if .New}}{{.Name}} can sign in{{else}}New password for {{.Name}}{{end}}</h1>
-{{if .Kept}}<p class="muted">A folder called {{.Name}} was already there. It is now {{.Name}}'s vault, as it was.</p>{{end}}
+{{if .Restored}}<p class="muted">Their vault is back as it was.</p>{{end}}{{if .Kept}}<p class="muted">A folder called {{.Name}} was already there. It is now {{.Name}}'s vault, as it was.</p>{{end}}
 {{if .Chosen}}<p class="muted">The password is the one you chose.</p>{{else}}
 <p class="muted">This password is shown once. Copy it now and give it to {{.Name}}.</p>
 <div class="secret-box"><span class="secret">{{.Password}}</span>{{template "copy" .Password}}</div>{{end}}
@@ -241,7 +280,7 @@
 <div class="card result">
 <h1><span class="badge warn">{{template "icon-alert"}}</span>Remove {{.Name}}?</h1>
 <p>{{.Name}} will no longer be able to sign in, and their devices will stop syncing. The notes on those devices stay where they are.</p>
-<p class="muted">Their vault is not erased: it moves to <code>.deleted/</code> in the vault volume, where it can be given back.</p>
+<p class="muted">Their vault moves to the archive, where you can restore it or delete it for good.</p>
 <form method="post" action="/admin/remove" autocomplete="off">
 <input type="hidden" name="token" value="{{.Token}}">
 <input type="hidden" name="name" value="{{.Name}}">
@@ -258,7 +297,7 @@
 <div class="card result">
 <h1><span class="badge warn">{{template "icon-alert"}}</span>Remove {{.Folder}}?</h1>
 <p>This removes the vault folder {{.Folder}} from {{.Name}}'s vault. Devices syncing it will stop with an error until they are pointed elsewhere. The notes on those devices stay where they are.</p>
-<p class="muted">Nothing is erased: the folder moves to <code>.deleted/</code> in the vault volume. Its address stays refused until you add a vault folder called {{.Folder}} again.</p>
+<p class="muted">The folder moves to the archive, where you can restore it or delete it for good. Its address stays refused until you add a vault folder called {{.Folder}} again.</p>
 <form method="post" action="/admin/folder/remove" autocomplete="off">
 <input type="hidden" name="token" value="{{.Token}}">
 <input type="hidden" name="name" value="{{.Name}}">
@@ -275,7 +314,7 @@
 {{define "removed"}}{{template "head" .}}<main class="narrow">
 <div class="card result">
 <h1><span class="badge">{{template "icon-check"}}</span>{{if .Folder}}{{.Folder}}{{else}}{{.Name}}{{end}} has been removed</h1>
-{{if .Archived}}<p class="muted">{{if .Folder}}Its files are{{else}}Their vault is{{end}} now in <code>.deleted/{{.Archived}}</code>.</p>{{end}}
+{{if .Archived}}<p class="muted">{{if .Folder}}Its files are{{else}}Their vault is{{end}} now in the archive, as <code>.deleted/{{.Archived}}</code>.</p>{{end}}
 </div>
 <div class="actions-row">{{if .Folder}}<a class="btn primary" href="/admin/user?name={{.Name}}">Back to {{.Name}}</a>{{else}}<a class="btn primary" href="/admin/users">Back to users</a>{{end}}<a class="btn" href="/admin/archive">See the archive</a></div>
 {{template "foot"}}{{end}}
@@ -284,7 +323,7 @@
 <div class="card result">
 <h1><span class="badge warn">{{template "icon-alert"}}</span>Remove {{.F.Name}} for everyone?</h1>
 <p>This takes the shared folder out of the vault of every member: {{range $i, $m := .F.Members}}{{if $i}}, {{end}}{{$m.User}}{{end}}. On their devices its notes move to Deleted.</p>
-<p class="muted">Nothing is erased here: the files move to <code>.deleted/</code> in the vault volume.</p>
+<p class="muted">The files move to the archive, where you can restore them or delete them for good.</p>
 {{template "remove-shared-form" (dict "Action" "/admin/shared/remove" "Token" .Token "F" .F)}}
 </div>
 <div class="actions-row"><a class="btn" href="/admin/share?id={{.F.ID}}">Cancel</a></div>
@@ -293,7 +332,7 @@
 {{define "removed-shared"}}{{template "head" .}}<main class="narrow">
 <div class="card result">
 <h1><span class="badge">{{template "icon-check"}}</span>{{.Name}} is no longer shared</h1>
-{{if .Archived}}<p class="muted">Its files are now in <code>.deleted/{{.Archived}}</code>.</p>{{end}}
+{{if .Archived}}<p class="muted">Its files are now in the archive, as <code>.deleted/{{.Archived}}</code>.</p>{{end}}
 </div>
 <div class="actions-row"><a class="btn primary" href="/admin/shared">Back to shared folders</a><a class="btn" href="/admin/archive">See the archive</a></div>
 {{template "foot"}}{{end}}
