@@ -8,31 +8,11 @@
  */
 
 import { computed, signal } from '@preact/signals'
-import { basicAuth } from '../adapters/webdav'
 import { readServerAi, resolveServerAi, type AiSettings, type ServerAi } from '../core/llm'
 import { settings, updateAi } from '../core/settings'
 import { sharing } from '../core/shared'
 import { currentAdapter } from '../core/sync'
-
-/**
- * The origin and sign-in of the server this vault syncs with, when Slate was
- * opened from that same server. The password goes nowhere else.
- */
-function ownServer(): { origin: string; auth: string; container: boolean } | undefined {
-  const { backend, webdav } = settings.value
-  if (backend !== 'webdav' || !webdav.url) return undefined
-  try {
-    const at = new URL(webdav.url, location.href)
-    if (at.origin !== location.origin) return undefined
-    return {
-      origin: at.origin,
-      auth: basicAuth(webdav.username, webdav.password),
-      container: /^\/dav\/[^/]+/.test(at.pathname),
-    }
-  } catch {
-    return undefined
-  }
-}
+import { ownServer } from './server'
 
 export const activeAi = computed<AiSettings>(() => resolveServerAi(settings.value.ai, ownServer()))
 

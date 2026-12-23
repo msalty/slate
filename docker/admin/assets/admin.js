@@ -134,3 +134,40 @@ for (const select of document.querySelectorAll('select[data-ai-provider]')) {
     if (!url.value || known.includes(url.value)) url.value = select.selectedOptions[0].dataset.url
   })
 }
+
+// An invitation's link has its place on the page after the #, which a form
+// would lose on the way through the sign-in page.
+for (const form of document.querySelectorAll('form[data-keep-hash]')) {
+  if (/^#[\w-]+$/.test(location.hash)) form.action += location.hash
+}
+
+// The welcome page says so when a device has synced, rather than leaving
+// somebody to wonder. It gives up after a while, and while nobody is looking.
+for (const card of document.querySelectorAll('[data-devices]')) {
+  const seen = new Map(card.dataset.devices.split(' ').filter(Boolean).map((d) => d.split(':')))
+  const until = Date.now() + 30 * 60 * 1000
+  const look = async () => {
+    if (Date.now() > until) return
+    if (!document.hidden) {
+      try {
+        const res = await fetch('/account/devices.json', { cache: 'no-store' })
+        if (res.status === 401) return
+        const { devices } = await res.json()
+        const fresh = devices.find((d) => !seen.has(d.id) || Number(seen.get(d.id)) < d.seen)
+        if (fresh) {
+          card.classList.add('done')
+          document.querySelector('[data-later]').textContent = 'Done'
+          const link = document.createElement('a')
+          link.href = '/account/device'
+          link.textContent = 'see your devices'
+          card.querySelector('[data-waiting]').replaceChildren(`${fresh.name} is syncing. You can add another below, or `, link, '.')
+          for (const d of devices) seen.set(d.id, String(d.seen))
+        }
+      } catch {
+        // Offline for a moment: the next look will tell.
+      }
+    }
+    setTimeout(look, 4000)
+  }
+  setTimeout(look, 2000)
+}

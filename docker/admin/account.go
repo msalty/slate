@@ -13,8 +13,8 @@ import (
 	"strings"
 )
 
-// byScript sends a request to the page Apache ran this program for. Apache
-// has checked the password for that address and no other, so the choice is made
+// byScript sends a request to the page Apache ran this program for. Where
+// Apache has checked a password it was for that address and no other, so the choice is made
 // on what Apache matched (SCRIPT_NAME and PATH_INFO), never on the address as
 // the client wrote it: a vault user may be called "admin", and
 // /admin/../account/ is not the admin page.
@@ -27,7 +27,11 @@ func byScript(w *web) http.Handler {
 		body := r.Body
 		defer io.Copy(io.Discard, io.LimitReader(body, drainLimit))
 		script, info := os.Getenv("SCRIPT_NAME"), os.Getenv("PATH_INFO")
+		asked := r.URL.RequestURI()
 		r.URL.Path = script + info
+		if w.sendToAddress(rw, r, asked) {
+			return
+		}
 		switch script {
 		case "/admin":
 			w.ServeHTTP(rw, r)
@@ -127,14 +131,36 @@ func (w *web) confirmed(r *http.Request, id string) error {
 /* ----------------------------------------------------------- a user's page */
 
 // serveAccount is /account/: what a user does for themselves, signed in with
-// the password of their own vault. Apache has checked it, and passes the name.
+// the password of their own vault, on the sign-in page (session.go) or, for
+// what Slate and WebDAV send here, by Apache.
 // Everything below acts as that user, and on nobody else's behalf.
 func (w *web) serveAccount(rw http.ResponseWriter, r *http.Request) {
 	w.account = true
 	rw.Header().Set("Cache-Control", "no-store")
 	body := r.Body
 	r.Body = http.MaxBytesReader(rw, body, maxBody)
+	switch r.URL.Path { // what needs no sign-in
+	case "/account/account.css":
+		asset(rw, "text/css; charset=utf-8", adminCSS)
+		return
+	case "/account/account.js":
+		asset(rw, "text/javascript; charset=utf-8", adminJS)
+		return
+	case "/account/server":
+		w.serverInfo(rw)
+		return
+	case "/account/sign-in":
+		w.serveSignIn(rw, r)
+		return
+	case "/account/sign-up":
+		w.serveSignUp(rw, r)
+		return
+	}
 	me := w.user(r)
+	if me == "" && !checkedByApache(r.URL.Path) {
+		w.askToSignIn(rw, r)
+		return
+	}
 	users, err := readUsers(w.env.usersFile())
 	if err != nil {
 		w.fail(rw, err)
@@ -173,10 +199,8 @@ func (w *web) serveAccount(rw http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
 		switch path {
-		case "/account/account.css":
-			asset(rw, "text/css; charset=utf-8", adminCSS)
-		case "/account/account.js":
-			asset(rw, "text/javascript; charset=utf-8", adminJS)
+		case "/account/devices.json":
+			w.devicesJSON(rw)
 		case "/account/photo":
 			w.servePhoto(rw, r)
 		case "/account/qr":
@@ -187,7 +211,7 @@ func (w *web) serveAccount(rw http.ResponseWriter, r *http.Request) {
 				return
 			}
 			w.accountPage(rw, r, path, users, tok)
-		case "/account/shared", "/account/shared/new", "/account/share", "/account/device", "/account/profile":
+		case "/account/shared", "/account/shared/new", "/account/share", "/account/device", "/account/profile", "/account/welcome":
 			w.accountPage(rw, r, path, users, tok)
 		case "/account/remove", "/account/leave":
 			f, err := w.mine(me, r.URL.Query().Get("id"), path == "/account/remove")
@@ -209,6 +233,10 @@ func (w *web) serveAccount(rw http.ResponseWriter, r *http.Request) {
 		}
 		if !sameOrigin(r) || !hmac.Equal([]byte(r.PostFormValue("token")), []byte(tok)) {
 			http.Error(rw, "This form did not come from this page. Reload the page and try again.", http.StatusForbidden)
+			return
+		}
+		if path == "/account/sign-out" {
+			w.serveSignOut(rw, r)
 			return
 		}
 		if path == "/account/photo" || path == "/account/photo/remove" {
@@ -300,7 +328,7 @@ func (w *web) accountPage(rw http.ResponseWriter, r *http.Request, path string, 
 		}
 		if m := f.member(me); m != nil {
 			// Measured only for the pages that show it.
-			if path == "/account/share" && f.ID != r.URL.Query().Get("id") || path == "/account/device" || path == "/account/profile" {
+			if path == "/account/share" && f.ID != r.URL.Query().Get("id") || path == "/account/device" || path == "/account/profile" || path == "/account/welcome" {
 				continue
 			}
 			row := w.admin.sharedRow(f, users)
@@ -328,6 +356,10 @@ func (w *web) accountPage(rw http.ResponseWriter, r *http.Request, path string, 
 		"Folders": folders, "Invites": invites, "Token": tok, "Listed": !w.hideUsers, "Vaults": vaults,
 		"Base": base, "URL": w.davURL(r, me), "Plain": strings.HasPrefix(base, "http:"),
 	}
+	if path == "/account/device" || path == "/account/welcome" || path == "/account" {
+		data["Devices"] = w.devicesFor(me)
+		data["On"] = platformOf(r.UserAgent())
+	}
 	if path == "/account/device" {
 		// The page works without it, so a file that cannot be read is only logged.
 		if ai, err := readAI(w.env.aiFile()); err != nil {
@@ -337,7 +369,8 @@ func (w *web) accountPage(rw http.ResponseWriter, r *http.Request, path string, 
 		}
 	}
 	page := map[string]string{"/account/shared": "account-shared", "/account/shared/new": "account-new-share",
-		"/account/share": "account-share", "/account/device": "account-device", "/account/profile": "account-profile"}[path]
+		"/account/share": "account-share", "/account/device": "account-device", "/account/profile": "account-profile",
+		"/account/welcome": "account-welcome"}[path]
 	switch page {
 	case "account-share":
 		if len(folders) == 0 {
@@ -408,6 +441,9 @@ func (w *web) accountForm(rw http.ResponseWriter, r *http.Request, me, action st
 	case "decline":
 		err = w.admin.CancelInvite(id, me)
 		where = "/account/"
+	case "device/forget":
+		err = w.admin.ForgetDevice(me, id)
+		where = "/account/device"
 	case "password":
 		if r.PostFormValue("password") == "" {
 			err = refuse("Type the new password.")
@@ -417,6 +453,12 @@ func (w *web) accountForm(rw http.ResponseWriter, r *http.Request, me, action st
 			// Said as it is: a browser left signed in is not enough to lock
 			// its owner out.
 		} else if _, err = w.admin.ResetPassword(me, r.PostFormValue("password")); err == nil {
+			// Every session went with the old password. This one goes on.
+			if u, ok, err := w.signInOf("account", me); err == nil && ok {
+				if err := w.startSession(rw, r, u); err != nil {
+					log.Printf("slate-admin: %v", err)
+				}
+			}
 			w.page(rw, http.StatusOK, "account-password", nil)
 			return
 		}
@@ -503,13 +545,17 @@ type actionRequest struct {
 	User  string   `json:"user"`  // for uninvite and member-remove
 	Users []string `json:"users"` // for create and invite
 	Avoid []string `json:"avoid"` // for create and accept: names under Shared/ not synced yet
+
+	Platform string `json:"platform"` // for device, with id and name
+	App      bool   `json:"app"`
+	Build    string `json:"build"`
 }
 
 // slateActions are the names under actionBase, and whether only the owner of
 // the folder may use them.
 var slateActions = map[string]bool{
 	"leave": false, "move": false, "people": false, "create": false, "accept": false, "decline": false,
-	"ai":     false,
+	"ai": false, "device": false,
 	"invite": true, "uninvite": true, "member-remove": true,
 }
 
@@ -557,6 +603,8 @@ func (w *web) accountAPI(rw http.ResponseWriter, r *http.Request, me, path strin
 	case action == "ai":
 		// Which AI this server offers them; null for none. See ai.go.
 		done["ai"], err = w.aiOffer(me)
+	case action == "device":
+		err = w.admin.CheckIn(me, q.ID, device{Name: q.Name, Platform: q.Platform, App: q.App, Build: q.Build})
 	case action == "people":
 		// Who could be invited, unless the names are kept to the admin.
 		done["listed"] = !w.hideUsers

@@ -46,8 +46,8 @@ func (e Env) spacesDir() string   { return filepath.Join(e.VaultDir, ".spaces") 
 func (e Env) spaceOf(id string) string {
 	return filepath.Join(e.spacesDir(), id)
 }
-func (e Env) usersConf() string  { return filepath.Join(e.RunDir, "users.conf") }
-func (e Env) adminConf() string  { return filepath.Join(e.RunDir, "admin.conf") }
-func (e Env) adminFile() string  { return filepath.Join(e.RunDir, "admin.htpasswd") }
-func (e Env) secretFile() string { return filepath.Join(e.RunDir, "secret") }
-func (e Env) pidFile() string    { return filepath.Join(e.RunDir, "httpd.pid") }
+func (e Env) usersConf() string   { return filepath.Join(e.RunDir, "users.conf") }
+func (e Env) addressConf() string { return filepath.Join(e.RunDir, "address.conf") }
+func (e Env) adminFile() string   { return filepath.Join(e.RunDir, "admin.htpasswd") }
+func (e Env) secretFile() string  { return filepath.Join(e.RunDir, "secret") }
+func (e Env) pidFile() string     { return filepath.Join(e.RunDir, "httpd.pid") }

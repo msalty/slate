@@ -468,3 +468,47 @@ div.row:hover { background: none; }
 .options small { display: block; margin-top: 1px; font-size: 13px; font-weight: 400; color: var(--text-muted); }
 .test-result { margin-bottom: 16px; }
 .test-result h2 { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+
+/* ---- signing in ----------------------------------------------------------- */
+
+body.auth { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; background: var(--sidebar-bg); }
+.auth main { max-width: 420px; padding: 32px 16px max(32px, env(safe-area-inset-bottom)); }
+.auth-brand { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 22px; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
+.auth-brand svg { width: 48px; height: 48px; border-radius: 11px; box-shadow: 0 0 0 1px var(--border-strong); }
+.auth-card { padding: 28px; }
+.auth-card h1 { font-size: 22px; margin-bottom: 4px; }
+.auth-card .lede { margin-bottom: 20px; }
+.btn.wide { width: 100%; padding: 10px 14px; font-size: 15px; margin-top: 4px; }
+.auth-other { margin: 20px 0 0; font-size: 14px; color: var(--text-muted); text-align: center; }
+.auth-foot { margin: 20px 0 0; font-size: 13px; color: var(--text-muted); text-align: center; }
+.auth-message { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 16px; padding: 10px 12px; border-radius: var(--radius); background: var(--danger-soft); font-size: 14px; }
+.auth-message svg { flex: none; width: 18px; height: 18px; margin-top: 1px; color: var(--danger); }
+/* 16px, or iOS zooms in on a field that is tapped. */
+@media (max-width: 760px) { .auth input { font-size: 16px; } }
+
+.side-foot form { margin: 0; }
+.sign-out { width: 100%; border: 0; background: none; color: var(--text-muted); font-family: inherit; text-align: left; cursor: pointer; }
+
+/* ---- the first device ------------------------------------------------------ */
+
+.start { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; border-color: var(--accent-ring); background: var(--accent-soft); }
+.start .hint { color: var(--text-muted); }
+.waiting { display: flex; align-items: center; gap: 12px; padding: 14px 18px; margin-bottom: 16px; }
+.waiting p { margin: 0; }
+.pulse { width: 10px; height: 10px; flex: none; border-radius: 50%; background: var(--accent); animation: pulse 1.8s ease-in-out infinite; }
+.waiting.done { border-color: var(--ok); background: var(--ok-soft); }
+.waiting.done .pulse { background: var(--ok); animation: none; }
+@keyframes pulse { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+.platform { padding: 0; }
+.platform + .platform { margin-top: 10px; }
+.platform summary { display: flex; align-items: center; gap: 12px; padding: 16px 20px; font-weight: 600; cursor: pointer; list-style: none; }
+.platform summary::-webkit-details-marker { display: none; }
+.platform summary span { flex: 1; }
+.platform summary svg { width: 20px; height: 20px; flex: none; color: var(--accent); }
+.platform summary svg:last-child { width: 15px; height: 15px; color: var(--text-faint); transition: transform var(--dur); }
+.platform[open] summary svg:last-child { transform: rotate(90deg); }
+.platform-body { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; padding: 0 20px 20px; }
+.platform-body .steps { flex: 1; min-width: 0; margin: 0; }
+.platform-body .steps li { margin: 8px 0; }
+@media (max-width: 620px) { .platform-body { flex-direction: column; align-items: stretch; } }

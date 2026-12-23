@@ -226,22 +226,6 @@ func (u userConf) inOrAtFolder(path string) bool {
 	return false
 }
 
-// renderAdminConf protects /admin/ with the admin password, or, when none is
-// set, lets requests through to slate-admin, which answers 503 and says why.
-func renderAdminConf(env Env, enabled bool) []byte {
-	if !enabled {
-		return []byte("<Location \"/admin\">\n    Require all granted\n</Location>\n")
-	}
-	return []byte(fmt.Sprintf(`<Location "/admin">
-    AuthType Basic
-    AuthName "Slate admin"
-    AuthBasicProvider file
-    AuthUserFile "%s"
-    Require user admin
-</Location>
-`, env.adminFile()))
-}
-
 // applyUsers writes the per-user config and, when Apache is running, has it
 // reload gracefully: requests in flight finish, new ones get the new config.
 // The new config is tested first, and the old one put back if the test fails,

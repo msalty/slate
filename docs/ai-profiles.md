@@ -6,7 +6,7 @@ AI is set up on each device in Settings → AI, as it always was.
 
 Setting up a phone:
 
-1. Scan the sync code, type the password and press **Connect and test**.
+1. Scan the sync code, type the password and press **Sign in**.
 2. Slate says *This server offers AI* and names it. Press **Use it**.
 
 There is no second code to scan. A key in a code would leak through screenshots
@@ -49,7 +49,7 @@ container itself, so the page refuses that.
 
 ## What a user sees
 
-- **The offer**, after *Connect and test* and in Settings → AI, says where what they
+- **The offer**, after signing in and in Settings → AI, says where what they
   send will go. Nothing is used until they press **Use it**, and AI they set up
   themselves is never replaced without it.
 - **This server** is then the provider in Settings → AI. It follows what the admin

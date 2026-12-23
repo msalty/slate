@@ -8,6 +8,7 @@
 # Needs docker, curl, openssl and python3. Uses ports 18396-18398 and a
 # temporary folder, and removes its container when it ends.
 set -uo pipefail
+. "$(dirname "$0")/signin.sh"
 
 IMAGE=${1:-slate:test}
 C=slate-it-ai
@@ -76,9 +77,9 @@ start() { # start [docker args]
   docker run -d --name "$C" -p 127.0.0.1:18396:8080 --add-host ai.test:host-gateway -e ADMIN_PASSWORD=admin-password-for-tests \
     -v "$WORK/vault:/vault" -v "$WORK/config:/config" "$@" "$IMAGE" >/dev/null || exit 1
   for _ in $(seq 50); do [ "$(code "$U/")" = 200 ] && break; sleep 0.2; done
+  ADMIN=(-b "$(session "$U" admin admin admin-password-for-tests)")
   TOKEN=$(body "${ADMIN[@]}" "$U/admin/ai/new" | grep -o 'name="token" value="[0-9a-f]*"' | head -1 | grep -o '[0-9a-f]\{64\}')
 }
-ADMIN=(-u admin:admin-password-for-tests)
 A=(-u alice:alice-password-for-tests)
 B=(-u bob:bob-password-for-tests)
 start

@@ -174,6 +174,9 @@ func userCommand(a *Admin, args []string, stdin io.Reader, stdout io.Writer) err
 
 	switch cmd {
 	case "add":
+		if err := notReserved(name); err != nil {
+			return err
+		}
 		pw, kept, err := a.AddUser(name, password)
 		if err != nil {
 			return err
