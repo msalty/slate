@@ -5,11 +5,11 @@
  * Nothing is renamed here: the name goes to a dialog, where it can be edited.
  */
 
+import { activeAi } from './serverai'
 import { askAboutImage, streamText } from '../adapters/llm'
 import { toWireImage } from '../core/images'
 import { isConfigured, LlmError } from '../core/llm'
 import { pdfAsset, pdfLibrary } from '../core/pdfjs'
-import { settings } from '../core/settings'
 import {
   cleanName,
   imageNamePrompt,
@@ -31,7 +31,7 @@ export interface NameSuggestion {
 /** Whether to offer it: a kind of file that can be read, and a model that can. */
 export function canSuggestName(path: string): boolean {
   const from = nameSource(path)
-  return !!from && isConfigured(settings.value.ai, from === 'image' ? 'vision' : 'text')
+  return !!from && isConfigured(activeAi.value, from === 'image' ? 'vision' : 'text')
 }
 
 /** A PDF with fewer characters than this on its first pages is a scan. */
@@ -56,7 +56,7 @@ export async function suggestName(path: string, signal?: AbortSignal): Promise<N
 
 async function fromImage(path: string, blob: Blob, what: string): Promise<NameSuggestion> {
   const image = await toWireImage(blob)
-  const raw = await askAboutImage(settings.value.ai, image, imageNamePrompt(path))
+  const raw = await askAboutImage(activeAi.value, image, imageNamePrompt(path))
   return {
     name: cleanName(raw, path),
     sent: `${what}, ${image.width}×${image.height}, ${formatBytes(image.bytes)}, and the file’s name`,
@@ -66,7 +66,7 @@ async function fromImage(path: string, blob: Blob, what: string): Promise<NameSu
 async function fromText(path: string, whole: string, signal?: AbortSignal): Promise<NameSuggestion> {
   const text = nameExcerpt(whole)
   if (!text) throw new LlmError('This file is empty, so there is nothing to name it after.')
-  const raw = await streamText(settings.value.ai, textNameSystem(), textNameUser(path, text), { signal })
+  const raw = await streamText(activeAi.value, textNameSystem(), textNameUser(path, text), { signal })
   return {
     name: cleanName(raw, path),
     sent: `the first ${text.length.toLocaleString()} characters of its text, and the file’s name`,
@@ -89,7 +89,7 @@ async function readPdf(blob: Blob): Promise<{ text: string; page?: Blob }> {
     }
     if (text.replace(/\s/g, '').length >= SCAN_BELOW) return { text }
 
-    if (!isConfigured(settings.value.ai, 'vision'))
+    if (!isConfigured(activeAi.value, 'vision'))
       throw new LlmError(
         'This PDF has no text in it, so it is probably a scan. Reading one takes a vision model: set one in Settings → AI.',
       )

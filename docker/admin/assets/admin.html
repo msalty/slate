@@ -115,6 +115,14 @@
 {{if .Shares}}<div class="card rows">{{range .Shares}}<a class="row" href="/admin/share?id={{.ID}}"><span class="avatar" aria-hidden="true">{{template "icon-users"}}</span><span class="who"><span class="name">{{.Name}}{{if eq .Owner $u.Name}}<span class="tag">Owner</span>{{end}}</span><span class="meta">at {{.Path}}</span></span><span class="row-end">{{bytes .Stats.Bytes}}</span>{{template "icon-chevron"}}</a>{{end}}</div>
 {{else}}<div class="card"><p class="hint first">{{$u.Name}} is in none.</p></div>{{end}}
 
+{{if $u.SignIn}}<div class="section-title" id="ai">AI</div>
+<div class="card">{{if .AI.Profiles}}<form method="post" action="/admin/ai/give" class="add-folder first">
+<input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="name" value="{{$u.Name}}">
+<select name="ai" aria-label="AI profile for {{$u.Name}}"><option value="">Default ({{or .AI.Fallback "none is set"}})</option>{{range .AI.Profiles}}<option value="{{.ID}}"{{if eq .ID $.AI.Has}} selected{{end}}>{{.Name}}</option>{{end}}<option value="none"{{if eq .AI.Has "none"}} selected{{end}}>None</option></select>
+<button class="btn">Save</button>
+</form><p class="hint">Slate offers it on {{$u.Name}}'s devices, and nothing is used until they accept.</p>
+{{else}}<p class="hint first">There are no AI profiles yet. <a href="/admin/ai/new">Add one</a> to offer AI to the people who sync here.</p>{{end}}</div>{{end}}
+
 <div class="section-title">Details</div>
 <form method="post" action="/admin/profile" class="card stack" autocomplete="off">
 <input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="name" value="{{$u.Name}}">
@@ -345,4 +353,58 @@
 {{if .Archived}}<p class="muted">Its files are now in the archive, as <code>.deleted/{{.Archived}}</code>.</p>{{end}}
 </div>
 <div class="actions-row"><a class="btn primary" href="/admin/shared">Back to shared folders</a><a class="btn" href="/admin/archive">See the archive</a></div>
+{{template "foot"}}{{end}}
+
+{{define "ai"}}{{template "head" .}}<main>
+<div class="page-head"><h1>AI</h1><a class="btn primary" href="/admin/ai/new">{{template "icon-plus"}}New profile</a></div>
+{{if .AI}}<p class="lede">What Slate offers the people who sync here. Everyone gets the default, unless their own page says otherwise, and nothing is used until they accept it.</p>
+<div class="card rows">{{range .AI}}<a class="row" href="/admin/ai/profile?id={{.ID}}"><span class="avatar" aria-hidden="true">{{template "icon-spark"}}</span>
+<span class="who"><span class="name">{{.Name}}{{if .Default}}<span class="tag">Default</span>{{end}}</span><span class="meta">{{.Label}}<span class="dot">·</span>{{if eq .Mode "relay"}}through this server{{else}}directly{{end}}<span class="dot">·</span>{{.Models}}</span></span>
+<span class="row-end">{{count (len .Users) "user"}}</span>{{template "icon-chevron"}}</a>
+{{end}}</div>
+{{else}}<div class="card empty">{{template "icon-spark"}}<p>No profiles yet. Set AI up here once, and everyone you choose can use it without typing anything in.</p></div>{{end}}
+{{template "foot"}}{{end}}
+
+{{define "ai-profile"}}{{template "head" .}}{{$p := .P}}<main class="narrow">
+<a class="back" href="/admin/ai">{{template "icon-chevron"}}AI</a>
+<h1>{{if $p.ID}}{{$p.Name}}{{else}}New AI profile{{end}}</h1>
+{{with .Test}}<div class="card{{if not .OK}} issues{{end}} test-result" role="status"><h2>{{if .OK}}<span class="badge">{{template "icon-check"}}</span>It works{{else}}{{template "icon-alert"}}The test failed{{end}}</h2><p>{{.Message}}</p></div>{{end}}
+<form method="post" action="/admin/ai/save" class="card stack" autocomplete="off">
+<input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="id" value="{{$p.ID}}">
+<label><span>Name</span><input name="profile" required maxlength="64" value="{{$p.Name}}" placeholder="Home Ollama" spellcheck="false"{{if not $p.ID}} autofocus{{end}}></label>
+<p class="hint">The people you give it to see this name.</p>
+<fieldset class="ticks options"><legend class="k">How devices connect</legend>
+<label class="tick"><input type="radio" name="mode" value="relay"{{if eq $p.Mode "relay"}} checked{{end}}><span>Through this server<small>The key stays here. What people send passes through this server, and AI works while it is reachable.</small></span></label>
+<label class="tick"><input type="radio" name="mode" value="direct"{{if eq $p.Mode "direct"}} checked{{end}}><span>Directly<small>Each device is given these settings, so anyone you give the profile to can read its key. To take it back, change the key at the provider. Without a key here, people enter their own.</small></span></label></fieldset>
+<label><span>Provider</span><select name="provider" data-ai-provider>{{range .Providers}}<option value="{{.ID}}" data-url="{{.URL}}"{{if eq .ID $p.Provider}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+<label><span>Address</span><input name="url" type="url" value="{{$p.URL}}" placeholder="http://192.168.1.20:11434/v1" spellcheck="false"></label>
+<p class="hint">Can be left empty for OpenAI and Gemini. Through this server, it is the address as seen from here. Directly, it is as seen from each device: it has to be HTTPS, unless the AI server runs on the device itself, and has to allow Slate's address (CORS).</p>
+<label><span>API key <small>· {{if $p.HasKey}}one is saved{{else}}if it needs one{{end}}</small></span><input name="key" type="password" maxlength="1024" autocomplete="new-password" placeholder="{{if $p.HasKey}}Leave empty to keep it{{end}}"></label>
+{{if $p.HasKey}}<label class="tick"><input type="checkbox" name="dropkey" value="1">Remove the key</label>{{end}}
+<p class="hint">It is not shown again. It is kept as plain text in <code>/config</code>, so it is in your backups: use a key made for this, with a spending limit at the provider.</p>
+<div class="form-row"><label><span>Text model</span><input name="text" maxlength="200" value="{{$p.Text}}" placeholder="llama3.1" autocapitalize="none" spellcheck="false"></label>
+<label><span>Vision model <small>· reads pictures</small></span><input name="vision" maxlength="200" value="{{$p.Vision}}" placeholder="llama3.2-vision" autocapitalize="none" spellcheck="false"></label></div>
+<p class="hint">One is enough. With no vision model, nothing that reads pictures is offered.</p>
+<label><span>Context budget <small>· tokens the model can read at once</small></span><input name="context" type="number" required min="1000" max="10000000" value="{{$p.Context}}"></label>
+<label class="tick"><input type="checkbox" name="default" value="1"{{if $p.Default}} checked{{end}}>Default: offer it to everyone who has nothing else chosen</label>
+<div class="actions-row"><button class="btn primary">Save</button>{{if not $p.ID}}<a class="btn" href="/admin/ai">Cancel</a>{{end}}</div>
+</form>
+{{if $p.ID}}
+<div class="section-title">Who has it</div>
+<div class="card">{{if $p.Users}}<ul class="folder-list">{{range $p.Users}}<li>{{template "avatar" (dict "Name" . "Photos" $.Photos)}}<span class="finfo"><a class="fname" href="/admin/user?name={{.}}#ai">{{.}}</a>{{template "real-name" (dict "Name" . "Profiles" $.Profiles)}}</span></li>{{end}}</ul>{{else}}<p class="hint first">Nobody. Make it the default, or choose it on a user's page.</p>{{end}}</div>
+<div class="section-title">Manage</div>
+<div class="card manage">
+<div><p><b>Test</b><span class="hint">Asks the provider for its models, from this server, with what is saved.{{if eq $p.Mode "direct"}} A device still has to reach it by itself.{{end}}</span></p><form method="post" action="/admin/ai/test"><input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="id" value="{{$p.ID}}"><button class="btn">Test</button></form></div>
+<div><p><b>Remove {{$p.Name}}</b><span class="hint">Its key is deleted here.</span></p><a class="btn danger" href="/admin/ai/remove?id={{$p.ID}}">Remove…</a></div>
+</div>{{end}}
+{{template "foot"}}{{end}}
+
+{{define "ai-remove"}}{{template "head" .}}<main class="narrow">
+<div class="card result">
+<h1><span class="badge warn">{{template "icon-alert"}}</span>Remove {{.P.Name}}?</h1>
+<p>{{if .P.Users}}{{count (len .P.Users) "user"}} will have no AI from this server until you choose another profile for them{{if .P.Default}} or set a new default{{end}}.{{else}}Nobody has it.{{end}}</p>
+{{if eq .P.Mode "direct"}}{{if .P.HasKey}}<p><b>Devices that already use it have its key.</b> Slate forgets it when it next asks this server, but only changing the key at the provider makes sure.</p>{{end}}{{end}}
+<form method="post" action="/admin/ai/remove"><input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="id" value="{{.P.ID}}">
+<div class="actions-row"><button class="btn solid-danger">Remove {{.P.Name}}</button><a class="btn" href="/admin/ai/profile?id={{.P.ID}}">Cancel</a></div></form>
+</div>
 {{template "foot"}}{{end}}

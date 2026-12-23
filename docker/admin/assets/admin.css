@@ -460,3 +460,11 @@ select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px
 .row .tools { display: flex; gap: 6px; flex: none; }
 div.row:hover { background: none; }
 @media (max-width: 760px) { .row .tools { flex-direction: column; } .row .tools .btn { justify-content: center; } }
+
+/* An AI profile: two ways to connect, each with what it means. */
+.stack .options { flex-direction: column; gap: 10px; }
+.options .tick { align-items: flex-start; }
+.options .tick input { flex: none; margin-top: 4px; }
+.options small { display: block; margin-top: 1px; font-size: 13px; font-weight: 400; color: var(--text-muted); }
+.test-result { margin-bottom: 16px; }
+.test-result h2 { display: flex; align-items: center; gap: 8px; font-size: 15px; }

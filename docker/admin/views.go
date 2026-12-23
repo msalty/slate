@@ -20,6 +20,8 @@ var sectionOf = map[string]string{
 	"shares": "shared", "share": "shared", "new-share": "shared", "confirm-shared": "shared", "removed-shared": "shared",
 	"archive": "archive", "archive-restore": "archive", "archive-delete": "archive",
 
+	"ai": "ai", "ai-profile": "ai", "ai-remove": "ai",
+
 	"account": "home", "account-device": "device",
 	"account-shared": "shared", "account-share": "shared", "account-new-share": "shared",
 	"account-leave": "shared", "account-remove": "shared",
@@ -27,7 +29,7 @@ var sectionOf = map[string]string{
 }
 
 var sectionTitle = map[string]string{
-	"users": "Users", "shared": "Shared folders", "archive": "Archive", "server": "Server",
+	"users": "Users", "shared": "Shared folders", "archive": "Archive", "ai": "AI", "server": "Server",
 	"device": "Set up a device", "profile": "Profile & password",
 }
 
@@ -194,7 +196,7 @@ func top(users []UserRow, n int, before func(a, b Stats) bool) []UserRow {
 func (w *web) adminPage(rw http.ResponseWriter, r *http.Request, path, tok string) bool {
 	switch path {
 	case "/admin", "/admin/users", "/admin/users/new", "/admin/user", "/admin/shared", "/admin/shared/new", "/admin/share",
-		"/admin/archive", "/admin/server":
+		"/admin/archive", "/admin/server", "/admin/ai", "/admin/ai/new", "/admin/ai/profile", "/admin/ai/remove":
 	default:
 		return false
 	}
@@ -227,7 +229,12 @@ func (w *web) adminData(r *http.Request, path string, data map[string]any) (page
 	case "/admin/user":
 		u, shares, err := w.admin.UserDetail(r.URL.Query().Get("name"))
 		data["U"], data["Shares"] = u, shares
+		if err == nil {
+			data["AI"], err = w.aiChoiceOf(u.Name)
+		}
 		return "user", err
+	case "/admin/ai", "/admin/ai/new", "/admin/ai/profile", "/admin/ai/remove":
+		return w.aiData(path, r.URL.Query().Get("id"), data)
 	case "/admin/shared/new":
 		users, err := readUsers(w.env.usersFile())
 		all := names(users)

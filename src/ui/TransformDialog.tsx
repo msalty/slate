@@ -12,13 +12,13 @@
  * one people close and never open again.
  */
 
+import { activeAi } from '../app/serverai'
 import { hasInlineSecrets } from '../core/sealed'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { signal } from '@preact/signals'
 import { streamText } from '../adapters/llm'
 import { diffLines, type DiffLine } from '../core/merge'
 import { isConfigured } from '../core/llm'
-import { settings } from '../core/settings'
 import {
   cleanTransformed,
   stillMatches,
@@ -94,7 +94,7 @@ export function openTransform(): boolean {
 
 /** Is the command worth offering at all? */
 export function canTransform(): boolean {
-  return isConfigured(settings.value.ai)
+  return isConfigured(activeAi.value)
 }
 
 export function TransformDialog() {
@@ -152,7 +152,7 @@ export function TransformDialog() {
     abort.current = controller
     try {
       let acc = ''
-      await streamText(settings.value.ai, transformSystem(task), transformUser(t.text), {
+      await streamText(activeAi.value, transformSystem(task), transformUser(t.text), {
         signal: controller.signal,
         onChunk: (c) => {
           acc += c

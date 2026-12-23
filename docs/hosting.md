@@ -86,7 +86,8 @@ docker/
   admin/             Go source of slate-admin: the container's entrypoint,
                      the admin page, a CLI and the healthcheck
   test/integration.sh  starts real containers and runs the checks below,
-                     with test/shared.sh for shared folders
+                     with test/shared.sh for shared folders and test/ai.sh
+                     for the AI relay
   compose.yaml       example
   README.md          running it
 .github/workflows/docker.yml   tests on pull requests, publishes on release tags
@@ -219,6 +220,7 @@ password file, create correctly owned folders and reload Apache without root.
   | `/admin/` | Dashboard: what needs attention, totals, free space, the largest and the last changed vaults |
   | `/admin/users`, `/admin/users/new`, `/admin/user?name=` | The user list, a new user, and one user |
   | `/admin/shared`, `/admin/shared/new`, `/admin/share?id=` | The same for shared folders |
+  | `/admin/ai`, `/admin/ai/new`, `/admin/ai/profile?id=` | AI set up once for the people who sync here: [ai-profiles.md](ai-profiles.md) |
   | `/admin/archive` | What has been removed and is still on the server |
   | `/admin/server` | Version, disk and address |
 
@@ -336,7 +338,7 @@ unchanged. Slate itself never moves or copies.
   `.deleted/`. The bridge, when it runs,
   mounts the same volume and writes into one user's folder.
 - `/config`: `users.htpasswd`, `vault-folders` and `shared-folders.json` (who is
-  in which shared folder, and where), `photos/` and `profiles.json`. Back it up with the vaults; without it, every
+  in which shared folder, and where), `photos/`, `profiles.json` and `ai-profiles.json`. Back it up with the vaults; without it, every
   user needs a new password.
 
 **Environment.**
@@ -603,9 +605,6 @@ path of their own, and Slate looks there first (`candidatesFor` in
   `PUID`. Treat what others put in a shared folder as input you did not write.
 
 #### Next steps
-
-AI set up once for everyone on the server is designed, not built: see
-[ai-profiles.md](ai-profiles.md).
 
 - **Read-only members.** Easy to refuse on the server, but Slate would send
   each refused edit again on every sync, forever. It has to learn that a folder

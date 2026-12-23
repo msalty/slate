@@ -4,12 +4,12 @@
  * the seam that has to know about all of them, so it stays small.
  */
 
+import { activeAi } from './serverai'
 import { askAboutImage } from '../adapters/llm'
 import { toWireImage } from '../core/images'
 import { LlmError } from '../core/llm'
 import { cleanTranscript, foundNothing, insertTranscript, TRANSCRIBE_PROMPT } from '../core/ocr'
 import { isWriteProtected, parseFrontmatter } from '../core/markdown'
-import { settings } from '../core/settings'
 import { editNote, getRaw, resolveEmbed } from '../core/vault'
 
 export interface Transcript {
@@ -33,7 +33,7 @@ export async function transcribeAttachment(path: string): Promise<Transcript> {
     throw new LlmError('That image has not been downloaded to this device yet. Sync, then try again.')
 
   const image = await toWireImage(file.blob)
-  const raw = await askAboutImage(settings.value.ai, image, TRANSCRIBE_PROMPT)
+  const raw = await askAboutImage(activeAi.value, image, TRANSCRIBE_PROMPT)
   const text = cleanTranscript(raw)
   return {
     text: foundNothing(text) ? '' : text,

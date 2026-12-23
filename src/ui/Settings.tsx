@@ -10,9 +10,12 @@ import {
   PRESETS,
   type Capability,
   type LlmProvider,
+  type OwnProvider,
 } from '../core/llm'
 import { listModels } from '../adapters/llm'
 import { buildAdapter, connectBackend } from '../app/backend'
+import { activeAi, askServerAi, serverOffer, useServerAi } from '../app/serverai'
+import { AiOffer, whereItGoes } from './AiOffer'
 import { currentAdapter, status, sync } from '../core/sync'
 import { requestPersistence, storageEstimate } from '../core/db'
 import { listAll } from '../core/vault'
@@ -166,12 +169,24 @@ export function Settings() {
   const [models, setModels] = useState<string[]>([])
   const [usage, setUsage] = useState<{ usage: number; quota: number }>()
   const s = settings.value
-  const preset = presetFor(s.ai.provider)
-  const pre = preflight(s.ai, location.origin)
+  /** Just connected, so what the server offers is worth a word. */
+  const [offerHere, setOfferHere] = useState(false)
+  // What the AI features will use; its fields are typed in here unless the server's.
+  const ai = activeAi.value
+  const fromServer = s.ai.provider === 'server'
+  const preset = presetFor(ai.provider)
+  const pre = preflight(ai, location.origin)
 
   useEffect(() => {
     if (settingsOpen.value) void storageEstimate().then(setUsage)
   }, [settingsOpen.value, tab])
+
+  useEffect(() => {
+    if (settingsOpen.value && tab === 'ai') void askServerAi()
+  }, [settingsOpen.value, tab])
+  useEffect(() => {
+    if (!settingsOpen.value) setOfferHere(false)
+  }, [settingsOpen.value])
 
   /*
    * Somewhere asked for a particular tab — "Manage vaults…", say. Honoured once
@@ -249,6 +264,7 @@ export function Settings() {
       setLinkInfo(undefined)
       await connectBackend()
       void sync()
+      if (backend === 'webdav') void askServerAi().then(() => setOfferHere(true))
     } catch (e) {
       notify((e as Error).message, 'error')
     } finally {
@@ -272,20 +288,20 @@ export function Settings() {
   const testAi = async () => {
     setAiTesting(true)
     try {
-      const found = await listModels(settings.value.ai)
+      const found = await listModels(activeAi.value)
       setModels(found)
       if (!found.length) {
         notify('Connected, but the server listed no models.', 'error')
         return
       }
-      const has = found.includes(settings.value.ai.visionModel)
-      if (!settings.value.ai.visionModel) {
+      const has = found.includes(activeAi.value.visionModel)
+      if (!activeAi.value.visionModel) {
         notify(`Connected. ${found.length} models available — pick one that can read images.`)
       } else if (has) {
-        notify(`Connected. ${settings.value.ai.visionModel} is available.`)
+        notify(`Connected. ${activeAi.value.visionModel} is available.`)
       } else {
         notify(
-          `Connected, but “${settings.value.ai.visionModel}” is not in the ${found.length} models this server lists.`,
+          `Connected, but “${activeAi.value.visionModel}” is not in the ${found.length} models this server lists.`,
           'error',
         )
       }
@@ -482,6 +498,8 @@ export function Settings() {
                   </span>
                 </div>
               )}
+
+              {offerHere && <AiOffer onDismiss={() => setOfferHere(false)} />}
 
               <label class="check">
                 <input
@@ -851,6 +869,7 @@ export function Settings() {
 
           {tab === 'ai' && (
             <>
+              <AiOffer />
               <label class="field">
                 <span>Provider</span>
                 <select
@@ -859,12 +878,28 @@ export function Settings() {
                     const p = (e.target as HTMLSelectElement).value as LlmProvider
                     // The preset *is* the address: picking one and then being
                     // left with the last one's URL is the setting doing nothing.
-                    updateAi({ provider: p, baseUrl: presetFor(p)?.baseUrl ?? '' })
+                    if (p === 'server') {
+                      if (serverOffer.value) useServerAi(serverOffer.value)
+                    } else {
+                      // Leaving the server's behind takes its key off this device.
+                      updateAi({
+                        provider: p,
+                        baseUrl: presetFor(p)?.baseUrl ?? '',
+                        server: undefined,
+                        serverKey: '',
+                        ...(fromServer ? { sendDecrypted: false } : {}),
+                      })
+                    }
                     setModels([])
                   }}
                 >
                   <option value="none">None — no AI features</option>
-                  {(Object.keys(PRESETS) as Array<Exclude<LlmProvider, 'none'>>).map((p) => (
+                  {(fromServer || serverOffer.value) && (
+                    <option value="server">
+                      This server{(s.ai.server ?? serverOffer.value) && ` — ${(s.ai.server ?? serverOffer.value)!.name}`}
+                    </option>
+                  )}
+                  {(Object.keys(PRESETS) as OwnProvider[]).map((p) => (
                     <option key={p} value={p}>
                       {PRESETS[p].label}
                     </option>
@@ -876,8 +911,40 @@ export function Settings() {
                 </small>
               </label>
 
+              {fromServer && !preset && (
+                <div class="callout callout-danger">
+                  {s.ai.server
+                    ? 'This AI goes through the server Slate was opened from, and this vault does not sync with it.'
+                    : 'This server offers you no AI at the moment. Choose another provider, or None.'}
+                </div>
+              )}
+
+              {fromServer && preset && s.ai.server && (
+                <>
+                  <div class="callout" data-id="ai-from-server">
+                    <strong>{s.ai.server.name}</strong> is set up on your Slate server, and follows
+                    any change made there. {whereItGoes(s.ai.server)}
+                    {s.ai.server.mode === 'relay' && ' It works while the server can be reached.'}
+                  </div>
+                  {s.ai.server.mode === 'direct' && !s.ai.server.apiKey && (
+                    <label class="field">
+                      <span>Your API key{preset.needsKey ? '' : ' (optional)'}</span>
+                      <input
+                        type="password"
+                        autocomplete="off"
+                        value={s.ai.serverKey ?? ''}
+                        onInput={(e) => updateAi({ serverKey: (e.target as HTMLInputElement).value })}
+                      />
+                      <small>The server gives no key with this one. Yours stays on this device.</small>
+                    </label>
+                  )}
+                </>
+              )}
+
               {preset && (
                 <>
+                  {!fromServer && (
+                  <>
                   <label class="field">
                     <span>API address</span>
                     <input
@@ -924,8 +991,11 @@ export function Settings() {
                       if you have no vision model; everything else still works.
                     </small>
                   </label>
+                  </>
+                  )}
 
                   <div class="field-row">
+                    {!fromServer && (
                     <label class="field">
                       <span>Text model</span>
                       <input
@@ -940,6 +1010,7 @@ export function Settings() {
                         vision model when blank, so one model in either field is enough.
                       </small>
                     </label>
+                    )}
                     <label class="field">
                       <span>Notes per question</span>
                       <input
@@ -961,6 +1032,7 @@ export function Settings() {
                         binds — every answer says how many matched and how many it could take.
                       </small>
                     </label>
+                    {!fromServer && (
                     <label class="field">
                       <span>Context budget</span>
                       <input
@@ -982,6 +1054,7 @@ export function Settings() {
                         takes — 8000 for a small local model, 100000+ for a hosted one.
                       </small>
                     </label>
+                    )}
                     {/*
                       * Only where there is something encrypted to send. Off by
                       * default, and asked on each device (docs/encryption.md §7).
@@ -997,7 +1070,8 @@ export function Settings() {
                           Send decrypted content to AI
                           <small>
                             Lets Ask, Summarise and Change this passage read encrypted notes while
-                            the vault is unlocked, which sends their text to the provider above.
+                            the vault is unlocked, which sends their text to the provider above
+                            {ai.relayAuth && ' through your Slate server, whose owner could read it'}.
                             Anything made from them is saved encrypted. Off, encrypted notes are
                             sent as their properties alone.
                           </small>
@@ -1025,6 +1099,7 @@ export function Settings() {
                     </div>
                   )}
 
+                  {!ai.relayAuth && (
                   <div style={{ marginTop: 18, display: 'flex', gap: 8, alignItems: 'center' }}>
                     <button class="btn btn-primary" disabled={aiTesting} onClick={testAi}>
                       {aiTesting ? 'Testing…' : 'Test connection'}
@@ -1033,8 +1108,9 @@ export function Settings() {
                       {models.length ? `${models.length} models available` : 'Not tested'}
                     </span>
                   </div>
+                  )}
 
-                  {preset.corsFix && (
+                  {preset.corsFix && !ai.relayAuth && (
                     <div class="callout">
                       <strong>If it cannot be reached,</strong> it is usually CORS — the server has
                       to allow this origin (<code>{location.origin}</code>).{' '}
@@ -1042,11 +1118,13 @@ export function Settings() {
                     </div>
                   )}
 
+                  {!ai.relayAuth && (
                   <div class="callout">
                     The key and the address are stored in this browser's local database, beside the
                     WebDAV password and for the same reason: they are never written into the vault,
                     so they never sync to your other devices.
                   </div>
+                  )}
 
                   <label class="field">
                     <span>Where generated notes go</span>
@@ -1075,7 +1153,7 @@ export function Settings() {
                     */}
                   <div class="ai-status" role="status">
                     {AI_FEATURES.map((f) => {
-                      const on = isConfigured(s.ai, f.capability)
+                      const on = isConfigured(ai, f.capability)
                       return (
                         <div key={f.label} class="ai-status-row" data-on={on}>
                           <span class="ai-status-mark" aria-hidden="true">
@@ -1083,7 +1161,7 @@ export function Settings() {
                           </span>
                           <span class="ai-status-name">{f.label}</span>
                           <span class="ai-status-why">
-                            {on ? modelFor(s.ai, f.capability) : f.missing}
+                            {on ? modelFor(ai, f.capability) : f.missing}
                           </span>
                         </div>
                       )

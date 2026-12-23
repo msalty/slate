@@ -52,6 +52,10 @@ function encodePath(p: string): string {
     .join('/')
 }
 
+export function basicAuth(username: string, password: string): string {
+  return `Basic ${btoa(unescape(encodeURIComponent(`${username}:${password}`)))}`
+}
+
 export class WebdavAdapter implements RemoteAdapter {
   readonly id = 'webdav'
   readonly label = 'WebDAV'
@@ -65,7 +69,7 @@ export class WebdavAdapter implements RemoteAdapter {
     this.base = root ? `${trimmed}/${root}` : trimmed
     this.auth =
       cfg.username || cfg.password
-        ? `Basic ${btoa(unescape(encodeURIComponent(`${cfg.username}:${cfg.password}`)))}`
+        ? basicAuth(cfg.username, cfg.password)
         : ''
   }
 

@@ -34,7 +34,10 @@
 import type { WireImage } from './images'
 
 /** Which provider's defaults and quirks apply. `none` is the feature switched off. */
-export type LlmProvider = 'none' | 'ollama' | 'lmstudio' | 'openai' | 'gemini' | 'custom'
+export type LlmProvider = 'none' | 'server' | OwnProvider
+
+/** The ones somebody fills in for themselves. `server` is the one their Slate server offers. */
+export type OwnProvider = 'ollama' | 'lmstudio' | 'openai' | 'gemini' | 'custom'
 
 /** The wire format. Every provider above is one of these two. */
 export type LlmProtocol = 'openai' | 'gemini'
@@ -86,6 +89,35 @@ export interface AiSettings {
    * these: sending secrets to a third party is a choice made per device.
    */
   sendDecrypted?: boolean
+  /** With provider `server`: what the server last offered (docs/ai-profiles.md). */
+  server?: ServerAi
+  /** With a direct offer that came without a key: this person's own. */
+  serverKey?: string
+  /**
+   * Only on what `resolveServerAi` makes, never stored: the sign-in for a relay,
+   * which takes the place of a key, and what to call the provider.
+   */
+  relayAuth?: string
+  label?: string
+}
+
+/**
+ * AI as the server offers it, in the server's own words. `relay` sends requests
+ * to the server, which has the key and passes them on; `direct` hands this
+ * device what it needs to talk to the provider itself.
+ */
+export interface ServerAi {
+  name: string
+  mode: 'relay' | 'direct'
+  provider: OwnProvider
+  textModel: string
+  visionModel: string
+  contextTokens: number
+  /** Relay: where on the server requests go. */
+  path?: string
+  /** Direct: the provider's address, and its key unless people bring their own. */
+  baseUrl?: string
+  apiKey?: string
 }
 
 /** What a given request needs the model to be able to do. */
@@ -120,7 +152,7 @@ export interface Preset {
   corsFix?: (origin: string) => string
 }
 
-export const PRESETS: Record<Exclude<LlmProvider, 'none'>, Preset> = {
+export const PRESETS: Record<OwnProvider, Preset> = {
   ollama: {
     label: 'Ollama',
     protocol: 'openai',
@@ -165,7 +197,71 @@ export const PRESETS: Record<Exclude<LlmProvider, 'none'>, Preset> = {
 }
 
 export function presetFor(p: LlmProvider): Preset | undefined {
-  return p === 'none' ? undefined : PRESETS[p]
+  return p === 'none' || p === 'server' ? undefined : PRESETS[p]
+}
+
+/** What to call whoever is asked. */
+export function providerLabel(ai: AiSettings): string | undefined {
+  return ai.label ?? presetFor(ai.provider)?.label
+}
+
+/**
+ * Read an offer, or nothing if it is not one this version understands. The
+ * path has to be one on the server itself: the vault's password goes with it.
+ */
+export function readServerAi(raw: unknown): ServerAi | undefined {
+  const o = raw as Partial<Record<keyof ServerAi, unknown>> | null | undefined
+  if (!o || typeof o !== 'object') return undefined
+  const text = (v: unknown) => (typeof v === 'string' ? v : '')
+  const provider = text(o.provider)
+  if (!Object.hasOwn(PRESETS, provider)) return undefined
+  const offer: ServerAi = {
+    name: text(o.name),
+    mode: o.mode === 'direct' ? 'direct' : 'relay',
+    provider: provider as OwnProvider,
+    textModel: text(o.textModel),
+    visionModel: text(o.visionModel),
+    contextTokens: Math.max(1000, Number(o.contextTokens) || 16000),
+  }
+  if (o.mode === 'direct') {
+    if (!text(o.baseUrl)) return undefined
+    return { ...offer, baseUrl: text(o.baseUrl), apiKey: text(o.apiKey) }
+  }
+  if (o.mode !== 'relay' || !/^\/account\/ai\/[a-z]+$/.test(text(o.path))) return undefined
+  return { ...offer, path: text(o.path) }
+}
+
+/**
+ * The settings to use, with `server` replaced by what it stands for. Everything
+ * after this sees an ordinary provider at an address, and needs to know nothing
+ * of servers. With no offer, or a relay this vault cannot reach, that is `none`.
+ *
+ * `relay` is the origin and sign-in of the server this vault syncs with, given
+ * only when that server is also the one Slate was opened from.
+ */
+export function resolveServerAi(ai: AiSettings, relay?: { origin: string; auth: string }): AiSettings {
+  if (ai.provider !== 'server') return ai
+  const o = ai.server
+  const own = { ...ai, server: undefined, serverKey: undefined }
+  if (!o || (o.mode === 'relay' && !relay)) return { ...own, provider: 'none' }
+  const same = { ...own, textModel: o.textModel, visionModel: o.visionModel, contextTokens: o.contextTokens }
+  const name = PRESETS[o.provider].label
+  if (o.mode === 'direct')
+    return {
+      ...same,
+      provider: o.provider,
+      baseUrl: o.baseUrl ?? '',
+      apiKey: o.apiKey || ai.serverKey || '',
+      label: o.provider === 'custom' ? o.name : name,
+    }
+  return {
+    ...same,
+    provider: PRESETS[o.provider].protocol === 'gemini' ? 'gemini' : 'custom',
+    baseUrl: `${relay!.origin}${o.path}`,
+    apiKey: '',
+    relayAuth: relay!.auth,
+    label: `${o.provider === 'custom' ? o.name : name}, through your Slate server`,
+  }
 }
 
 /**
@@ -184,7 +280,7 @@ export function isConfigured(ai: AiSettings, capability: Capability = 'text'): b
   if (!preset) return false
   if (!(ai.baseUrl ?? '').trim()) return false
   if (!modelFor(ai, capability)) return false
-  if (preset.needsKey && !(ai.apiKey ?? '').trim()) return false
+  if (preset.needsKey && !ai.relayAuth && !(ai.apiKey ?? '').trim()) return false
   return true
 }
 
@@ -237,6 +333,8 @@ export function modelsUrl(ai: AiSettings): string {
 }
 
 export function authHeaders(ai: AiSettings): Record<string, string> {
+  // The server's own actions want the header too, so no other site can call them.
+  if (ai.relayAuth) return { Authorization: ai.relayAuth, 'X-Slate-Action': '1' }
   const key = ai.apiKey.trim()
   if (!key) return {}
   const preset = presetFor(ai.provider)
@@ -331,7 +429,7 @@ export function preflight(ai: AiSettings, pageOrigin: string): Preflight {
     }
 
   const preset = presetFor(ai.provider)
-  if (preset?.needsKey && !ai.apiKey.trim())
+  if (preset?.needsKey && !ai.relayAuth && !ai.apiKey.trim())
     return { ok: false, kind: 'incomplete', message: `${preset.label} needs an API key.` }
 
   return { ok: true }
@@ -369,8 +467,17 @@ export function explainFailure(
   serverMessage?: string,
 ): string {
   const preset = presetFor(ai.provider)
-  const name = preset?.label ?? 'The server'
+  const name = providerLabel(ai) ?? 'The server'
   const detail = serverMessage?.trim() ? `\n\nIt said: ${serverMessage.trim()}` : ''
+
+  // The server says what is wrong itself, and whose fault it is.
+  if (ai.relayAuth) {
+    if (status === undefined) return 'Could not reach your Slate server, which AI requests go through.'
+    if (status === 401) return 'Your Slate server rejected the username or password.'
+    if (serverMessage?.trim() && (status === 403 || status === 409 || status === 413 || status === 502))
+      return serverMessage.trim()
+    if (status === 504 || status === 502) return `${name}: no answer in time, or the server could not be reached.`
+  }
 
   if (status === undefined) {
     const cors = preset?.corsFix?.(origin)

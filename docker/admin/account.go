@@ -150,6 +150,9 @@ func (w *web) serveAccount(rw http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/account/dav-leave/"):
 		w.davLeave(rw, r, me, strings.TrimPrefix(path, "/account/dav-leave/"))
 		return
+	case strings.HasPrefix(path, relayBase):
+		w.relayAI(rw, r, me, body)
+		return
 	case strings.HasPrefix(path, "/account/api/"):
 		w.accountAPI(rw, r, me, path)
 		return
@@ -325,6 +328,14 @@ func (w *web) accountPage(rw http.ResponseWriter, r *http.Request, path string, 
 		"Folders": folders, "Invites": invites, "Token": tok, "Listed": !w.hideUsers, "Vaults": vaults,
 		"Base": base, "URL": w.davURL(r, me), "Plain": strings.HasPrefix(base, "http:"),
 	}
+	if path == "/account/device" {
+		// The page works without it, so a file that cannot be read is only logged.
+		if ai, err := readAI(w.env.aiFile()); err != nil {
+			log.Printf("slate-admin: %v", err)
+		} else if p := ai.of(me); p != nil {
+			data["AI"] = ai.view(p, nil)
+		}
+	}
 	page := map[string]string{"/account/shared": "account-shared", "/account/shared/new": "account-new-share",
 		"/account/share": "account-share", "/account/device": "account-device", "/account/profile": "account-profile"}[path]
 	switch page {
@@ -498,6 +509,7 @@ type actionRequest struct {
 // the folder may use them.
 var slateActions = map[string]bool{
 	"leave": false, "move": false, "people": false, "create": false, "accept": false, "decline": false,
+	"ai":     false,
 	"invite": true, "uninvite": true, "member-remove": true,
 }
 
@@ -542,6 +554,9 @@ func (w *web) accountAPI(rw http.ResponseWriter, r *http.Request, me, path strin
 	}
 	switch {
 	case err != nil:
+	case action == "ai":
+		// Which AI this server offers them; null for none. See ai.go.
+		done["ai"], err = w.aiOffer(me)
 	case action == "people":
 		// Who could be invited, unless the names are kept to the admin.
 		done["listed"] = !w.hideUsers

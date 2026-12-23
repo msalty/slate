@@ -19,6 +19,7 @@
  * is not worth solving.
  */
 
+import { activeAi } from '../app/serverai'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { signal } from '@preact/signals'
 import { EditorView } from '@codemirror/view'
@@ -303,7 +304,7 @@ export function Composer({ getView, text, path }: ComposerProps) {
     const q = (override ?? question).trim()
     const v = getView()
     if (!q || !v || running) return
-    if (!isConfigured(settings.value.ai)) {
+    if (!isConfigured(activeAi.value)) {
       notify('Set up a provider in Settings → AI first', 'error')
       return
     }

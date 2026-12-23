@@ -7,8 +7,9 @@
  * tested by calling it.
  */
 
+import { activeAi } from './serverai'
 import { streamText } from '../adapters/llm'
-import { LlmError, modelFor, presetFor, unfence } from '../core/llm'
+import { LlmError, modelFor, providerLabel, unfence } from '../core/llm'
 import {
   batchUser,
   combineSystem,
@@ -52,7 +53,7 @@ export function planFor(entries: NoteIndexEntry[]): SummaryPlan {
     }
     sources.push({ ...source, id: noteId(e.path) })
   }
-  return { ...planSummary(sources, settings.value.ai.contextTokens), decrypted, withheld }
+  return { ...planSummary(sources, activeAi.value.contextTokens), decrypted, withheld }
 }
 
 export interface RunOptions {
@@ -77,7 +78,7 @@ export async function runSummary(
   plan: Plan,
   opts: RunOptions = {},
 ): Promise<string> {
-  const ai = settings.value.ai
+  const ai = activeAi.value
   const total = plan.batches.length + (plan.batches.length > 1 ? 1 : 0)
   const partials: string[] = []
 
@@ -121,13 +122,13 @@ export async function writeSummaryNote(
   /** Made from decrypted text, so stored encrypted (docs/encryption.md §7). */
   encrypt = false,
 ): Promise<string> {
-  const ai = settings.value.ai
+  const ai = activeAi.value
   if (!body.trim()) throw new LlmError('The model returned an empty summary, so no note was made.')
   const note = summaryNote({
     what,
     body,
     model: modelFor(ai, 'text'),
-    provider: presetFor(ai.provider)?.label ?? ai.provider,
+    provider: providerLabel(ai) ?? ai.provider,
     noteCount,
   })
   return createNote(settings.value.generatedFolder, note.title, encrypt ? await sealText(note.text) : note.text)

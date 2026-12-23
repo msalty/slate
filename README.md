@@ -1754,11 +1754,17 @@ and every turn writes down exactly what it read.
 Pick one, press **Test connection** — it lists what the server can run, which is
 also how the model fields get filled in — and put a model in **either** field.
 
+If you sync with [Slate's own container](docker/README.md), whoever runs it may have
+set this up already. Slate then says **This server offers AI**, after you connect
+and in Settings → AI, and **Use it** is the whole of the setup. It says whether
+what you send passes through that server or goes straight to the provider. You can
+still set up your own instead.
+
 **Text model** is the one most of this uses: rewriting, summarising and asking
 questions are all text. **Vision model** is only for *Transcribe*, and for naming a
-picture or a scanned PDF, and it has to be a model that can actually see — a text-only one will take the picture, ignore
-it, and answer about nothing. The list cannot tell you which is which, so that
-is the one part you have to know. Either field falls back to the other, so one
+picture or a scanned PDF, and it has to be a model that can actually see — a
+text-only one will take the picture, ignore it, and answer about nothing. The list
+cannot tell you which is which, so that is the one part you have to know. Either field falls back to the other, so one
 model is enough; leaving Vision blank costs you those and nothing else.
 
 Under them, the panel says which of the features your settings switch on

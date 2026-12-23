@@ -34,7 +34,7 @@ Settings → Sync → WebDAV: `https://<your address>/dav/<name>/`.
 | Volume | Holds |
 | --- | --- |
 | `/vault` | One folder per user, `.spaces/` for the files in shared folders, and `.deleted/` for what was removed |
-| `/config` | `users.htpasswd`, the users' password hashes, the lists of vault folders and shared folders, and the users' photos and details. Back it up with the vaults |
+| `/config` | `users.htpasswd`, the users' password hashes, the lists of vault folders and shared folders, the users' photos and details, and the AI profiles with their keys. Back it up with the vaults |
 
 The container starts as root only long enough to hand those two folders to
 `PUID`/`PGID`, then runs Apache as that user. It can also be started as that
@@ -209,6 +209,25 @@ Tell your users:
 
 The other limits are in [`docs/hosting.md`](../docs/hosting.md#limits).
 
+## AI
+
+Slate's optional AI features can be set up once, here, for everyone. **AI** on the
+admin page holds the profiles: a provider (Ollama, LM Studio, OpenAI, Gemini or
+anything OpenAI-compatible), its key and its models. Make one the default, or
+choose one on a user's page. Slate then offers it on their devices, and uses it
+once they accept.
+
+- **Through this server** (the usual choice): the key stays here, and requests pass
+  through the container. An Ollama on your network then works from any phone, with
+  nothing to open up. Use its LAN address, such as `http://192.168.1.20:11434`;
+  Ollama has to listen on more than localhost (`OLLAMA_HOST=0.0.0.0`).
+- **Directly**: each device is given the address and key, and talks to the provider
+  itself. Anyone given such a profile can read its key.
+
+Keys are kept as plain text in `/config/ai-profiles.json`. Use one made for this,
+with a spending limit at the provider. [docs/ai-profiles.md](../docs/ai-profiles.md)
+has the rest.
+
 ## Behind a reverse proxy
 
 The proxy must:
@@ -219,6 +238,9 @@ The proxy must:
   Manager do. Plain nginx needs `proxy_set_header Host $host;`.
 - **Allow large uploads.** nginx refuses bodies over 1 MB by default:
   `client_max_body_size 0;` lifts that.
+- **Wait for AI,** if requests go through this server: a local model can take
+  minutes to start answering, and nginx gives up after one.
+  `proxy_read_timeout 330s;` lifts that.
 - **Cache nothing.** Pass every method (PROPFIND, MKCOL, MOVE and the rest)
   through.
 

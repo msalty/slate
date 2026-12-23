@@ -162,6 +162,10 @@ func (w *web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		w.adminArchive(rw, r, strings.TrimPrefix(path, "/admin/archive/"))
 		return
 	}
+	if strings.HasPrefix(path, "/admin/ai/") {
+		w.adminAI(rw, r, strings.TrimPrefix(path, "/admin/ai/"), tok)
+		return
+	}
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	switch path {
 	case "/admin/photo", "/admin/photo/remove":

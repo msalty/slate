@@ -119,6 +119,10 @@
 {{end}}{{if .Vaults}}<p class="hint">Fill in one vault folder, or leave it empty to sync your whole vault.</p>{{end}}
 {{if .Plain}}{{template "http-callout" "this address is"}}{{end}}
 </div>
+{{with .AI}}
+<div class="section-title">AI</div>
+<div class="card"><p class="hint first">This server offers you AI: <b>{{.Name}}</b>, {{.Label}}. Once Slate is connected it asks whether to use it, and you can change that in <b>Settings → AI</b>. {{if eq .Mode "relay"}}What you send to it passes through this server.{{else}}Slate sends to it directly from your device.{{end}}</p></div>
+{{end}}
 {{template "foot"}}{{end}}
 
 {{define "account-profile"}}{{template "head" .}}<main class="narrow">

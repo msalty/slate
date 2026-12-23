@@ -6,6 +6,7 @@
  * and makes requests.
  */
 
+import { activeAi } from './serverai'
 import { streamText } from '../adapters/llm'
 import { isConfigured, LlmError } from '../core/llm'
 import {
@@ -49,7 +50,7 @@ import { aiMayRead, aiRefusal, aiText, frontMatterText } from '../core/aitext'
 
 /** Is there anywhere to send a question? The composer is absent without one. */
 export function canAsk(): boolean {
-  return isConfigured(settings.value.ai)
+  return isConfigured(activeAi.value)
 }
 
 /**
@@ -307,7 +308,7 @@ export async function askTurn(
   selfPath: string,
   opts: TurnOptions = {},
 ): Promise<TurnResult> {
-  const ai = settings.value.ai
+  const ai = activeAi.value
   // An encrypted conversation is itself sent, as its history.
   const self = aiMayRead(selfPath)
   if (self !== 'yes') throw new LlmError(aiRefusal(self).replace('This note', 'This conversation'))

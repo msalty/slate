@@ -4,7 +4,7 @@
 #   docker build -f docker/Dockerfile -t slate:test .
 #   docker/test/integration.sh slate:test
 #
-# Needs docker, curl and python3. Uses ports 18390-18392 and 18395, and temporary folders,
+# Needs docker, curl, openssl and python3. Uses ports 18390-18392 and 18395-18398, and temporary folders,
 # and removes its containers when it ends.
 set -uo pipefail
 
@@ -16,6 +16,7 @@ PASSED=0
 
 cleanup() {
   [ -n "${SHARED:-}" ] && kill "$SHARED" 2>/dev/null
+  [ -n "${AI:-}" ] && kill "$AI" 2>/dev/null
   for n in "${NAMES[@]}"; do docker rm -f "$n" >/dev/null 2>&1; done
   # The container wrote these as uid 1000; remove them from inside one.
   docker run --rm --entrypoint sh -v "$WORK:/w" "$IMAGE" -c 'rm -rf /w/*' >/dev/null 2>&1
@@ -48,10 +49,12 @@ run() {
   return 1
 }
 
-# The shared folders have a container and a script of their own, run beside
-# these checks and reported after them.
+# The shared folders and the AI relay each have a container and a script of
+# their own, run beside these checks and reported after them.
 "$(dirname "$0")/shared.sh" "$IMAGE" >"$WORK/shared.log" 2>&1 &
 SHARED=$!
+"$(dirname "$0")/ai.sh" "$IMAGE" >"$WORK/ai.log" 2>&1 &
+AI=$!
 
 U=http://127.0.0.1:18390
 mkdir -p "$WORK/main/vault" "$WORK/main/config"
@@ -347,5 +350,10 @@ wait "$SHARED" || FAILED=$((FAILED + 1))
 cat "$WORK/shared.log"
 
 echo
-echo "$PASSED passed, $FAILED failed, not counting the shared folders' own total above"
+echo "The AI relay"
+wait "$AI" || FAILED=$((FAILED + 1))
+cat "$WORK/ai.log"
+
+echo
+echo "$PASSED passed, $FAILED failed, not counting the totals of the shared folders and the AI relay above"
 [ "$FAILED" = 0 ]

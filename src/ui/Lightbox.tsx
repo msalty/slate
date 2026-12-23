@@ -1,10 +1,10 @@
 /** Full-screen viewer for any embedded file: image, video, audio, PDF or text. */
 
+import { activeAi } from '../app/serverai'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { attachmentUrl, getRaw } from '../core/vault'
 import { basename, formatBytes, mediaClass } from '../core/util'
 import { isConfigured } from '../core/llm'
-import { settings } from '../core/settings'
 import { lightboxPath } from './state'
 import { openTranscribe } from './TranscribeDialog'
 import { openFileUses, usesLabel } from './FileUsesDialog'
@@ -250,7 +250,7 @@ export function Lightbox() {
           * toolbar than no button at all, and the setting that brings it back is
           * one panel away.
           */}
-        {kind === 'image' && !!url && isConfigured(settings.value.ai, 'vision') && (
+        {kind === 'image' && !!url && isConfigured(activeAi.value, 'vision') && (
           <button
             class="icon-btn"
             onClick={() => {
