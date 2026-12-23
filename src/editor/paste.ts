@@ -9,18 +9,21 @@
  * disappearing silently.
  */
 
+import type { SyntaxNode } from '@lezer/common'
 import { formatWikiLink } from '../core/wikilink'
 import { EditorSelection, type SelectionRange } from '@codemirror/state'
+import { syntaxTree } from '@codemirror/language'
 import { EditorView } from '@codemirror/view'
 import { addAttachment } from '../core/vault'
 import { attachmentPath, imagesFromDataTransfer, optimizeImage } from '../core/images'
 import { settings } from '../core/settings'
+import { isFrameSnippet } from '../core/frames'
 import { attachmentsIn, isWithin, nameWithin, sharedHolding } from '../core/shared'
 import { fileForNote } from '../core/sharedfiles'
 import { noteContext } from './context'
 import { uid } from '../core/util'
 import { expandToMarkup } from './format'
-import { previewMode } from './livePreview'
+import { frameField, previewMode } from './livePreview'
 import { cellText, currentTable, renderTable, tableRowsInSelection } from './table'
 import { gridToHtml, looksLikeGrid, parseDelimited, tableFromGrid } from './tsv'
 
@@ -129,6 +132,36 @@ export function insertVaultFiles(view: EditorView, paths: string[]): boolean {
     changes: { from: head.from, to: head.to, insert: text },
     selection: { anchor: head.from + text.length },
     scrollIntoView: true,
+  })
+  return true
+}
+
+/**
+ * A site's embed code pasted onto an empty line, with the caret left clear of
+ * it: a caret still touching the block would show its source instead of the
+ * video that was asked for.
+ *
+ * The blank line is for the file. Markdown runs an HTML block on until one, so
+ * a sentence typed directly underneath would be part of the embed's block, and
+ * its formatting would stop working in Obsidian and here alike.
+ */
+function pasteFrame(view: EditorView, text: string | undefined): boolean {
+  if (!text || !isFrameSnippet(text)) return false
+  const { state } = view
+  const { main, ranges } = state.selection
+  const line = state.doc.lineAt(main.from)
+  // Source mode has no field, and shows the file: there the paste is just text.
+  if (ranges.length > 1 || !state.field(frameField, false)) return false
+  if (state.sliceDoc(line.from, main.from).trim() || main.to > line.to) return false
+  if (state.sliceDoc(main.to, line.to).trim()) return false
+  for (let n: SyntaxNode | null = syntaxTree(state).resolveInner(line.from, 1); n; n = n.parent)
+    if (n.name === 'FencedCode') return false
+  const insert = `${text.trim().replace(/\r\n?/g, '\n')}\n\n`
+  view.dispatch({
+    changes: { from: line.from, to: line.to, insert },
+    selection: { anchor: line.from + insert.length },
+    scrollIntoView: true,
+    userEvent: 'input.paste',
   })
   return true
 }
@@ -452,6 +485,11 @@ export const clipboardHandler = EditorView.domEventHandlers({
     if (table) {
       event.preventDefault()
       insertTableBlock(view, table)
+      return true
+    }
+
+    if (pasteFrame(view, event.clipboardData?.getData('text/plain'))) {
+      event.preventDefault()
       return true
     }
 

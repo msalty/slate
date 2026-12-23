@@ -19,7 +19,7 @@ npm install
 npm run dev            # http://localhost:5173
 npm run build          # typecheck + production build into dist/
 npm run preview        # serve the production build
-npm test               # 1757 unit, two-device sync and folder round-trip tests
+npm test               # 1988 unit, two-device sync and folder round-trip tests
 node scripts/smoke.mjs # 908-check browser smoke test against dist/
 node scripts/encryption-smoke.mjs # encryption, end to end, in the browser
 ```
@@ -689,6 +689,30 @@ note with a diagram is opened — a note without one never pays for it — and
 installed with the app, so diagrams draw offline. Which fences are drawn is a
 short registry (`src/editor/fences.ts`): another kind of drawn block is one
 entry there and one module beside it.
+
+**An `<iframe>` is drawn as the page it embeds.** Copy the embed code from
+YouTube, Google Maps or anything else that offers one, paste it on an empty
+line, and the video or map is there. The note keeps the snippet exactly as
+pasted, which is the form Obsidian reads, so the same file shows the same embed
+in both. **Edit** under the embed, or the caret moved into it, brings the source
+back; **Open in browser** goes to the ordinary page behind it.
+
+An embed is a whole running page, and a note can come from somebody else's
+shared folder, so what loads by itself is a short list: YouTube, Vimeo, Google
+Maps, OpenStreetMap and Spotify (`src/core/frames.ts`). Any other site shows a
+card naming it, with **Load** for this once and **Always load** for this device
+— Settings → Editor lists those and takes them back. The pasted markup itself is
+never put on the page. Slate reads the address, size, title and fullscreen
+setting out of it and builds its own sandboxed frame, which cannot navigate the
+app away. The address has to be `https`, and never Slate's own.
+
+It needs a line to itself, outside any list or quote; the wrapping that Vimeo
+and OpenStreetMap put around theirs is understood. Offline there is a card in
+its place, and a printed note gets the address. A playing video stops once it is
+about a thousand pixels out of view, because the editor only keeps what is near
+the screen.
+An ordinary Google Maps link is not an embed: Google only allows the code under
+*Share → Embed a map* to be framed.
 
 A fence longer than three characters closes only on one at least as long, and a
 closing fence carries no language — which is how a ` ````markdown ` block holds
@@ -3400,9 +3424,10 @@ and that is a better argument for the rail than the outline ever was.
 ## Testing
 
 ```bash
-npm test                # 1757 unit + two-device sync + folder round-trip tests
+npm test                # 1988 unit + two-device sync + folder round-trip tests
 node scripts/smoke.mjs  # 908 checks in headless Chromium against dist/
 node scripts/encryption-smoke.mjs  # encryption, end to end, from an empty vault
+node scripts/embeds-smoke.mjs  # embedded pages, against stand-ins for the sites
 node scripts/shots.mjs  # regenerate screenshots/
 ```
 

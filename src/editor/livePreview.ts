@@ -55,6 +55,8 @@ import {
 import { parseCallout } from './callout'
 import { type FenceRenderer, fenceRendererFor } from './fences'
 import { FenceWidget } from './fenceWidget'
+import { FrameWidget } from './frameWidget'
+import { findFrames } from '../core/frames'
 import { findDue, isTagName, isTaskLine, resolveVars, scanVars, varText } from '../core/markdown'
 import { frontmatterEnd, frontmatterLines, frontmatterOf } from './vars'
 import { noteContext } from './context'
@@ -1459,6 +1461,53 @@ export const fenceField = StateField.define<FenceDecorations>({
   provide: (f) => [
     EditorView.decorations.from(f, (v) => v.all),
     EditorView.atomicRanges.of((view) => view.state.field(f, false)?.atomic ?? Decoration.none),
+  ],
+})
+
+/**
+ * Embedded pages: an `<iframe>` on a line of its own shown as the page.
+ *
+ * The caret in it brings the source back, in both rendered modes, as it does
+ * for a fence. Nothing is drawn beside the source here: each character typed
+ * into an address would be another page fetched.
+ *
+ * Top-level HTML blocks only, for the reason the fences are: inside a list or a
+ * quote the lines carry the container's markers too.
+ */
+function buildFrameDecorations(state: EditorState): DecorationSet {
+  const out: Array<Range<Decoration>> = []
+  const body = frontmatterEnd(state)
+  for (let node = syntaxTree(state).topNode.firstChild; node; node = node.nextSibling) {
+    if (node.name !== 'HTMLBlock' || node.from <= body) continue
+    const start = state.doc.lineAt(node.from).from
+    const html = state.doc.sliceString(start, node.to)
+    // Text to these elements, not markup.
+    if (/^\s*<(?:script|style|textarea)\b/i.test(html)) continue
+    for (const f of findFrames(html)) {
+      const from = start + f.from
+      const to = start + f.to
+      if (touched(state, from, to)) continue
+      out.push(
+        Decoration.replace({ widget: new FrameWidget(f.spec), block: true }).range(from, to),
+      )
+    }
+  }
+  return RangeSet.of(out, true)
+}
+
+export const frameField = StateField.define<DecorationSet>({
+  create: buildFrameDecorations,
+  update(value, tr) {
+    const focusChanged = tr.effects.some((e) => e.is(setFocused))
+    // The tree as well as the text, as for the fences.
+    const parsed = syntaxTree(tr.startState) !== syntaxTree(tr.state)
+    if (!tr.docChanged && !tr.selection && !tr.reconfigured && !focusChanged && !parsed)
+      return value.map(tr.changes)
+    return buildFrameDecorations(tr.state)
+  },
+  provide: (f) => [
+    EditorView.decorations.from(f),
+    EditorView.atomicRanges.of((view) => view.state.field(f, false) ?? Decoration.none),
   ],
 })
 

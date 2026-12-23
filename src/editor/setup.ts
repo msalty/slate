@@ -51,6 +51,7 @@ import {
   previewMode,
   tableField,
   fenceField,
+  frameField,
   focusedField,
   focusWatcher,
   focusSeeder,
@@ -296,6 +297,7 @@ export function previewExtensions(mode: EditorMode): Extension {
     livePreview,
     tableField,
     fenceField,
+    frameField,
     /*
      * A folded callout hides whole lines, which is a state field's job rather
      * than the plugin's. In both rendered modes: a fold is a way of reading,
