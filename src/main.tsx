@@ -19,6 +19,7 @@ import { sweepProvisional } from './core/provisional'
 import { apply as applyUpdate, setPluginUpdater, updateReady } from './app/update'
 import { watchInstall } from './app/install'
 import './styles/app.css'
+import './styles/phone.css'
 
 const root = document.getElementById('app')!
 

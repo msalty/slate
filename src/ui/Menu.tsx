@@ -34,6 +34,8 @@ interface MenuState {
   x: number
   y: number
   title?: string
+  /** A quieter line under the title. */
+  detail?: string
   items: MenuItem[]
   /** A body of its own, in place of the item list. */
   render?: (close: () => void) => preact.ComponentChildren
@@ -68,7 +70,7 @@ export function openMenu(
   e: { clientX: number; clientY: number },
   items: MenuItem[],
   title?: string,
-  opts: { cls?: string } = {},
+  opts: { cls?: string; detail?: string } = {},
 ) {
   anchor = { clientX: e.clientX, clientY: e.clientY }
   menu.value = { x: e.clientX, y: e.clientY, items, title, ...opts }
@@ -99,9 +101,10 @@ export function closeMenu() {
  * Long-press to open a menu on touch, without breaking scrolling: the timer is
  * cancelled as soon as the finger moves more than a few pixels.
  */
-export function useLongPress(getItems: () => MenuItem[], title?: () => string) {
+export function useLongPress(getItems: () => MenuItem[], title?: () => string, detail?: () => string) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const start = useRef({ x: 0, y: 0 })
+  const opened = useRef(false)
 
   const cancel = () => {
     if (timer.current) clearTimeout(timer.current)
@@ -114,10 +117,12 @@ export function useLongPress(getItems: () => MenuItem[], title?: () => string) {
       if (!t) return
       start.current = { x: t.clientX, y: t.clientY }
       cancel()
+      opened.current = false
       timer.current = setTimeout(() => {
         timer.current = null
+        opened.current = true
         navigator.vibrate?.(8)
-        openMenu({ clientX: t.clientX, clientY: t.clientY }, getItems(), title?.())
+        openMenu({ clientX: t.clientX, clientY: t.clientY }, getItems(), title?.(), { detail: detail?.() })
       }, 480)
     },
     onTouchMove: (e: TouchEvent) => {
@@ -125,7 +130,13 @@ export function useLongPress(getItems: () => MenuItem[], title?: () => string) {
       if (!t) return
       if (Math.hypot(t.clientX - start.current.x, t.clientY - start.current.y) > 8) cancel()
     },
-    onTouchEnd: cancel,
+    onTouchEnd: (e: TouchEvent) => {
+      cancel()
+      // Lifting the finger is the end of the press, not a tap on whatever part
+      // of the sheet has arrived underneath it.
+      if (opened.current && e.cancelable) e.preventDefault()
+      opened.current = false
+    },
     onTouchCancel: cancel,
   }
 }
@@ -212,7 +223,12 @@ export function ContextMenu() {
       aria-label={state.render ? state.title : undefined}
       onClick={(e) => e.stopPropagation()}
     >
-      {state.title && <div class="menu-title">{state.title}</div>}
+      {state.title && (
+        <div class="menu-title" data-detail={state.detail ? '1' : undefined}>
+          {state.title}
+          {state.detail && <small>{state.detail}</small>}
+        </div>
+      )}
       {state.render?.(closeMenu)}
       {state.items.map((item, i) => (
         <button

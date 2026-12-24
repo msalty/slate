@@ -380,6 +380,13 @@
    ========================================================================== */
 
 .mobile-stack {
+  /*
+   * On a phone the note list is the whole screen, not a column beside the
+   * editor, so it takes the page's own colour. The strip behind the clock is
+   * painted from --bg, and the list's slightly lighter shade showed as a seam
+   * under it. The token, not the pane, so swiped rows match too.
+   */
+  --list-bg: var(--bg);
   position: relative;
   height: 100%;
   display: flex;
@@ -388,6 +395,9 @@
   overflow: hidden;
 }
 
+.mobile-stack > .pane {
+  border-right: none;
+}
 .mobile-stack > .pane,
 .mobile-view {
   flex: 1 1 auto;
@@ -395,23 +405,6 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-
-.mobile-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px 2px 16px;
-  flex: 0 0 auto;
-}
-.mobile-head h1 {
-  margin: 0;
-}
-.pane-title-lg,
-.mobile-head h1 {
-  font-size: 26px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
 }
 
 /* --- bottom pill bar ----------------------------------------------------
@@ -511,8 +504,7 @@
  * row can be scrolled clear of it instead of hiding underneath. .list-scroll
  * gets the same treatment in app.css, where its phone padding already lives.
  */
-.mobile-view .rail-scroll,
-.more-scroll {
+.mobile-view .rail-scroll {
   padding-bottom: calc(var(--nav-clear) + 20px);
 }
 
@@ -545,107 +537,6 @@
 .editor-overlay .editor-pane {
   /* The home indicator is covered by the keyboard, so its inset is redundant. */
   padding-bottom: max(0px, calc(env(safe-area-inset-bottom, 0px) - var(--kb-inset, 0px)));
-}
-
-/* --- current-filter strip above the list -------------------------------- */
-
-.scope-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 12px 6px;
-  padding: 7px 12px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
-  flex: 0 0 auto;
-}
-.scope-bar span {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.scope-bar button {
-  color: var(--accent);
-  font-size: 13px;
-  font-weight: 600;
-  padding: 2px 4px;
-}
-
-/* --- More tab ----------------------------------------------------------- */
-
-.more-scroll {
-  flex: 1 1 auto;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-}
-.more-group {
-  margin-top: 18px;
-}
-.more-group-label {
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--text-faint);
-  padding: 0 16px 6px;
-}
-.more-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-height: 48px;
-  padding: 10px 16px;
-  text-align: left;
-  color: var(--text);
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-  -webkit-tap-highlight-color: transparent;
-}
-.more-row:first-child {
-  border-top: 1px solid var(--border);
-}
-.more-row:active {
-  background: var(--row-hover);
-}
-.more-icon {
-  color: var(--accent);
-  display: flex;
-  flex: 0 0 auto;
-}
-.more-label {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 15px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.more-label small {
-  display: block;
-  font-size: 12px;
-  color: var(--text-faint);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.more-count {
-  color: var(--text-faint);
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
-}
-.more-row > svg:last-child {
-  color: var(--text-faint);
-  flex: 0 0 auto;
-}
-.more-footer {
-  text-align: center;
-  color: var(--text-faint);
-  font-size: 12px;
-  margin: 24px 0 0;
 }
 
 /* ==========================================================================

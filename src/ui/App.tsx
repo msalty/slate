@@ -34,7 +34,8 @@ import { editLinkAtCaret, handleUriClick } from './linkActions'
 import { openDueMenu } from './DueMenu'
 import { onTableBandRequest } from './tableMenu'
 import { applyDue } from '../editor/due'
-import { MobileCalendar, MobileMore, MobileNav, MobileTasks } from './Mobile'
+import { Browse } from './Browse'
+import { MobileCalendar, MobileNav, MobileTasks } from './Mobile'
 import { QuickAdd, closeQuickAdd, openQuickAdd, quickAddOpen } from './QuickAdd'
 import { clearedSearch, parseLaunchIntent } from '../core/capture'
 import { parseConnectLink, withoutConnectLink } from '../core/connectlink'
@@ -62,7 +63,12 @@ import {
   anchorTarget,
   closeMobileEditor,
   editorMaximized,
+  closePlace,
+  enterCompact,
   goToScope,
+  historyDepth,
+  justSwipedBack,
+  markHistory,
   lightboxPath,
   mobileEditorOpen,
   mobileTab,
@@ -180,6 +186,16 @@ export function App() {
     const root = document.documentElement
     if (s.theme === 'system') root.removeAttribute('data-theme')
     else root.setAttribute('data-theme', s.theme)
+    document
+      .querySelector('meta[name="color-scheme"]')
+      ?.setAttribute('content', s.theme === 'system' ? 'light dark' : s.theme)
+    // For the script in index.html, which runs before the settings can be read.
+    try {
+      if (s.theme === 'system') localStorage.removeItem('slate.theme')
+      else localStorage.setItem('slate.theme', s.theme)
+    } catch {
+      // Storage refused: the theme still applies, a moment later at launch.
+    }
     /*
      * Read the colour off the root element, which is where the theme tokens
      * resolve for the system chrome: Android colours the navigation bar from
@@ -506,10 +522,22 @@ export function App() {
       // puts it away rather than leaving the app from underneath it.
       if (quickAddOpen.value) closeQuickAdd()
       else if (lightboxPath.value) lightboxPath.value = undefined
+      /*
+       * A menu or a dialog is over whatever opened it, and Escape already
+       * closes the top one, so Back is that key.
+       */
+      else if (modalOpen())
+        (document.activeElement ?? document.body).dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+        )
       else if (mobileEditorOpen.value) closeMobileEditor()
-      history.pushState(null, '')
+      // No slide of its own: iOS has already moved the screen under the finger.
+      else if (mobileTab.value === 'browse' && !justSwipedBack()) closePlace(undefined)
+      // Every screen made its own entry on the way in; this is the last one.
+      if (!historyDepth()) markHistory()
     }
-    history.pushState(null, '')
+    enterCompact()
+    markHistory()
     addEventListener('popstate', onPop)
     return () => removeEventListener('popstate', onPop)
   }, [mode])
@@ -603,7 +631,7 @@ export function App() {
             {mobileTab.value === 'notes' && <NoteList />}
             {mobileTab.value === 'tasks' && <MobileTasks />}
             {mobileTab.value === 'calendar' && <MobileCalendar />}
-            {mobileTab.value === 'more' && <MobileMore />}
+            {mobileTab.value === 'browse' && <Browse />}
             <MobileNav />
             {editorOverlay && (
               <div class="editor-overlay">

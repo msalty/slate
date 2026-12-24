@@ -105,7 +105,13 @@ function Prompt({ d }: { d: Opened }) {
               autocorrect="off"
               spellcheck={false}
               onInput={(e) => setValue((e.target as HTMLInputElement).value)}
-              onKeyDown={(e) => e.key === 'Enter' && submit()}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter') return
+                // Closing gives the focus back to the button that opened this,
+                // and the rest of the same key press would click it again.
+                e.preventDefault()
+                submit()
+              }}
             />
             {d.hint && <small>{d.hint}</small>}
           </label>

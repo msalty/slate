@@ -42,6 +42,31 @@
     -->
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1c1c1e" />
+    <!--
+      Which scheme the page is in, known before any stylesheet has loaded: it is
+      what the browser colours the blank page with, and what it goes by for the
+      parts it draws itself. App.tsx narrows it to the theme picked in Settings.
+    -->
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      /*
+        A theme picked in Settings, applied before the first paint. The setting
+        itself is in IndexedDB, which cannot be read this early, so App.tsx
+        leaves a copy in localStorage. Without it, an app set to Dark on a phone
+        in light mode starts white, and whatever the system samples at launch
+        (Android's bar at the bottom of the screen) samples white.
+      */
+      try {
+        var t = localStorage.getItem('slate.theme')
+        if (t === 'dark' || t === 'light') {
+          document.documentElement.setAttribute('data-theme', t)
+          document.querySelector('meta[name="color-scheme"]').content = t
+          document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) {
+            m.content = t === 'dark' ? '#1c1c1e' : '#ffffff'
+          })
+        }
+      } catch (e) {}
+    </script>
     <meta name="description" content="Local-first markdown notes that sync everywhere." />
     <!-- The standard tag; Chrome deprecated the apple-prefixed one. -->
     <meta name="mobile-web-app-capable" content="yes" />
@@ -107,9 +132,9 @@
         background: #1c1c1e;
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-KInrO6rw.js"></script>
+    <script type="module" crossorigin src="./assets/index-DFgN0SLg.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/codemirror-hz8TBQVu.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-CusfoO7r.css">
+    <link rel="stylesheet" crossorigin href="./assets/index-9Jhf8pzy.css">
   <link rel="manifest" href="./manifest.webmanifest"></head>
   <body>
     <div id="app"></div>

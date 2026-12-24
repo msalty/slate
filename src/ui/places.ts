@@ -195,7 +195,7 @@ function countOf(n: number, noun: 'note' | 'task'): string {
  * not have it: alphabetical is the right order to *read* a list of tags in and
  * the wrong order to *guess* one in.
  */
-export function matchPlaces(raw: string): PlaceResult {
+export function matchPlaces(raw: string, plainLimit = PLAIN_LIMIT): PlaceResult {
   const { mode, kinds, term } = parsePaletteQuery(raw)
   // `>` is asking for the commands; no collection is an answer to it.
   if (mode === 'commands') return { places: [], total: 0 }
@@ -282,6 +282,6 @@ export function matchPlaces(raw: string): PlaceResult {
       b.size - a.size ||
       a.place.label.localeCompare(b.place.label, undefined, { numeric: true }),
   )
-  const limit = mode === 'places' ? PREFIXED_LIMIT : PLAIN_LIMIT
+  const limit = mode === 'places' ? PREFIXED_LIMIT : plainLimit
   return { places: scored.slice(0, limit).map((s) => s.place), total: scored.length }
 }

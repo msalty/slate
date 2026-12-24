@@ -1,6 +1,6 @@
 /** UI-only state: what's selected, what's filtered, which panels are open. */
 
-import { computed, signal } from '@preact/signals'
+import { batch, computed, signal } from '@preact/signals'
 import {
   contentNotes,
   getEntry,
@@ -60,6 +60,15 @@ export const query = signal('')
  */
 export function setScope(s: Scope) {
   navigations++
+  /*
+   * On a phone a folder, a tag or any other collection is a screen inside
+   * Browse, so choosing one from anywhere opens that screen; and the task list
+   * is a tab. What is left, everything and a day, only changes what is listed.
+   */
+  if (layoutMode.value === 'compact') {
+    if (isBrowsePlace(s)) return openPlace(s)
+    if (s.kind === 'tasks') return showTab('tasks')
+  }
   query.value = ''
   scope.value = s
 }
@@ -87,9 +96,15 @@ export function navigationMark(): number {
  * the app comes through here, and lands you on the list it just chose.
  */
 export function goToScope(s: Scope) {
+  if (layoutMode.value !== 'compact') return setScope(s)
+  if (s.kind === 'all') {
+    showTab('notes')
+  } else if (s.kind === 'day') {
+    selectedDay.value = startOfDay(s.date)
+    calendarMonth.value = startOfDay(s.date)
+    showTab('calendar')
+  }
   setScope(s)
-  if (layoutMode.value !== 'compact') return
-  mobileTab.value = 'notes'
   closeMobileEditor()
 }
 
@@ -205,11 +220,199 @@ export const toast = signal<Toast | undefined>(undefined)
 
 /* ------------------------------------------------------------ mobile shell */
 
-export type MobileTab = 'notes' | 'tasks' | 'calendar' | 'more'
+export type MobileTab = 'notes' | 'tasks' | 'calendar' | 'browse'
 
 export const mobileTab = signal<MobileTab>('notes')
 /** On compact, the editor is pushed over the tab as a full-screen view. */
 export const mobileEditorOpen = signal(false)
+
+/**
+ * Somewhere inside the Browse tab: any collection the list can show, and the
+ * full list of Tag Folders, which is a place on a phone and nowhere else.
+ */
+export type BrowsePlace =
+  | Extract<Scope, { kind: 'folder' | 'smart' | 'tag' | 'files' | 'unlinked' | 'trash' | 'shared' }>
+  | { kind: 'tagfolders' }
+
+export interface BrowseStep {
+  at: BrowsePlace
+  /**
+   * Where this was opened from, when that was not the screen beneath it: a tag
+   * tapped in a note goes back to the note.
+   */
+  from?: { tab: MobileTab; note?: string }
+  /** What was typed here, and how far down it was, for coming back to. */
+  query?: string
+  scroll?: number
+}
+
+/**
+ * The screens open in Browse, outermost first. Empty is Browse itself.
+ *
+ * A stack rather than one place, because Back has to mean "where I was", and
+ * a folder opened from its parent, from a tag and from a search were three
+ * different places to have been.
+ */
+export const browseStack = signal<BrowseStep[]>([])
+
+/** Which way the last step went, for the screen to arrive from that side. */
+export const browseMove = signal<'in' | 'out' | undefined>(undefined)
+
+export function isBrowsePlace(s: Scope): s is Extract<Scope, BrowsePlace> {
+  return s.kind !== 'all' && s.kind !== 'day' && s.kind !== 'tasks'
+}
+
+export function samePlace(a: BrowsePlace, b: BrowsePlace): boolean {
+  if (a.kind === 'folder' && b.kind === 'folder') return a.path === b.path
+  if (a.kind === 'smart' && b.kind === 'smart') return a.id === b.id
+  if (a.kind === 'tag' && b.kind === 'tag') return a.tag === b.tag
+  return a.kind === b.kind
+}
+
+/** What was typed in Notes, kept while another tab has the search. */
+let notesQuery = ''
+
+/** Put away what the screen being left had typed in it. */
+function leaveScreen() {
+  if (mobileTab.value === 'notes') notesQuery = query.value
+  else if (mobileTab.value === 'browse') {
+    const top = browseStack.value.at(-1)
+    if (top) top.query = query.value
+  }
+}
+
+/** Point the list at the screen that is now showing. */
+function enterScreen() {
+  const top = mobileTab.value === 'browse' ? browseStack.value.at(-1) : undefined
+  const next: Scope = top && top.at.kind !== 'tagfolders' ? top.at : { kind: 'all' }
+  if (next.kind === 'all' ? scope.value.kind !== 'all' : next !== scope.value) scope.value = next
+  query.value = top ? (top.query ?? '') : mobileTab.value === 'notes' ? notesQuery : ''
+}
+
+/**
+ * One more entry in the browser's history for each screen opened, so that Back
+ * has something to go back through. Made here, inside the tap that opened the
+ * screen: Chrome skips an entry a page made without one, and two presses of
+ * Back in a row would close the app from inside a folder.
+ */
+export function markHistory() {
+  if (typeof history === 'undefined') return
+  history.pushState({ slate: historyDepth() + 1 }, '')
+}
+export function historyDepth(): number {
+  if (typeof history === 'undefined') return 0
+  const n = (history.state as { slate?: unknown } | null)?.slate
+  return typeof n === 'number' ? n : 0
+}
+
+/** Open a screen in Browse, over whatever is showing. */
+export function openPlace(at: BrowsePlace) {
+  const tab = mobileTab.value
+  const note = mobileEditorOpen.value ? activePath.value : undefined
+  const top = browseStack.value.at(-1)
+  if (tab === 'browse' && !note && top && samePlace(top.at, at)) return
+  navigations++
+  leaveScreen()
+  const from = tab === 'browse' && !note ? undefined : { tab, note }
+  batch(() => {
+    browseStack.value = [...browseStack.value, { at, from }]
+    browseMove.value = 'in'
+    mobileTab.value = 'browse'
+    if (note) closeMobileEditor()
+    enterScreen()
+  })
+  markHistory()
+}
+
+/**
+ * Leave the screen on top, for wherever it was opened from. False when Browse
+ * is already at its first screen and there is nowhere to go.
+ */
+export function closePlace(move: 'out' | undefined = 'out'): boolean {
+  const left = browseStack.value.at(-1)
+  if (!left) return false
+  navigations++
+  batch(() => {
+    browseStack.value = browseStack.value.slice(0, -1)
+    browseMove.value = move
+    if (left.from) {
+      mobileTab.value = left.from.tab
+      if (left.from.note && getEntry(left.from.note)) openNote(left.from.note)
+    }
+    enterScreen()
+  })
+  return true
+}
+
+/** When a swipe last went back, in case the system read the same swipe as Back. */
+let swipedAt = 0
+export function swipedBack() {
+  swipedAt = Date.now()
+  closePlace()
+}
+export function justSwipedBack(): boolean {
+  return Date.now() - swipedAt < 400
+}
+
+/**
+ * Go to a tab. Browse is where it was left; pressing it again goes to its first
+ * screen, the way every tab bar on a phone works.
+ */
+export function showTab(tab: MobileTab) {
+  if (tab === mobileTab.value) {
+    if (tab !== 'browse' || !browseStack.value.length) return
+    batch(() => {
+      browseStack.value = []
+      browseMove.value = 'out'
+      enterScreen()
+    })
+    return
+  }
+  leaveScreen()
+  batch(() => {
+    mobileTab.value = tab
+    browseMove.value = undefined
+    enterScreen()
+  })
+}
+
+/**
+ * The places have changed under the stack: a folder was renamed or moved, or
+ * something was deleted. `now` answers where a place is, or nothing if it has
+ * gone, and a screen that has gone is one nobody can go back to.
+ */
+export function settlePlaces(now: (at: BrowsePlace) => BrowsePlace | undefined) {
+  const next: BrowseStep[] = []
+  for (const step of browseStack.value) {
+    const at = now(step.at)
+    if (at) next.push(at === step.at ? step : { ...step, at })
+  }
+  batch(() => {
+    if (next.length < browseStack.value.length) browseMove.value = 'out'
+    browseStack.value = next
+    if (mobileTab.value === 'browse') enterScreen()
+  })
+}
+
+/**
+ * The window has just become phone-sized, with the wide layout's list on
+ * something. A collection is a screen in Browse, so that is where it opens.
+ */
+export function enterCompact() {
+  const s = scope.value
+  const top = browseStack.value.at(-1)
+  batch(() => {
+    if (isBrowsePlace(s)) {
+      if (!top || !samePlace(top.at, s)) browseStack.value = [{ at: s, query: query.value }]
+      mobileTab.value = 'browse'
+    } else {
+      if (mobileTab.value === 'browse') browseStack.value = []
+      if (s.kind === 'tasks') mobileTab.value = 'tasks'
+      if (mobileTab.value !== 'calendar' && s.kind !== 'all') scope.value = { kind: 'all' }
+    }
+    browseMove.value = undefined
+  })
+}
 
 /**
  * The note that asked to be opened for writing rather than reading.
@@ -262,7 +465,10 @@ export function openNote(
   openForWriting = opts?.editing ? path : undefined
   openCaret = opts?.editing ? opts.caret : undefined
   activePath.value = path
-  if (layoutMode.value === 'compact') mobileEditorOpen.value = true
+  if (layoutMode.value === 'compact' && !mobileEditorOpen.value) {
+    mobileEditorOpen.value = true
+    markHistory()
+  }
 }
 
 /**
@@ -533,7 +739,8 @@ const noteHits = computed<SearchHit[]>(() => {
    * It costs nothing to ask for. The scorer already reads and ranks every
    * candidate; the limit only decides where the array is sliced.
    */
-  return search(searchQuery.value.text, searchQuery.value.node ? Infinity : LIST_LIMIT)
+  const filtered = !!searchQuery.value.node || searchesPlace.value
+  return search(searchQuery.value.text, filtered ? Infinity : LIST_LIMIT)
 })
 
 /**
@@ -643,12 +850,43 @@ function fileComparator(sort: AppSettings['sortBy']): (a: VaultFile, b: VaultFil
 const MONTH_HEADING: Intl.DateTimeFormatOptions = { month: 'long', year: 'numeric' }
 
 /** The notes shown in the middle column, after scope and search are applied. */
+/**
+ * Whether a search stays inside the screen it is typed on.
+ *
+ * On a phone a folder is a screen of its own, with *Search in Work* written in
+ * its box, and Notes has the search for everything. Beside a sidebar there is
+ * one box for the whole window, and it goes on searching the whole vault.
+ */
+const searchesPlace = computed(() => {
+  const k = scope.value.kind
+  return layoutMode.value === 'compact' && (k === 'folder' || k === 'smart' || k === 'tag')
+})
+
+/** Every note in the collection being shown, before order or search. */
+function notesIn(s: Scope): NoteIndexEntry[] {
+  switch (s.kind) {
+    case 'folder':
+      return notes.value.filter((n) => n.folder === s.path || n.folder.startsWith(`${s.path}/`))
+    case 'smart':
+      // Goes through the folder rather than its raw rule so inheritance from
+      // parent folders and the group-folder union are both applied.
+      return smartFolderById(s.id) ? notesForSmartFolder(s.id) : []
+    case 'tag':
+      return contentNotes.value.filter((n) =>
+        n.tags.some((t) => t === s.tag || t.startsWith(`${s.tag}/`)),
+      )
+    default:
+      return contentNotes.value
+  }
+}
+
 export const visibleNotes = computed<NoteIndexEntry[]>(() => {
   // A scope showing files, tasks or deleted things has its own list below and
   // no notes to contribute, searching or not.
   if (searchKind.value !== 'notes') return []
   if (searching.value) {
     const node = searchQuery.value.node
+    const here = searchesPlace.value ? new Set(notesIn(scope.value).map((n) => n.path)) : undefined
     /*
      * Words and a rule are two different jobs, in this order: the words rank,
      * the rule filters what they ranked. A rule on its own has nothing to rank
@@ -656,9 +894,12 @@ export const visibleNotes = computed<NoteIndexEntry[]>(() => {
      * which is also the order they go back to the moment the words are deleted.
      */
     if (!terms.value.length) {
-      return [...notesMatching(node!)].sort(comparator(settings.value.sortBy))
+      return notesMatching(node!)
+        .filter((n) => !here || here.has(n.path))
+        .sort(comparator(settings.value.sortBy))
     }
-    const hits = noteHits.value.map((h) => h.entry)
+    const ranked = noteHits.value.map((h) => h.entry)
+    const hits = here ? ranked.filter((n) => here.has(n.path)) : ranked
     /*
      * Cut here rather than in the search, so the cap is over what survived the
      * rule rather than over what it was about to be applied to.
@@ -679,7 +920,7 @@ export const visibleNotes = computed<NoteIndexEntry[]>(() => {
       ? hits
           .filter((n) => about(n) && evaluateQuery(node, contextFor(n)))
           .slice(0, LIST_LIMIT)
-      : hits
+      : hits.slice(0, LIST_LIMIT)
   }
 
   const s = scope.value
@@ -688,17 +929,13 @@ export const visibleNotes = computed<NoteIndexEntry[]>(() => {
 
   switch (s.kind) {
     case 'folder':
-      list = notes.value.filter((n) => n.folder === s.path || n.folder.startsWith(`${s.path}/`))
+      list = notesIn(s)
+      // A phone lists the folders inside it above these, each with its own.
+      if (layoutMode.value === 'compact') list = list.filter((n) => n.folder === s.path)
       break
     case 'smart':
-      // Goes through the folder rather than its raw rule so inheritance from
-      // parent folders and the group-folder union are both applied.
-      list = smartFolderById(s.id) ? notesForSmartFolder(s.id) : []
-      break
     case 'tag':
-      list = contentNotes.value.filter((n) =>
-        n.tags.some((t) => t === s.tag || t.startsWith(`${s.tag}/`)),
-      )
+      list = notesIn(s)
       break
     case 'day': {
       const paths = new Set(notesByDay.value.get(startOfDay(s.date)) ?? [])

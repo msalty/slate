@@ -1685,9 +1685,6 @@ button.property-kind:hover {
   font-size: 15px;
   border-radius: 10px;
 }
-.cal-big .cal-title {
-  font-size: 19px;
-}
 .cal-big .cal-dow {
   font-size: 11px;
   padding-bottom: 7px;
@@ -1862,9 +1859,6 @@ button.property-kind:hover {
   font-size: 12px;
   color: var(--text-faint);
 }
-.rail-day-head-big strong {
-  font-size: 17px;
-}
 /*
  * Everything in the group hangs off the day above it, so the first section
  * needs less air over it than the ones that follow — it is already under its
@@ -1950,6 +1944,10 @@ button.property-kind:hover {
   border-top: 0;
   margin-top: 0;
   padding-top: 0;
+}
+/* A section's rows. The phone draws them as a card; elsewhere it is not there. */
+.rail-rows {
+  display: contents;
 }
 /*
  * The day's tasks, under the day's notes. Air rather than a rule: a row with a
