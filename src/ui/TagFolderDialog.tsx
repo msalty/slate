@@ -27,6 +27,7 @@ import { setTagFolderOpen } from '../core/disclosure'
 import { describeQuery, parseQuery, type QueryNode } from '../core/tagquery'
 import { notify, setScope } from './state'
 import { IconClose } from './Icons'
+import { layoutMode } from './layout'
 import { claimEscape, useModalLayer } from './modal'
 
 const editing = signal<Partial<SmartFolder> | null>(null)
@@ -159,7 +160,8 @@ export function TagFolderDialog() {
     // chain above it, which is the one case where opening a folder is not
     // something the person did by hand.
     for (const a of smartFolderAncestors(saved.id)) setTagFolderOpen(a.id, true)
-    setScope({ kind: 'smart', id: saved.id })
+    // On a phone an edit was asked for on a screen that already shows the result.
+    if (!draft.id || layoutMode.value !== 'compact') setScope({ kind: 'smart', id: saved.id })
     notify(draft.id ? 'Tag Folder updated' : 'Tag Folder created')
   }
 

@@ -100,6 +100,23 @@ function offerDailyNote(day: number) {
   })
 }
 
+/** Move the month on show by this many months. */
+export function shiftMonth(delta: number) {
+  const d = new Date(calendarMonth.value)
+  d.setDate(1)
+  d.setMonth(d.getMonth() + delta)
+  calendarMonth.value = startOfDay(d)
+}
+
+/** Back to today, and the month it is in. */
+export function goToToday() {
+  const today = startOfDay(Date.now())
+  calendarMonth.value = today
+  selectedDay.value = today
+  setScope({ kind: 'day', date: today })
+}
+
+/** `big` is the phone's, whose screen has its own heading over the month. */
 export function CalendarPanel({ big = false }: { big?: boolean }) {
   const anchor = calendarMonth.value
   const anchorDate = new Date(anchor)
@@ -108,42 +125,30 @@ export function CalendarPanel({ big = false }: { big?: boolean }) {
   const today = startOfDay(Date.now())
   const days = monthGrid(anchor)
 
-  const shift = (delta: number) => {
-    const d = new Date(anchor)
-    d.setDate(1)
-    d.setMonth(d.getMonth() + delta)
-    calendarMonth.value = startOfDay(d)
-  }
-
   return (
     <div class={big ? 'cal cal-big' : 'cal'}>
-      <div class="cal-head">
-        <div class="cal-title">
-          {anchorDate.toLocaleDateString(undefined, { month: 'short' })}{' '}
-          <em>{anchorDate.getFullYear()}</em>
+      {!big && (
+        <div class="cal-head">
+          <div class="cal-title">
+            {anchorDate.toLocaleDateString(undefined, { month: 'short' })}{' '}
+            <em>{anchorDate.getFullYear()}</em>
+          </div>
+          <button class="icon-btn" onClick={() => shiftMonth(-1)} aria-label="Previous month">
+            <IconChevronLeft size={17} />
+          </button>
+          <button class="icon-btn cal-today" onClick={goToToday}>
+            TODAY
+          </button>
+          <button class="icon-btn" onClick={() => shiftMonth(1)} aria-label="Next month">
+            <IconChevronRight size={17} />
+          </button>
         </div>
-        <button class="icon-btn" onClick={() => shift(-1)} aria-label="Previous month">
-          <IconChevronLeft size={17} />
-        </button>
-        <button
-          class="icon-btn cal-today"
-          onClick={() => {
-            calendarMonth.value = today
-            selectedDay.value = today
-            setScope({ kind: 'day', date: today })
-          }}
-        >
-          TODAY
-        </button>
-        <button class="icon-btn" onClick={() => shift(1)} aria-label="Next month">
-          <IconChevronRight size={17} />
-        </button>
-      </div>
+      )}
 
       <div class="cal-grid" role="grid">
         {DOW.map((d) => (
           <div key={d} class="cal-dow" role="columnheader">
-            {d.slice(0, big ? 3 : 3)}
+            {d}
           </div>
         ))}
         {days.map((day) => {
@@ -158,7 +163,8 @@ export function CalendarPanel({ big = false }: { big?: boolean }) {
               role="gridcell"
               data-outside={outside ? '1' : '0'}
               data-today={day === today ? '1' : '0'}
-              aria-pressed={isSelected}
+              // The phone's panels are always about one day, so one is always marked.
+              aria-pressed={big ? railDay() === day : isSelected}
               aria-label={
                 owed
                   ? `${new Date(day).toDateString()}, ${count} notes, ${owed} due`
@@ -220,7 +226,7 @@ export function CalendarPanel({ big = false }: { big?: boolean }) {
  * what you did this morning is part of what the day was.
  */
 /** The day every panel under the calendar is about. */
-function railDay(): number {
+export function railDay(): number {
   return scope.value.kind === 'day' ? startOfDay(scope.value.date) : selectedDay.value
 }
 
@@ -237,12 +243,12 @@ function railDay(): number {
  * line here that is a *name* rather than a label. "Today" replaces the weekday
  * when it is today: the one fact worth more than which day of the week it is.
  */
-export function RailDayHead({ big = false }: { big?: boolean } = {}) {
+export function RailDayHead() {
   const day = railDay()
   const isToday = day === startOfDay(Date.now())
   const d = new Date(day)
   return (
-    <div class={big ? 'rail-day-head rail-day-head-big' : 'rail-day-head'}>
+    <div class="rail-day-head">
       <strong>{d.toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}</strong>
       <span>{isToday ? 'Today' : d.toLocaleDateString(undefined, { weekday: 'long' })}</span>
     </div>
@@ -271,80 +277,85 @@ export function AgendaPanel({ big = false }: { big?: boolean } = {}) {
           <IconPlus size={14} />
         </button>
       </h3>
-      {events.length === 0 ? (
-        <p class="rail-empty">Nothing scheduled.</p>
-      ) : (
-        events.map((e) => {
-          const ev = e.event!
-          const zone = eventZoneLabel(ev, day)
-          // A `tz:` nothing can read is shown rather than swallowed: the row
-          // would otherwise look like any other and be silently hours out.
-          const broken = eventZoneProblem(ev)
-          const title = eventTitle(e.title, ev.title, e.source !== undefined)
-          /*
-           * The meeting's own clock went beside the name as text — "02:30 PM
-           * Budapest" — and, never giving up width, left a long name room for
-           * three letters. It is a glyph now, and the words are in the row's
-           * hover text along with the whole name, which the rail cuts short.
-           */
-          const zoneNote = broken
-            ? `${broken} is not a time zone this browser knows, so it is being ignored`
-            : zone
-          const row = (
-            <button
-              key={e.path}
-              class="agenda-row"
-              data-past={eventIsPast(ev, now) ? '1' : '0'}
-              title={zoneNote ? `${title}\n${zoneNote}` : title}
-              onClick={() => openNote(e.path)}
-            >
-              <span class="agenda-when">{eventTimeLabel(ev, day)}</span>
-              <span class="agenda-what">{title}</span>
-              {zoneNote && (
-                <span
-                  class="agenda-zone"
-                  data-invalid={broken ? '1' : undefined}
-                  role="img"
-                  aria-label={zoneNote}
-                >
-                  <IconGlobe size={12} />
-                </span>
-              )}
-            </button>
-          )
-          /*
-           * A meeting an importer keeps is a page, so the row carries the way
-           * to write about it — the same action as the note's own banner, and
-           * the one a day is most often opened for.
-           */
-          if (e.source === undefined) return row
-          /*
-           * Lit when you have written about it, so a day can be read for what
-           * is written up without opening anything — the difference between
-           * the meeting you took notes in and the three you only sat through.
-           */
-          const written = notesForMeeting(e.path).length > 0
-          return (
-            <div key={e.path} class="agenda-item">
-              {row}
+      <div class="rail-rows">
+        {events.length === 0 ? (
+          <p class="rail-empty">Nothing scheduled.</p>
+        ) : (
+          events.map((e) => {
+            const ev = e.event!
+            const zone = eventZoneLabel(ev, day)
+            // A `tz:` nothing can read is shown rather than swallowed: the row
+            // would otherwise look like any other and be silently hours out.
+            const broken = eventZoneProblem(ev)
+            const title = eventTitle(e.title, ev.title, e.source !== undefined)
+            /*
+             * The meeting's own clock went beside the name as text — "02:30 PM
+             * Budapest" — and, never giving up width, left a long name room for
+             * three letters. It is a glyph now, and the words are in the row's
+             * hover text along with the whole name, which the rail cuts short.
+             */
+            const zoneNote = broken
+              ? `${broken} is not a time zone this browser knows, so it is being ignored`
+              : zone
+            const row = (
               <button
-                class="agenda-notes"
-                data-written={written ? '1' : '0'}
-                onClick={() => void openNotesAbout(e.path)}
-                aria-label={written ? `Open your notes on ${title}` : `Write notes on ${title}`}
-                title={written ? 'Open your notes on this meeting' : 'Write notes on this meeting'}
+                key={e.path}
+                class="agenda-row"
+                data-past={eventIsPast(ev, now) ? '1' : '0'}
+                title={zoneNote ? `${title}\n${zoneNote}` : title}
+                onClick={() => openNote(e.path)}
               >
-                <IconPencil size={13} />
+                <span class="agenda-when">{eventTimeLabel(ev, day)}</span>
+                <span class="agenda-what">{title}</span>
+                {zoneNote && (
+                  <span
+                    class="agenda-zone"
+                    data-invalid={broken ? '1' : undefined}
+                    role="img"
+                    aria-label={zoneNote}
+                  >
+                    <IconGlobe size={12} />
+                  </span>
+                )}
               </button>
-            </div>
-          )
-        })
-      )}
+            )
+            /*
+             * A meeting an importer keeps is a page, so the row carries the way
+             * to write about it — the same action as the note's own banner, and
+             * the one a day is most often opened for.
+             */
+            if (e.source === undefined) return row
+            /*
+             * Lit when you have written about it, so a day can be read for what
+             * is written up without opening anything — the difference between
+             * the meeting you took notes in and the three you only sat through.
+             */
+            const written = notesForMeeting(e.path).length > 0
+            return (
+              <div key={e.path} class="agenda-item">
+                {row}
+                <button
+                  class="agenda-notes"
+                  data-written={written ? '1' : '0'}
+                  onClick={() => void openNotesAbout(e.path)}
+                  aria-label={written ? `Open your notes on ${title}` : `Write notes on ${title}`}
+                  title={written ? 'Open your notes on this meeting' : 'Write notes on this meeting'}
+                >
+                  <IconPencil size={13} />
+                </button>
+              </div>
+            )
+          })
+        )}
+      </div>
     </div>
   )
 }
 
-export function DayNotesPanel({ omitScoped = false }: { omitScoped?: boolean } = {}) {
+export function DayNotesPanel({
+  omitScoped = false,
+  big = false,
+}: { omitScoped?: boolean; big?: boolean } = {}) {
   const day = railDay()
   /*
    * `omitScoped` drops the section — header, list and the offer under it — when
@@ -379,17 +390,28 @@ export function DayNotesPanel({ omitScoped = false }: { omitScoped?: boolean } =
         Notes
         <span class="spacer" />
         {list.length > 0 && <span>{list.length}</span>}
-      </h3>
-      {list.length === 0 ? (
-        <p class="rail-empty">Nothing written on this day.</p>
-      ) : (
-        list.map((n) => (
-          <button key={n.path} class="day-note-row" onClick={() => openNote(n.path)}>
-            {n.title}
+        {big && !hasDaily && (
+          <button
+            class="rail-group-btn"
+            onClick={() => void openDailyNote(day)}
+            aria-label="Create daily note"
+          >
+            <IconPlus size={14} />
           </button>
-        ))
-      )}
-      {!hasDaily && (
+        )}
+      </h3>
+      <div class="rail-rows">
+        {list.length === 0 ? (
+          <p class="rail-empty">Nothing written on this day.</p>
+        ) : (
+          list.map((n) => (
+            <button key={n.path} class="day-note-row" onClick={() => openNote(n.path)}>
+              {n.title}
+            </button>
+          ))
+        )}
+      </div>
+      {!hasDaily && !big && (
         <button
           class="day-create-row"
           onClick={() => void openDailyNote(day)}
@@ -443,11 +465,13 @@ export function DayTasksPanel() {
           <IconPlus size={14} />
         </button>
       </h3>
-      {due.length === 0 ? (
-        <p class="rail-empty">Nothing due on this day.</p>
-      ) : (
-        due.map((t) => <TaskRow key={t.id} task={t} />)
-      )}
+      <div class="rail-rows">
+        {due.length === 0 ? (
+          <p class="rail-empty">Nothing due on this day.</p>
+        ) : (
+          due.map((t) => <TaskRow key={t.id} task={t} />)
+        )}
+      </div>
     </div>
   )
 }
@@ -459,7 +483,7 @@ export function DayTasksPanel() {
  * to — and on a desktop, where the phone's + is not on screen, this is the way
  * in that isn't the command palette.
  */
-function AddTaskRow({
+export function AddTaskRow({
   day,
   due,
   label = 'Add task',
@@ -483,14 +507,14 @@ function AddTaskRow({
  * a thousand rows of DOM cost something on every keystroke. The count is said
  * out loud rather than silently dropped — a cap you cannot see is a lie.
  */
-const CAP = 200
+export const TASK_CAP = 200
 
 /**
  * One task, wherever a task appears: the rail, the phone tab, a Tag Folder that
  * gathers tasks, and the day panel. Same checkbox, same date chip, so ticking
  * one is the same act everywhere and always writes to the note it lives on.
  */
-function TaskRow({
+export function TaskRow({
   task: t,
   showNote = true,
   terms = [],
@@ -676,11 +700,11 @@ export function TasksPanel({
         groups.map((g) => (
           <Fragment key={g.key}>
             {g.label && <div class="task-group">{g.label}</div>}
-            {g.items.slice(0, CAP).map((t) => (
+            {g.items.slice(0, TASK_CAP).map((t) => (
               <TaskRow key={t.id} task={t} showNote={by !== 'note'} terms={hlTerms} />
             ))}
-            {g.items.length > CAP && (
-              <div class="task-more">and {g.items.length - CAP} more</div>
+            {g.items.length > TASK_CAP && (
+              <div class="task-more">and {g.items.length - TASK_CAP} more</div>
             )}
           </Fragment>
         ))

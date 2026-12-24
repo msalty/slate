@@ -20,7 +20,7 @@ npm run dev            # http://localhost:5173
 npm run build          # typecheck + production build into dist/
 npm run preview        # serve the production build
 npm test               # 1988 unit, two-device sync and folder round-trip tests
-node scripts/smoke.mjs # 909-check browser smoke test against dist/
+node scripts/smoke.mjs # 923-check browser smoke test against dist/
 node scripts/encryption-smoke.mjs # encryption, end to end, in the browser
 ```
 
@@ -1869,7 +1869,7 @@ to anyway, so it costs one canvas operation and saves tokens.
 
 | | Shows | Side panels |
 |---|---|---|
-| **Phone** (< 760px) | One tab at a time, bottom pill bar: Notes · Tasks · **+** · Calendar · More | Everything else lives in More |
+| **Phone** (< 760px) | One tab at a time, bottom pill bar: Notes · Tasks · **+** · Calendar · Browse | Folders, Tag Folders, tags and everything else live in Browse |
 | **Mid-size** (760–1180px) | Note list + editor | Sidebar and calendar open as dismissable drawers |
 | **Wide** (≥ 1180px) | Sidebar + list + editor | Calendar sits inline from 1400px, a drawer below that |
 
@@ -2093,13 +2093,36 @@ for the vault root — the pointer shorthand for *Move to…* in the note's own
 menu, which is still what touch uses and still what a keyboard reaches. A folder
 lights up only for a note it does not already hold.
 
-On a phone the editor opens full-screen over whichever tab you came from, so
-tapping a note in Tasks and pressing back returns you to Tasks. Android's back
-button closes the editor before it leaves the app. Long-press any note, folder
-or Tag Folder for an action sheet; right-click does the same on a desktop.
+### On a phone
+
+**Browse is the sidebar, as places you go into.** Tag Folders are colored tiles
+at the top, six at most in the order you keep them in, with *See all* for the
+rest; then the folder tree, the tags, and Files, Deleted, sync and Settings. The
+box at the top finds a folder, a tag or a note by name. Each heading folds away
+and stays folded.
+
+A folder opens as a screen of its own: the folders inside it, then the notes
+that are directly in it. The number beside a folder counts everything inside it,
+its subfolders' notes included. A Tag Folder's screen has its rule under its
+name, which is also the button that edits it, and each note says which folder it
+is really in. **Search in Work** stays in Work; the search in Notes covers the
+whole vault.
+
+**Going back is where you were.** The button at the top left names it, a swipe
+to the right from anywhere does the same, and so does Android's Back, which
+closes a menu or a dialog first if one is open. A tag tapped in a note goes back
+to the note. Notes always lists every note, whatever Browse has open, and Browse
+stays where you left it; pressing its tab again goes to its first screen.
+
+The editor opens full-screen over whichever tab you came from, so tapping a note
+in Tasks and pressing back returns you to Tasks. Long-press any note, folder,
+Tag Folder or tag for an action sheet; right-click does the same on a desktop.
 Swipe a note, a file or a deleted note to the left for its actions, the way a
-mail app does. A Tag Folder's rule is editable from the phone too — its scope
-bar above the list carries an **Edit** next to the **Close**.
+mail app does.
+
+**Tasks** is in cards by due date, or by note from its **⋮** menu, with the
+finished ones folded into a row at the end. **Calendar** is the month, then the
+chosen day's agenda, tasks and notes.
 
 ## Keyboard
 
@@ -2146,7 +2169,7 @@ is the one you are in.
 
 **Where it is.** The head of the sidebar, which used to read "Slate", is the
 vault's name and the switcher. Click it for the list, *New vault…* and *Manage
-vaults…*; on a phone the same menu is a row at the top of More. Settings →
+vaults…*; on a phone the same menu is a row at the top of Browse. Settings →
 Vaults is where they are renamed, recoloured and removed.
 
 **With one vault you would not know.** No colour, no stripe, no second name —
@@ -2262,7 +2285,7 @@ the encrypted notes are gone for good; no one can reset them, Slate included.
   saved encrypted.
 
 **Locked and unlocked.** The padlock at the head of the sidebar (on a phone,
-at the top of More) shows the vault's state, and is how you lock and
+at the top of Browse) shows the vault's state, and is how you lock and
 unlock it. The whole vault is locked or unlocked together; there is no
 per-note password.
 
@@ -2496,7 +2519,7 @@ through those once every device has synced and keep the right one.
 one folder inside several people's vaults: *Family*, say, beside your own notes,
 where everyone in it can read and write. No other server has them, and a vault
 without one works exactly as this page describes. They are under **Shared** in the
-sidebar, or *More → Shared* on a phone, which is there only with that server.
+sidebar, or *Browse → Shared* on a phone, which is there only with that server.
 
 *New shared folder* asks for a name and who to invite. The folder starts empty,
 and notes go in the way they go into any folder: drag them, or use *Move to…*.
@@ -3130,7 +3153,11 @@ src/
    ├─ VaultSwitcher.tsx  the sidebar head: which vault this is, and the menu
    │                 that changes it
    ├─ VaultsCard.tsx Settings › Vaults — rename, recolour, remove
-   ├─ Mobile.tsx     phone tab bar and full-screen tab views
+   ├─ Mobile.tsx     the phone's tab bar, and its Tasks and Calendar tabs
+   ├─ Browse.tsx     the phone's Browse tab, and the folder, Tag Folder and
+   │                 tag screens that open from it
+   ├─ folderMenus.ts what a folder, a Tag Folder and a tag can have done to
+   │                 them, for the sidebar and Browse alike
    └─ RelatedProbe.tsx  a lab bench for core/related.ts, at `?probe=related`
                      and nowhere else — lazily loaded, so neither it nor the
                      scoring is in the bundle an ordinary load fetches
@@ -3445,7 +3472,7 @@ and that is a better argument for the rail than the outline ever was.
 
 ```bash
 npm test                # 1988 unit + two-device sync + folder round-trip tests
-node scripts/smoke.mjs  # 908 checks in headless Chromium against dist/
+node scripts/smoke.mjs  # 923 checks in headless Chromium against dist/
 node scripts/encryption-smoke.mjs  # encryption, end to end, from an empty vault
 node scripts/embeds-smoke.mjs  # embedded pages, against stand-ins for the sites
 node scripts/shots.mjs  # regenerate screenshots/

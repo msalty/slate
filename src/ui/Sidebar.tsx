@@ -11,36 +11,24 @@ import {
   setTagFolderOpen,
 } from '../core/disclosure'
 import {
-  canNudgeSmartFolder,
-  createFolder,
-  deleteSmartFolder,
-  deleteSmartFolderTree,
-  ownFolderTree,
   folderNode,
-  isGroupFolder,
-  moveSmartFolder,
-  nudgeSmartFolder,
-  renameFolder,
+  ownFolderTree,
   showsTasks,
-  smartFolderAncestors,
   smartFolderCounts,
   smartFolderError,
-  smartFolderList,
   smartFolders,
   smartFolderTree,
   type FolderNode,
   type SmartNode,
 } from '../core/folders'
-import { parseQuery, tagsInQuery, folderInQuery } from '../core/tagquery'
-import { notify, scope, setScope, type Scope } from './state'
-import { menuAnchor, openMenu, useLongPress, type MenuItem } from './Menu'
+import { scope, setScope, type Scope } from './state'
+import { openMenu, useLongPress, type MenuItem } from './Menu'
 import { openTagFolderDialog } from './TagFolderDialog'
-import { openPrompt } from './PromptDialog'
 import { folderDropProps } from './dragNote'
 import { closeDrawer } from './layout'
-import { removeFolderFlow } from './sharedUi'
+import { folderMenu, folderTitle, newTopFolder, tagFolderMenu } from './folderMenus'
 import { canShare, sharedAt, sharedFolders, sharedWith, sharing } from '../core/shared'
-import { inviteCount, openNewShared, openPeople } from './SharedView'
+import { inviteCount, openNewShared } from './SharedView'
 import { revealedFolder } from './whereMenu'
 import {
   IconCheck,
@@ -54,16 +42,7 @@ import {
   IconTag,
   IconTrash,
 } from './Icons'
-import { newNoteInFolder } from './EditorPane'
 import { settings, update } from '../core/settings'
-import {
-  assignedTemplate,
-  hasTemplates,
-  resolvedTemplate,
-  setFolderTemplate,
-  templatableFolder,
-  templateNotes,
-} from '../core/templates'
 
 function sameScope(a: Scope, b: Scope): boolean {
   if (a.kind !== b.kind) return false
@@ -175,121 +154,6 @@ function Disclose({ open, onToggle, of }: { open: boolean; onToggle: (want: bool
 }
 
 /**
- * Choose the template a folder's new notes start from.
- *
- * Only offered when the vault actually has templates — a vault with no
- * `Templates/` folder never sees this item, which is the whole of what makes
- * the feature optional: there is nothing to turn off, and nothing to explain
- * to somebody who does not want it.
- */
-function templateMenu(node: FolderNode) {
-  const current = assignedTemplate(node.path)
-  const items: MenuItem[] = [
-    {
-      label: current ? 'Stop using a template' : 'No template',
-      checked: !current,
-      onSelect: () => void setFolderTemplate(node.path, undefined),
-    },
-    ...templateNotes.value.map((t, i) => ({
-      label: t.title,
-      separated: i === 0,
-      checked: current === t.path,
-      onSelect: async () => {
-        await setFolderTemplate(node.path, t.path)
-        notify(`New notes in "${node.name}" start from "${t.title}"`)
-      },
-    })),
-  ]
-  return items
-}
-
-/** A folder's menu is headed by its name, and by who else is in it. */
-function folderTitle(node: FolderNode): string {
-  const shared = sharedAt(node.path)
-  return shared ? `${node.name} · shared ${sharedWith(shared)}` : node.name
-}
-
-function folderMenu(node: FolderNode): MenuItem[] {
-  const shared = sharedAt(node.path)
-  return [
-    ...(shared
-      ? [{ label: shared.mine ? 'Invite people…' : 'See who is in it…', onSelect: () => openPeople(shared) }]
-      : []),
-    {
-      label: 'New note here',
-      onSelect: async () => {
-        await newNoteInFolder(node.path)
-      },
-    },
-    ...(hasTemplates.value && templatableFolder(node.path)
-      ? [
-          {
-            /*
-             * Names the template rather than just saying there is one, and
-             * says so when the note it points at has been renamed or deleted
-             * — otherwise the folder looks configured and quietly applies
-             * nothing.
-             */
-            label: assignedTemplate(node.path)
-              ? `Template: ${resolvedTemplate(node.path)?.title ?? 'missing'}…`
-              : 'Use a template…',
-            onSelect: () =>
-              openMenu(menuAnchor(), templateMenu(node), `Template for "${node.name}"`),
-          } as MenuItem,
-        ]
-      : []),
-    {
-      label: 'New subfolder…',
-      onSelect: () =>
-        openPrompt({
-          title: `New folder inside "${node.name}"`,
-          label: 'Name',
-          value: '',
-          placeholder: 'Folder name',
-          confirm: 'Create',
-          onSubmit: async (name) => {
-            const path = await createFolder(node.path, name)
-            // A subfolder of a folded folder would be created out of sight, the
-            // same way one inside a folded section would be.
-            setFolderOpen(node.path, true)
-            select({ kind: 'folder', path })
-            notify(`Created ${path}`)
-          },
-        }),
-    },
-    {
-      label: 'Rename…',
-      separated: true,
-      onSelect: () =>
-        openPrompt({
-          title: 'Rename folder',
-          label: 'Name',
-          value: node.name,
-          confirm: 'Rename',
-          hint: shared
-            ? 'Only in your vault. The other members keep their own name for it.'
-            : 'Every note inside moves with it, and links to them follow.',
-          onSubmit: async (name) => {
-            if (name === node.name) return
-            try {
-              const dest = await renameFolder(node.path, name)
-              select({ kind: 'folder', path: dest })
-              notify('Folder renamed')
-            } catch (e) {
-              notify((e as Error).message, 'error')
-            }
-          },
-        }),
-    },
-    {
-      label: shared ? 'Leave shared folder…' : 'Delete folder',
-      danger: true,
-      onSelect: () => removeFolderFlow(node, () => select({ kind: 'all' })),
-    },
-  ]
-}
-
-/**
  * Whether the row is unfolded is kept per folder rather than in this component:
  * a row is unmounted whenever its parent or its whole section folds away, and
  * `useState` would die with it — which is what made unfolding a section look
@@ -337,112 +201,12 @@ function SmartFolderRow({ node }: { node: SmartNode }) {
   const setOpen = (want: boolean) => setTagFolderOpen(sf.id, want)
   const hasKids = node.children.length > 0
   const error = smartFolderError(sf)
-  const group = isGroupFolder(sf.id)
   const count = smartFolderCounts.value.get(sf.id)
 
-  const items: MenuItem[] = [
-    { label: 'Edit rule…', onSelect: () => openTagFolderDialog(sf) },
-    {
-      label: 'New folder inside…',
-      onSelect: () => openTagFolderDialog(undefined, sf.id),
-    },
-    {
-      label: 'New note with these tags',
-      disabled: group,
-      onSelect: async () => {
-        const parsed = parseQuery(sf.query)
-        if (!parsed.node) return
-        // Seed with every tag the folder's own rule requires, plus anything
-        // inherited from its parents, so the new note actually lands in it.
-        const inherited = smartFolderAncestors(sf.id)
-          .filter(() => sf.inherit !== false)
-          .flatMap((a) => {
-            const p = parseQuery(a.query)
-            return p.node ? tagsInQuery(p.node) : []
-          })
-        const tags = [...new Set([...inherited, ...tagsInQuery(parsed.node)])]
-        const body = tags.length ? `${tags.map((t) => `#${t}`).join(' ')}\n\n` : ''
-        await newNoteInFolder(folderInQuery(parsed.node) ?? '', 'Untitled', { seed: body })
-      },
-    },
-    /*
-     * Siblings sit in the order they were made until somebody says otherwise,
-     * and "otherwise" is these two items rather than a drag: the sidebar is a
-     * tree on a phone as well, where a drag is a scroll. A subtree travels with
-     * its parent, so moving a folder up moves everything under it.
-     */
-    {
-      label: 'Move up',
-      separated: true,
-      disabled: !canNudgeSmartFolder(sf.id, -1),
-      onSelect: () => void nudgeSmartFolder(sf.id, -1),
-    },
-    {
-      label: 'Move down',
-      disabled: !canNudgeSmartFolder(sf.id, 1),
-      onSelect: () => void nudgeSmartFolder(sf.id, 1),
-    },
-    {
-      label: sf.parentId ? 'Move…' : 'Move into…',
-      onSelect: () => {
-        // Every folder except this one and its own descendants is a legal home.
-        const options = smartFolderList.value
-          .map((n) => n.folder)
-          .filter((f) => f.id !== sf.id && !isUnder(f.id, sf.id))
-        openMenu(
-          { clientX: window.innerWidth / 2, clientY: window.innerHeight / 2 },
-          [
-            {
-              label: 'Top level',
-              disabled: !sf.parentId,
-              onSelect: async () => {
-                await moveSmartFolder(sf.id, undefined)
-                notify('Moved to the top level')
-              },
-            },
-            ...options.map((f) => ({
-              label: `${'　'.repeat(smartFolderAncestors(f.id).length)}${f.icon ?? '🏷️'} ${f.name}`,
-              disabled: f.id === sf.parentId,
-              onSelect: async () => {
-                await moveSmartFolder(sf.id, f.id)
-                notify(`Moved into "${f.name}"`)
-              },
-            })),
-          ],
-          `Move "${sf.name}" into`,
-        )
-      },
-    },
-    {
-      label: hasKids ? 'Delete, keeping what’s inside' : 'Delete Tag Folder',
-      danger: true,
-      separated: true,
-      onSelect: async () => {
-        const msg = hasKids
-          ? `Delete "${sf.name}"? The ${node.children.length} folder${node.children.length === 1 ? '' : 's'} inside move up a level. No notes are affected.`
-          : `Delete "${sf.name}"? The notes it gathers are not affected.`
-        if (!confirm(msg)) return
-        await deleteSmartFolder(sf.id)
-        if (scope.value.kind === 'smart' && scope.value.id === sf.id) setScope({ kind: 'all' })
-      },
-    },
-  ]
-
-  if (hasKids) {
-    items.push({
-      label: 'Delete with everything inside',
-      danger: true,
-      onSelect: async () => {
-        if (!confirm(`Delete "${sf.name}" and every folder inside it? No notes are affected.`)) return
-        const n = await deleteSmartFolderTree(sf.id)
-        if (scope.value.kind === 'smart') setScope({ kind: 'all' })
-        notify(`Deleted ${n} Tag Folders`)
-      },
-    })
-  }
+  const items = () => tagFolderMenu(node)
 
   const longPress = useLongPress(
-    () => items,
+    items,
     () => sf.name,
   )
 
@@ -477,7 +241,7 @@ function SmartFolderRow({ node }: { node: SmartNode }) {
         longPress={longPress}
         onContextMenu={(e) => {
           e.preventDefault()
-          openMenu(e, items, sf.name)
+          openMenu(e, items(), sf.name)
         }}
       >
         {hasKids ? <Disclose open={open} onToggle={setOpen} /> : <span class="disclose" />}
@@ -485,11 +249,6 @@ function SmartFolderRow({ node }: { node: SmartNode }) {
       {open && node.children.map((c) => <SmartFolderRow key={c.folder.id} node={c} />)}
     </>
   )
-}
-
-/** True when `id` sits anywhere beneath `ancestorId`. */
-function isUnder(id: string, ancestorId: string): boolean {
-  return smartFolderAncestors(id).some((a) => a.id === ancestorId)
 }
 
 /**
@@ -636,21 +395,7 @@ export function Sidebar() {
         count={tree.children.length}
         add={{
           label: 'New folder',
-          onSelect: () =>
-            openPrompt({
-              title: 'New folder',
-              label: 'Name',
-              value: '',
-              placeholder: 'Folder name',
-              confirm: 'Create',
-              onSubmit: async (name) => {
-                const path = await createFolder('', name)
-                // A new folder inside a folded section would be created out of
-                // sight, so making one unfolds it.
-                update({ collapseFolders: false })
-                select({ kind: 'folder', path })
-              },
-            }),
+          onSelect: newTopFolder,
         }}
       >
         {tree.children.length === 0 ? (

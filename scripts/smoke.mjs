@@ -5968,7 +5968,7 @@ try {
   const tabs = await page.locator('.tabbar-item').count()
   check('the bottom pill bar has four tabs', tabs === 4, `${tabs} tabs`)
   const tabLabels = await page.locator('.tabbar-label').allInnerTexts()
-  check('tabs are Notes, Tasks, Calendar, More', tabLabels.join(',') === 'Notes,Tasks,Calendar,More', tabLabels.join(','))
+  check('tabs are Notes, Tasks, Calendar, Browse', tabLabels.join(',') === 'Notes,Tasks,Calendar,Browse', tabLabels.join(','))
 
   // Every tab target must be comfortably tappable.
   const tabBoxes = await page.locator('.tabbar-item').evaluateAll((els) =>
@@ -6193,7 +6193,7 @@ try {
   check('Calendar tab shows a month grid', (await page.locator('.cal-day').count()) >= 28)
   await page.screenshot({ path: join(SHOTS, '12-phone-calendar.png') })
 
-  await page.locator('.tabbar-item:has-text("More")').click()
+  await page.locator('.tabbar-item:has-text("Browse")').click()
   await page.waitForTimeout(350)
   await page.locator('.tabbar-item:has-text("Notes")').click()
   const seam = await page.evaluate(() => [
@@ -6201,10 +6201,89 @@ try {
     getComputedStyle(document.querySelector('.mobile-stack .list-pane')).backgroundColor,
   ])
   check('the phone list is the colour of the strip behind the clock', seam[0] === seam[1], seam.join(' vs '))
-  await page.locator('.tabbar-item:has-text("More")').click()
-  check('More tab lists the secondary destinations', (await page.locator('.more-row').count()) >= 4)
-  check('More surfaces Tag Folders', (await page.locator('.more-row:has-text("Active work")').count()) > 0)
-  await page.screenshot({ path: join(SHOTS, '13-phone-more.png') })
+  await page.locator('.tabbar-item:has-text("Browse")').click()
+  await page.waitForTimeout(300)
+  check('Browse lists the rest of the vault', (await page.locator('.card-row').count()) >= 4)
+  check('Browse shows Tag Folders as tiles', (await page.locator('.tile:has-text("Active work")').count()) > 0)
+  check('and the vault’s folders under them', (await page.locator('.tree-row').count()) > 0)
+  const small = await page.locator('.browse-screen button').evaluateAll((els) =>
+    els
+      .map((e) => ({ t: e.innerText || e.ariaLabel, r: e.getBoundingClientRect() }))
+      .filter(({ r }) => r.width < 44 || r.height < 44)
+      .map(({ t, r }) => `${t} ${Math.round(r.width)}×${Math.round(r.height)}`),
+  )
+  check('everything on Browse is at least 44px to press', small.length === 0, small.join(', '))
+  await page.screenshot({ path: join(SHOTS, '13-phone-browse.png') })
+
+  /*
+   * A folder is a place you go into, so there have to be ways back out: the
+   * button, the system's Back, and a finger moving right. All three are the
+   * same step.
+   */
+  const heading = () => page.locator('.mobile-stack > :is(.pane, .mobile-view) h1').innerText()
+  const openFolder = async () => {
+    await page.locator('.tree-row .card-row').first().click()
+    await page.waitForTimeout(350)
+  }
+  const folderName = (await page.locator('.tree-row .card-label span').first().innerText()).trim()
+  await openFolder()
+  check('a folder opens as a screen of its own', (await heading()) === folderName, await heading())
+  check('still inside Browse', (await page.locator('.tabbar-item[aria-current="page"]').innerText()).includes('Browse'))
+  await page.locator('.back-btn').click()
+  await page.waitForTimeout(350)
+  check('its back button returns to Browse', (await heading()) === 'Browse')
+  await openFolder()
+  await page.locator(`[aria-label="${folderName} actions"]`).click()
+  await page.waitForTimeout(300)
+  check('a folder has its actions on the screen', (await page.locator('.menu-item:has-text("New subfolder")').count()) === 1)
+  await page.goBack()
+  await page.waitForTimeout(300)
+  check(
+    'Back closes the menu and stays in the folder',
+    (await page.locator('.menu').count()) === 0 && (await heading()) === folderName,
+  )
+  await page.goBack()
+  await page.waitForTimeout(300)
+  check('and pressed again leaves the folder', (await heading()) === 'Browse', await heading())
+  await openFolder()
+  const backCdp = await page.context().newCDPSession(page)
+  const backFinger = (type, x) =>
+    backCdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: 640 }] })
+  await backFinger('touchStart', 120)
+  for (let i = 1; i <= 8; i++) await backFinger('touchMove', 120 + i * 20)
+  await backFinger('touchEnd')
+  await page.waitForTimeout(500)
+  check('a swipe to the right leaves it too', (await heading()) === 'Browse', await heading())
+  /*
+   * The sheet comes up under the finger that asked for it, and letting go must
+   * not press whatever part of it is there.
+   */
+  const held = await page.locator('.tree-row .card-row').first().boundingBox()
+  const hold = (type) =>
+    backCdp.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: type === 'touchEnd' ? [] : [{ x: Math.round(held.x + 60), y: Math.round(held.y + 20) }],
+    })
+  await hold('touchStart')
+  await page.waitForTimeout(700)
+  await hold('touchEnd')
+  await page.waitForTimeout(400)
+  check(
+    'a long press on a folder opens its menu, and letting go leaves it open',
+    (await page.locator('.menu-title').count()) === 1 && (await heading()) === 'Browse',
+  )
+  await page.locator('.menu-cancel').click()
+  await page.waitForTimeout(300)
+  await openFolder()
+  await page.locator('.tabbar-item:has-text("Notes")').click()
+  await page.waitForTimeout(300)
+  check('Notes is every note, whatever Browse has open', (await heading()) === 'Notes')
+  await page.locator('.tabbar-item:has-text("Browse")').click()
+  await page.waitForTimeout(300)
+  check('Browse is where it was left', (await heading()) === folderName)
+  await page.locator('.tabbar-item:has-text("Browse")').click()
+  await page.waitForTimeout(300)
+  check('and pressing its tab again goes to its first screen', (await heading()) === 'Browse')
 
   // --- open a note and come back -----------------------------------------
   await page.locator('.tabbar-item:has-text("Notes")').click()
@@ -6864,11 +6943,14 @@ try {
   await page.waitForTimeout(450)
   check(
     'tapping a tag on a phone opens that tag',
-    (await page.locator('.scope-bar').innerText()).includes(tagBefore.replace('#', '')),
+    (await page.locator('.screen-title h1').innerText()).includes(tagBefore.replace('#', '')),
     tagBefore,
   )
-  await page.locator('.scope-bar button:has-text("Close")').click()
-  await page.waitForTimeout(300)
+  await page.locator('.back-btn').click()
+  await page.waitForTimeout(500)
+  check('and going back returns to the note it was tapped in', (await page.locator('.editor-overlay').count()) === 1)
+  await page.goBack()
+  await page.waitForTimeout(400)
 
   await page.locator('.note-row', { hasText: 'Kitchen Sink' }).first().tap()
   await page.waitForTimeout(500)

@@ -7,68 +7,57 @@
  * were, and the editor is a layer above it.
  */
 
-import { attachments, contentNotes, tasks, trashItems, unresolvedLinks } from '../core/vault'
-import {
-  smartFolderById,
-  smartFolderList,
-  smartFolderCounts,
-  ownFolderTree,
-  type FolderNode,
-} from '../core/folders'
-import { settings } from '../core/settings'
-import { VaultLock } from './VaultLock'
-import { status, sync } from '../core/sync'
-import { activeVault, hasMultipleVaults } from '../core/vaults'
-import { openVaultMenu } from './VaultSwitcher'
+import { useState } from 'preact/hooks'
+import { tasks } from '../core/vault'
+import { settings, update } from '../core/settings'
+import type { TaskItem } from '../core/types'
+import { groupTasks, type TaskGroup } from '../core/taskgroups'
+import { parseSearch } from '../core/searchquery'
+import { searchTerms, startOfDay } from '../core/util'
 import {
   activePath,
+  calendarMonth,
+  matchingTasks,
   mobileEditorOpen,
   mobileTab,
+  browseStack,
   openDailyNote,
-  scope,
-  scopeLabel,
   selectedDay,
-  setScope,
-  settingsOpen,
+  showTab,
   type MobileTab,
-  type Scope,
 } from './state'
 import {
+  AddTaskRow,
   AgendaPanel,
   CalendarPanel,
   DayNotesPanel,
   DayTasksPanel,
-  RailDayHead,
-  TasksPanel,
+  goToToday,
+  railDay,
+  shiftMonth,
+  TASK_CAP,
+  TaskRow,
 } from './RightRail'
-import { openTagFolderDialog } from './TagFolderDialog'
 import { openQuickAdd } from './QuickAdd'
 import { openMenu, useLongPress } from './Menu'
-import { startOfDay } from '../core/util'
 import {
   IconCalendar,
   IconCheck,
-  IconChevron,
+  IconChevronDown,
+  IconChevronLeft,
+  IconChevronRight,
   IconDots,
   IconFolder,
-  IconLink,
   IconNotes,
-  IconPaperclip,
   IconPlus,
-  IconSettings,
-  IconSync,
-  IconTag,
-  IconTrash,
-  IconPeople,
 } from './Icons'
-import { canShare } from '../core/shared'
 import { inviteCount } from './SharedView'
 
 const TABS: Array<{ id: MobileTab; label: string; icon: preact.ComponentChildren }> = [
   { id: 'notes', label: 'Notes', icon: <IconNotes size={21} /> },
   { id: 'tasks', label: 'Tasks', icon: <IconCheck size={21} /> },
   { id: 'calendar', label: 'Calendar', icon: <IconCalendar size={21} /> },
-  { id: 'more', label: 'More', icon: <IconDots size={21} /> },
+  { id: 'browse', label: 'Browse', icon: <IconFolder size={21} /> },
 ]
 
 /**
@@ -104,18 +93,20 @@ export function MobileNav() {
       class="tabbar-item"
       aria-current={mobileTab.value === t.id ? 'page' : undefined}
       onClick={() => {
-        // Tapping the current tab scrolls its list back to the top.
-        if (mobileTab.value === t.id) {
-          document.querySelector('.mobile-view .list-scroll, .mobile-view .rail-scroll')?.scrollTo({ top: 0, behavior: 'smooth' })
+        // Tapping the current tab scrolls its list back to the top, or goes
+        // back to the first screen of the one tab that has more than one.
+        if (mobileTab.value === t.id && !(t.id === 'browse' && browseStack.value.length)) {
+          document
+            .querySelector('.mobile-stack :is(.list-scroll, .phone-scroll)')
+            ?.scrollTo({ top: 0, behavior: 'smooth' })
         }
-        mobileTab.value = t.id
-        if (t.id === 'notes' && scope.value.kind === 'day') setScope({ kind: 'all' })
+        showTab(t.id)
       }}
     >
       <span class="tabbar-icon">
         {t.icon}
         {t.id === 'tasks' && openTasks > 0 && <span class="tabbar-badge">{openTasks > 99 ? '99+' : openTasks}</span>}
-        {t.id === 'more' && inviteCount.value > 0 && <span class="tabbar-badge">{inviteCount.value}</span>}
+        {t.id === 'browse' && inviteCount.value > 0 && <span class="tabbar-badge">{inviteCount.value}</span>}
       </span>
       <span class="tabbar-label">{t.label}</span>
     </button>
@@ -180,27 +171,120 @@ function CaptureButton() {
 
 /* ------------------------------------------------------------ tasks screen */
 
+/** The title of a tab, in the same place on all four. */
+export function TabHead({ title, children }: { title: preact.ComponentChildren; children?: preact.ComponentChildren }) {
+  return (
+    <div class="mobile-head">
+      <h1>{title}</h1>
+      <span class="spacer" />
+      {children}
+    </div>
+  )
+}
+
+/**
+ * The phone's task groups. By date unless the list is arranged by note: the
+ * whole screen is this one list, and a flat run of every task there is says
+ * nothing about which of them is late.
+ */
+function phoneGroups(open: TaskItem[]): TaskGroup[] {
+  if (settings.value.taskGroupBy === 'note') return groupTasks(open, 'note')
+  const out: TaskGroup[] = []
+  for (const g of groupTasks(open, 'due')) {
+    if (g.key !== 'week' && g.key !== 'later') out.push(g)
+    else if (out.at(-1)?.key === 'upcoming') out.at(-1)!.items.push(...g.items)
+    else out.push({ key: 'upcoming', label: 'Upcoming', items: [...g.items] })
+  }
+  return out
+}
+
+function arrangeMenu(e: MouseEvent) {
+  const byNote = settings.value.taskGroupBy === 'note'
+  openMenu(
+    e,
+    [
+      { label: 'By due date', checked: !byNote, onSelect: () => update({ taskGroupBy: 'due' }) },
+      { label: 'By note', checked: byNote, onSelect: () => update({ taskGroupBy: 'note' }) },
+    ],
+    'Arrange tasks',
+  )
+}
+
+/**
+ * Tasks as cards, one to a group, with the finished ones folded into a row of
+ * their own at the end. The Tasks tab, and the body of a Tag Folder that
+ * gathers tasks, which hands over `items` its rule has already chosen.
+ */
+export function TaskCards({ items, query, none }: { items?: TaskItem[]; query?: string; none: string }) {
+  const [doneOpen, setDoneOpen] = useState(settings.value.showDoneTasks)
+  const searching = !!query?.trim()
+  const terms = searching ? searchTerms(parseSearch(query!).text) : []
+  const all = searching ? matchingTasks(items ?? tasks.value) : (items ?? tasks.value)
+  const open = all.filter((t) => !t.done)
+  const done = all.filter((t) => t.done)
+  const byNote = settings.value.taskGroupBy === 'note'
+  const rows = (list: TaskItem[], showNote: boolean) => (
+    <>
+      {list.slice(0, TASK_CAP).map((t) => (
+        <TaskRow key={t.id} task={t} showNote={showNote} terms={terms} />
+      ))}
+      {list.length > TASK_CAP && <div class="task-more">and {list.length - TASK_CAP} more</div>}
+    </>
+  )
+  return (
+    <div class="task-cards">
+      {open.length > 0
+        ? phoneGroups(open).map((g) => (
+            <section class="phone-section" key={g.key}>
+              <div class="phone-section-head">
+                <h2>{g.label}</h2>
+              </div>
+              <div class="card">{rows(g.items, !byNote)}</div>
+            </section>
+          ))
+        : !(searching && done.length) && (
+            <div class="empty">
+              {searching ? <>No tasks match “{query}”.</> : done.length ? 'All done. Nothing left to do.' : none}
+            </div>
+          )}
+      {/* A rule decides what is in a Tag Folder, and a task added here would not be. */}
+      {!items && <AddTaskRow />}
+      {done.length > 0 && (
+        <div class="card card-alone">
+          <button class="card-row" aria-expanded={doneOpen} onClick={() => setDoneOpen(!doneOpen)}>
+            <span class="card-icon">
+              <IconCheck size={21} />
+            </span>
+            <span class="card-label">
+              <span>Done</span>
+            </span>
+            <span class="card-count">{done.length}</span>
+            {doneOpen ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
+          </button>
+          {doneOpen && rows(done, true)}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function MobileTasks() {
+  const done = tasks.value.filter((t) => t.done).length
+  const open = tasks.value.length - done
   return (
     <div class="mobile-view">
-      <div class="mobile-head">
-        <h1>Tasks</h1>
-        <span class="spacer" />
-        {/*
-          This used to make a whole note per task — `Untitled.md` seeded with a
-          checkbox — which is a filing system nobody asked for. It captures into
-          the configured note instead.
-        */}
-        <button
-          class="icon-btn"
-          onClick={() => openQuickAdd({ mode: 'task' })}
-          aria-label="Quick add task"
-        >
-          <IconPlus size={19} />
+      <TabHead title="Tasks">
+        <button class="icon-btn" aria-label="Arrange tasks" aria-haspopup="menu" onClick={arrangeMenu}>
+          <IconDots size={22} />
         </button>
-      </div>
-      <div class="rail-scroll">
-        <TasksPanel />
+      </TabHead>
+      <div class="phone-scroll">
+        {tasks.value.length > 0 && (
+          <p class="tab-sub">
+            {open} open{done ? `, ${done} done` : ''}
+          </p>
+        )}
+        <TaskCards none="No tasks yet. Add one here, or type - [ ] in any note." />
       </div>
     </div>
   )
@@ -209,243 +293,38 @@ export function MobileTasks() {
 /* --------------------------------------------------------- calendar screen */
 
 export function MobileCalendar() {
+  const month = new Date(calendarMonth.value)
+  const day = new Date(railDay())
   return (
     <div class="mobile-view">
-      <div class="mobile-head">
-        <h1>Calendar</h1>
-      </div>
-      <div class="rail-scroll">
+      <TabHead
+        title={
+          <>
+            {month.toLocaleDateString(undefined, { month: 'long' })} <em>{month.getFullYear()}</em>
+          </>
+        }
+      />
+      <div class="phone-scroll">
+        <div class="cal-bar">
+          <span>
+            {day.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
+          </span>
+          <button class="cal-bar-today" onClick={goToToday}>
+            Today
+          </button>
+          <button class="icon-btn" onClick={() => shiftMonth(-1)} aria-label="Previous month">
+            <IconChevronLeft size={22} />
+          </button>
+          <button class="icon-btn" onClick={() => shiftMonth(1)} aria-label="Next month">
+            <IconChevronRight size={22} />
+          </button>
+        </div>
         <CalendarPanel big />
-        {/*
-          The same two tiers as the rail, and for the same reason. No Due list
-          under it here — this tab is one screen about one day — so the day
-          keeps its own tasks rather than handing the late ones downward.
-        */}
-        <div class="rail-day">
-          <RailDayHead big />
-          <AgendaPanel big />
-          <DayNotesPanel />
-          <DayTasksPanel />
-        </div>
+        {/* No Due list under these: this tab is one screen about one day. */}
+        <AgendaPanel big />
+        <DayTasksPanel />
+        <DayNotesPanel big />
       </div>
-    </div>
-  )
-}
-
-/* ------------------------------------------------------------- more screen */
-
-function MoreRow({
-  icon,
-  label,
-  count,
-  badge,
-  onClick,
-  indent = 0,
-}: {
-  icon: preact.ComponentChildren
-  label: preact.ComponentChildren
-  count?: number
-  /** How many things there wait for an answer. */
-  badge?: number
-  onClick: () => void
-  indent?: number
-}) {
-  return (
-    <button class="more-row" style={{ paddingLeft: `${16 + indent * 16}px` }} onClick={onClick}>
-      <span class="more-icon">{icon}</span>
-      <span class="more-label">{label}</span>
-      {!!badge && <span class="invite-badge">{badge}</span>}
-      {count !== undefined && count > 0 && <span class="more-count">{count}</span>}
-      <IconChevron size={13} />
-    </button>
-  )
-}
-
-function flattenFolders(node: FolderNode, depth = 0): Array<{ node: FolderNode; depth: number }> {
-  const out: Array<{ node: FolderNode; depth: number }> = []
-  for (const c of node.children) {
-    out.push({ node: c, depth })
-    out.push(...flattenFolders(c, depth + 1))
-  }
-  return out
-}
-
-export function MobileMore() {
-  const go = (s: Scope) => {
-    setScope(s)
-    mobileTab.value = 'notes'
-  }
-  const st = status.value
-  const folders = flattenFolders(ownFolderTree.value)
-  const counts = smartFolderCounts.value
-  const tags = [...new Set(contentNotes.value.flatMap((n) => n.tags))].sort()
-
-  return (
-    <div class="mobile-view">
-      <div class="mobile-head">
-        <h1>More</h1>
-        <span class="spacer" />
-        <VaultLock size={19} />
-        <button class="icon-btn" onClick={() => (settingsOpen.value = true)} aria-label="Settings">
-          <IconSettings size={19} />
-        </button>
-      </div>
-
-      {/*
-        * The vault, at the top, because it is the outermost thing this screen
-        * navigates — everything below it is inside whichever one is open. Only
-        * once there is more than one: a row that reads "Slate ›" and switches
-        * to Slate is a row that does nothing.
-        */}
-      {hasMultipleVaults() && (
-        <div class="more-group">
-          <div class="more-group-label">Vault</div>
-          <button class="more-row" onClick={(e) => openVaultMenu(e as unknown as MouseEvent)}>
-            <span class="more-icon">
-              <span class="vault-dot" style={{ background: activeVault()?.colour }} />
-            </span>
-            <span class="more-label">
-              {activeVault()?.name ?? 'Slate'}
-              <small>Switch vault</small>
-            </span>
-          </button>
-        </div>
-      )}
-
-      <div class="more-scroll">
-        <div class="more-group">
-          <MoreRow
-            icon={<IconNotes size={17} />}
-            label="All Notes"
-            count={contentNotes.value.length}
-            onClick={() => go({ kind: 'all' })}
-          />
-          <MoreRow
-            icon={<IconPaperclip size={17} />}
-            label="Files"
-            count={attachments.value.length}
-            onClick={() => go({ kind: 'files' })}
-          />
-          {unresolvedLinks.value.size > 0 && (
-            <MoreRow
-              icon={<IconLink size={17} />}
-              label="Unlinked mentions"
-              count={unresolvedLinks.value.size}
-              onClick={() => go({ kind: 'unlinked' })}
-            />
-          )}
-          <MoreRow
-            icon={<IconTrash size={17} />}
-            label="Deleted"
-            count={trashItems().length}
-            onClick={() => go({ kind: 'trash' })}
-          />
-          {canShare.value && (
-            <MoreRow
-              icon={<IconPeople size={17} />}
-              label="Shared"
-              badge={inviteCount.value}
-              onClick={() => go({ kind: 'shared' })}
-            />
-          )}
-        </div>
-
-        <div class="more-group">
-          <div class="more-group-label">Tag Folders</div>
-          {smartFolderList.value.map((n) => (
-            <MoreRow
-              key={n.folder.id}
-              icon={<span class="side-emoji">{n.folder.icon ?? '🏷️'}</span>}
-              label={n.folder.name}
-              count={counts.get(n.folder.id)}
-              indent={n.depth}
-              onClick={() => go({ kind: 'smart', id: n.folder.id })}
-            />
-          ))}
-          <MoreRow
-            icon={<IconPlus size={17} />}
-            label="New Tag Folder…"
-            onClick={() => openTagFolderDialog()}
-          />
-        </div>
-
-        {folders.length > 0 && (
-          <div class="more-group">
-            <div class="more-group-label">Folders</div>
-            {folders.map(({ node, depth }) => (
-              <MoreRow
-                key={node.path}
-                icon={<IconFolder size={17} />}
-                label={node.name}
-                count={node.count}
-                indent={depth}
-                onClick={() => go({ kind: 'folder', path: node.path })}
-              />
-            ))}
-          </div>
-        )}
-
-        {tags.length > 0 && (
-          <div class="more-group">
-            <div class="more-group-label">Tags</div>
-            <div class="tag-cloud" style={{ padding: '4px 14px 10px' }}>
-              {tags.map((t) => (
-                <button key={t} class="tag-chip" onClick={() => go({ kind: 'tag', tag: t })}>
-                  <IconTag size={11} />
-                  {t}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div class="more-group">
-          <div class="more-group-label">Sync</div>
-          <button class="more-row" onClick={() => void sync()}>
-            <span class="more-icon">
-              <IconSync size={17} />
-            </span>
-            <span class="more-label">
-              {settings.value.backend === 'none' ? 'Set up sync' : 'Sync now'}
-              <small>{st.detail ?? 'Saved on this device'}</small>
-            </span>
-          </button>
-          <MoreRow
-            icon={<IconSettings size={17} />}
-            label="Settings"
-            onClick={() => (settingsOpen.value = true)}
-          />
-        </div>
-
-        <p class="more-footer">Slate · {contentNotes.value.length} notes</p>
-      </div>
-    </div>
-  )
-}
-
-/** Shown above the note list on a phone so the current filter is obvious. */
-export function MobileScopeBar() {
-  const s = scope.value
-  if (s.kind === 'all') return null
-  // A Tag Folder is a saved rule, and the phone had nowhere to see or change
-  // that rule: the sidebar it lives in on a desktop isn't on screen here.
-  const folder = s.kind === 'smart' ? smartFolderById(s.id) : undefined
-  return (
-    <div class="scope-bar">
-      <span>{scopeLabel(s)}</span>
-      {folder && (
-        <button onClick={() => openTagFolderDialog(folder)} aria-label={`Edit ${folder.name}`}>
-          Edit
-        </button>
-      )}
-      <button
-        onClick={() => {
-          setScope({ kind: 'all' })
-        }}
-        aria-label={`Close ${scopeLabel(s)}`}
-      >
-        Close
-      </button>
     </div>
   )
 }

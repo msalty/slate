@@ -69,8 +69,7 @@ import { openSuggestName } from './SuggestNameDialog'
 import { canSuggestName } from '../app/suggestname'
 import { SharedView } from './SharedView'
 import { layoutMode, toggleSidebar } from './layout'
-import { MobileScopeBar } from './Mobile'
-import { IconImage, IconLock, IconNewNote, IconPin, IconPlus, IconSearch, IconSidebar, IconClose, IconDots } from './Icons'
+import { IconFolder, IconImage, IconLock, IconNewNote, IconPin, IconPlus, IconSearch, IconSidebar, IconClose, IconDots } from './Icons'
 import { settings, update } from '../core/settings'
 import { newNoteInFolder } from './EditorPane'
 import { canShareFiles, shareNote } from './shareNote'
@@ -96,7 +95,7 @@ function thumbFor(entry: NoteIndexEntry): string | undefined {
   return undefined
 }
 
-function NoteRow({ entry }: { entry: NoteIndexEntry }) {
+export function NoteRow({ entry, where }: { entry: NoteIndexEntry; /** Say which folder it is in. */ where?: boolean }) {
   const active = activePath.value === entry.path
   const thumb = thumbFor(entry)
   const sortBy = settings.value.sortBy
@@ -147,6 +146,12 @@ function NoteRow({ entry }: { entry: NoteIndexEntry }) {
             )}
           </span>
         </span>
+        {where && entry.folder && (
+          <span class="note-row-where">
+            <IconFolder size={13} />
+            <span>{entry.folder.split('/').join(' / ')}</span>
+          </span>
+        )}
       </span>
       <span class="note-row-badges">
         {entry.pinned && <IconPin />}
@@ -213,7 +218,7 @@ function openMoveMenu(entry: NoteIndexEntry) {
  * *findable* — an action reachable only by knowing its name in a palette is an
  * action most people never discover exists.
  */
-function listMenu(): MenuItem[] {
+export function listMenu(): MenuItem[] {
   const items: MenuItem[] = SORTS.map(([id, label]) => ({
     label,
     checked: settings.value.sortBy === id,
@@ -240,7 +245,7 @@ function listMenu(): MenuItem[] {
   }
 
   items.push({
-    label: 'All commands… (⌘K)',
+    label: layoutMode.value === 'compact' ? 'All commands…' : 'All commands… (⌘K)',
     separated: true,
     /*
      * Seeded with `>`, because this row says *all* of them. Opening the plain
@@ -431,6 +436,63 @@ function SearchRule() {
   )
 }
 
+/** The search box, and what the rule half of it is doing. */
+export function SearchField({ label }: { label: string }) {
+  return (
+    <div class="search-wrap">
+      <div class="search-box">
+        <IconSearch size={14} />
+        <input
+          type="search"
+          placeholder={label}
+          value={query.value}
+          onInput={(e) => (query.value = (e.target as HTMLInputElement).value)}
+          aria-label={label}
+        />
+        {query.value && (
+          <button
+            class="icon-btn search-clear"
+            aria-label="Clear search"
+            style={{ width: 18, height: 18 }}
+            onClick={() => (query.value = '')}
+          >
+            <IconClose size={13} />
+          </button>
+        )}
+      </div>
+      <SearchRule />
+    </div>
+  )
+}
+
+/**
+ * The notes in the current scope, as rows under their headings.
+ *
+ * `heading` puts them all under one, for a screen that is about a place rather
+ * than about when things were written.
+ */
+export function NoteRows({ heading, where }: { heading?: string; where?: boolean }) {
+  const all =
+    heading !== undefined && !query.value.trim()
+      ? [{ title: heading, items: visibleNotes.value }]
+      : sections.value
+  return (
+    <>
+      {all.map((sec, i) => (
+        <div key={sec.title}>
+          {sec.title && <div class="section-label">{sec.title}</div>}
+          <RowBlocks
+            items={sec.items}
+            before={all.slice(0, i).reduce((n, s) => n + s.items.length, 0)}
+            holds={(n) => n.path === activePath.value}
+            row={(n) => <NoteRow key={n.path} entry={n} where={where} />}
+          />
+        </div>
+      ))}
+    </>
+  )
+}
+
 export function NoteList({ children }: { children?: preact.ComponentChildren }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const s = scope.value
@@ -471,15 +533,13 @@ export function NoteList({ children }: { children?: preact.ComponentChildren }) 
 
   return (
     <div class="pane list-pane">
-      <div class="pane-head">
+      <div class={compact ? 'pane-head mobile-head' : 'pane-head'}>
         {!compact && (
           <button class="icon-btn" onClick={toggleSidebar} title="Toggle sidebar (⌘\)">
             <IconSidebar />
           </button>
         )}
-        <span class={compact ? 'pane-title pane-title-lg' : 'pane-title'}>
-          {compact && !searching.value ? 'Notes' : title}
-        </span>
+        {compact ? <h1>Notes</h1> : <span class="pane-title">{title}</span>}
         <span class="spacer" />
         {/*
           * Things that act on *the list you are looking at* need somewhere to
@@ -499,26 +559,7 @@ export function NoteList({ children }: { children?: preact.ComponentChildren }) 
         </button>
       </div>
 
-      <div class="search-wrap">
-        <div class="search-box">
-          <IconSearch size={14} />
-          <input
-            type="search"
-            placeholder={`Search ${searchLabel(kind)}`}
-            value={query.value}
-            onInput={(e) => (query.value = (e.target as HTMLInputElement).value)}
-            aria-label={`Search ${searchLabel(kind)}`}
-          />
-          {query.value && (
-            <button class="icon-btn" style={{ width: 18, height: 18 }} onClick={() => (query.value = '')}>
-              <IconClose size={13} />
-            </button>
-          )}
-        </div>
-        <SearchRule />
-      </div>
-
-      {compact && <MobileScopeBar />}
+      <SearchField label={compact ? 'Search all notes' : `Search ${searchLabel(kind)}`} />
 
       {/*
         * A search filters the list that is here; it never replaces it. Typing
@@ -573,7 +614,7 @@ export function NoteList({ children }: { children?: preact.ComponentChildren }) 
                 <>
                   Nothing here yet.
                   <br />
-                  Press ⌘N to start a note.
+                  {compact ? 'Tap + to write your first note.' : 'Press ⌘N to start a note.'}
                 </>
               )}
             </div>
@@ -581,17 +622,7 @@ export function NoteList({ children }: { children?: preact.ComponentChildren }) 
         ) : (
           <>
             {dayNeedingDaily !== undefined && <DailyNoteRow day={dayNeedingDaily} />}
-            {sections.value.map((sec, i, all) => (
-              <div key={sec.title}>
-                {sec.title && <div class="section-label">{sec.title}</div>}
-                <RowBlocks
-                  items={sec.items}
-                  before={all.slice(0, i).reduce((n, s) => n + s.items.length, 0)}
-                  holds={(n) => n.path === activePath.value}
-                  row={(n) => <NoteRow key={n.path} entry={n} />}
-                />
-              </div>
-            ))}
+            <NoteRows />
           </>
         )}
       </div>
@@ -693,7 +724,7 @@ function TrashRow({ f }: { f: VaultFile }) {
   )
 }
 
-function TrashView() {
+export function TrashView() {
   const items = trashList.value
   const q = searching.value
   if (!items.length)
@@ -844,7 +875,7 @@ function FileRow({ f, orphan }: { f: VaultFile; orphan: boolean }) {
   )
 }
 
-function FilesView() {
+export function FilesView() {
   const all = fileList.value
   const q = searching.value
   const orphans = orphanFiles.value
@@ -895,7 +926,7 @@ function FilesView() {
   )
 }
 
-function UnlinkedView() {
+export function UnlinkedView() {
   const items = unlinkedList.value
   const q = searching.value
   if (!items.length)
