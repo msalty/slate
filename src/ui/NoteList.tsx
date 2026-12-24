@@ -58,6 +58,7 @@ import { openAsk } from './AskDialog'
 import { canAsk } from '../app/ask'
 import { decryptNoteFlow, encryptNoteFlow } from './encryptionUi'
 import { openMenu, useLongPress, type MenuItem } from './Menu'
+import { RowBlocks } from './RowBlocks'
 import { SwipeRow, type SwipeAction } from './SwipeRow'
 import { Highlight } from './Highlight'
 import { movedNotice, noteDragProps } from './dragNote'
@@ -580,12 +581,15 @@ export function NoteList({ children }: { children?: preact.ComponentChildren }) 
         ) : (
           <>
             {dayNeedingDaily !== undefined && <DailyNoteRow day={dayNeedingDaily} />}
-            {sections.value.map((sec) => (
+            {sections.value.map((sec, i, all) => (
               <div key={sec.title}>
                 {sec.title && <div class="section-label">{sec.title}</div>}
-                {sec.items.map((n) => (
-                  <NoteRow key={n.path} entry={n} />
-                ))}
+                <RowBlocks
+                  items={sec.items}
+                  before={all.slice(0, i).reduce((n, s) => n + s.items.length, 0)}
+                  holds={(n) => n.path === activePath.value}
+                  row={(n) => <NoteRow key={n.path} entry={n} />}
+                />
               </div>
             ))}
           </>

@@ -70,6 +70,9 @@ const folder = new SyncEngine(FOLDER_ENGINE)
 export const folderStatus = folder.status
 export const folderConflicts = folder.recentConflicts
 export const folderFailures = folder.recentFailures
+/** Files gone from the folder, too many at once to take its word for. */
+export const folderMissing = folder.missing
+export const answerFolderMissing = (answer: 'keep' | 'delete') => folder.answerMissing(answer)
 
 /** The attached directory's name, or '' when there isn't one. Drives the UI. */
 export const folderName = signal('')

@@ -2868,6 +2868,11 @@ Nothing ever waits on the network. Typing writes to memory and IndexedDB, marks
 the file dirty, and returns. Sync happens later, on a timer, when the app becomes
 visible, when the network returns, and a few seconds after edits settle.
 
+Notes new to this device are drawn together, twice a second at most, rather than
+one by one as they land: redrawing the whole vault's lists for each file is what
+used to make a first sync slow down as it went. Anything about to act on those
+lists, such as opening today's daily note, brings them up to date first.
+
 Each file remembers three things from its last successful sync: a hash of the
 content, the target's revision id, and — for notes — the full text. That third
 one is the common ancestor, and it is what makes a real three-way merge possible.
@@ -2964,6 +2969,16 @@ Deletes are the other classic way to lose work, so:
   none at all, the sync stops with an error and changes nothing. A new or empty
   server is not affected, and neither is a restored backup with the old
   `backstage/` folder.
+- **Files going missing in numbers are asked about.** A server can leave a folder
+  out of a listing that looks fine otherwise: a mount that did not come up, a
+  permission that changed. If twenty files (or a quarter of a small vault) are
+  suddenly gone and nothing explains it, Slate keeps its copies, syncs everything
+  else, and asks: **Keep and send back**, or **Move to Deleted**. If the files are
+  listed again it carries on by itself. A folder deleted or moved in Slate never
+  asks, since a delete there is a move to Deleted and the files turn up again. Nor
+  does emptying Deleted, leaving a shared folder, or an importer clearing out its
+  own notes. Deleting many files at once with another program does. The same goes
+  for a connected folder.
 
 On top of all that, every save, sync pull and delete writes a local snapshot
 (60 versions per note, 90 days). Sync faithfully replicates mistakes; version
@@ -3241,6 +3256,9 @@ Being honest about what isn't done, roughly in the order I'd tackle it:
   one of those reads kept the shared database busy, and the window on screen
   waited for it. A window alone in the background, such as the app behind other
   windows on a desktop, syncs as before.
+- **The browser's own find does not see the whole note list.** Only the rows
+  near the screen are on the page, which is what keeps a list of ten thousand
+  notes quick. Slate's own search reads every note.
 - **The search index is rebuilt from nothing each session** — it lives in
   memory, so a reload, or an installed app the OS has evicted, starts again. It
   is only built by vaults big enough to want one, it runs in idle slices and
@@ -3561,6 +3579,11 @@ If Chromium isn't on the default path:
 ```bash
 CHROMIUM_PATH=/path/to/chrome node scripts/smoke.mjs
 ```
+
+`scripts/longlist-smoke.mjs` runs the same way over a vault of three thousand
+notes, for the note list: only the rows near the screen are drawn
+(`src/ui/RowBlocks.tsx`), and it checks that scrolling, jumping to a note, Tab
+and swiping never show it.
 
 To run several at once — a flaky check shows itself far sooner across four
 parallel runs than across four in a row — give each its own port and its own

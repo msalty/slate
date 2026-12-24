@@ -12,7 +12,7 @@
 
 import type { NoteIndexEntry } from './types'
 import { startOfDay, ymd } from './util'
-import { contentNotes, createNote } from './vault'
+import { contentNotes, createNote, settleVault } from './vault'
 import { templateBodyForDay } from './templates'
 
 /** Where a daily note is created when there isn't one yet. */
@@ -43,6 +43,8 @@ export function dailyNoteFor(day: number): NoteIndexEntry | undefined {
  * the name on the file.
  */
 export async function dailyNotePath(day: number): Promise<DailyNote> {
+  // One that has just arrived by sync counts.
+  settleVault()
   const existing = dailyNoteFor(day)
   if (existing) return { path: existing.path, created: false }
   const name = dailyNoteName(day)

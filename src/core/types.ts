@@ -51,7 +51,8 @@ export interface SyncMeta {
    * The note text as it stood at the last successful sync. Three-way merge is
    * impossible without the common ancestor, and reconstructing it from version
    * history is not guaranteed, so it is stored outright. Notes are small; this
-   * roughly doubles their local footprint and is what buys clean merges.
+   * roughly doubles their footprint on disk and is what buys clean merges. In
+   * memory a settled note's is the same string as its text (`shareText`).
    * Not kept for attachments.
    */
   baseText?: string

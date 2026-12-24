@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   addDays,
   decodeLinkPath,
@@ -7,6 +7,7 @@ import {
   duePresets,
   dueTone,
   fitSegment,
+  formatDate,
   matchRanges,
   matchesAll,
   monthGrid,
@@ -286,5 +287,23 @@ describe('a path as a link address', () => {
     expect(decodeLinkPath('My%20Photo.png')).toBe('My Photo.png')
     // Half-encoded, and read as written rather than thrown.
     expect(decodeLinkPath('50%off.png')).toBe('50%off.png')
+  })
+})
+
+describe('formatDate', () => {
+  const shape: Intl.DateTimeFormatOptions = { month: 'long', year: 'numeric' }
+
+  it('reads as toLocaleDateString does', () => {
+    const at = new Date(2026, 8, 4, 15, 5).getTime()
+    expect(formatDate(at, shape)).toBe(new Date(at).toLocaleDateString(undefined, shape))
+    expect(formatDate(NaN, shape)).toBe(new Date(NaN).toLocaleDateString(undefined, shape))
+  })
+
+  it('makes one formatter for many dates', () => {
+    const made = vi.spyOn(Intl, 'DateTimeFormat')
+    const own = { ...shape }
+    for (let i = 0; i < 100; i++) formatDate(i * 86_400_000, own)
+    expect(made.mock.calls.length).toBeLessThanOrEqual(1)
+    made.mockRestore()
   })
 })

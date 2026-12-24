@@ -47,20 +47,28 @@ import {
   addAttachment,
   clearCloudMeta,
   clearFolderMeta,
+  deleteNote,
   dirtyCount,
   folderPendingCount,
   forget,
+  forgetRecord,
+  getEntry,
   getRaw,
   installFromRemote,
+  isHidden,
+  isTrashed,
   listAll,
   markSynced,
   metaFor,
   pendingFor,
   persistDeviceRegistry,
+  settleVault,
+  trashDisplayName,
 } from './vault'
+import { isWithin, sharedFolders } from './shared'
 import { isDevicePath, localDeviceName, recordWrite } from './devices'
 import { getMeta, pushVersion, setMeta } from './db'
-import { hashBlob, hashText, isNotePath, mimeForPath, ymd } from './util'
+import { basename, hashBlob, hashText, isNotePath, mimeForPath, ymd } from './util'
 import { isIgnoredPath } from './ignore'
 import { isProvisional } from './provisional'
 
@@ -93,6 +101,14 @@ export function onEditsSettled(fn: () => void): () => void {
 export function editsSettled(): void {
   for (const fn of settleHooks) fn()
 }
+
+/**
+ * How many files may go missing from a target, unexplained, before it is asked
+ * about: a quarter of the vault, but never fewer than the first of these nor
+ * more than the second. See `SyncEngine.unexplained`.
+ */
+const MISSING_MIN = 5
+const MISSING_MAX = 20
 
 export interface EngineConfig {
   /** Which half of each file's bookkeeping this engine owns. */
@@ -243,6 +259,13 @@ export class SyncEngine {
    */
   readonly recentFailures = signal<Array<{ path: string; error: string }>>([])
 
+  /**
+   * Files the target has stopped listing, too many at once to be believed
+   * without asking. Left exactly as they are until `answerMissing`, or until a
+   * listing has them again.
+   */
+  readonly missing = signal<string[]>([])
+
   private adapter: RemoteAdapter | undefined
   private running: Promise<void> | undefined
   /** Set when a run is requested while one is already in flight. */
@@ -295,6 +318,7 @@ export class SyncEngine {
   setAdapter(a: RemoteAdapter | undefined): void {
     this.adapter = a
     this.generation++
+    this.missing.value = []
     this.status.value = {
       ...this.status.value,
       phase: 'idle',
@@ -339,6 +363,35 @@ export class SyncEngine {
    */
   setStatus(patch: Partial<SyncStatus>): void {
     this.status.value = { ...this.status.value, ...patch, pendingCount: this.pendingCount() }
+  }
+
+  /**
+   * The answer to `missing`: send this device's copies back to the target, or
+   * accept that they are gone and move them to Deleted.
+   *
+   * To Deleted, rather than dropped the way one file deleted elsewhere is: a
+   * deletion Slate made has already put a copy there, and these had none, or
+   * they would not have been asked about.
+   */
+  async answerMissing(answer: 'keep' | 'delete'): Promise<void> {
+    const slot = this.cfg.slot
+    // One edited since is on its way back up by itself.
+    const paths = this.missing.peek().filter((p) => {
+      const f = getRaw(p)
+      return f && !f.deleted && !pendingFor(f, slot)
+    })
+    this.missing.value = []
+    try {
+      if (answer === 'keep') await forgetRecord(paths, slot)
+      else
+        for (const p of paths) {
+          // Slate's own files have no place in Deleted.
+          if (isHidden(p)) await acceptDeletion(p, slot)
+          else await deleteNote(p)
+        }
+    } finally {
+      await this.run()
+    }
   }
 
   /* ----------------------------------------------------------------- entry */
@@ -602,8 +655,11 @@ export class SyncEngine {
        * are a handful of tiny JSON files, so waiting for them costs one round
        * trip and buys attribution that is right rather than usually right.
        */
+      const missing = await this.unexplained(remoteFiles)
+      this.missing.value = missing
+      const asked = new Set(missing)
       const devicePaths = [...paths].filter(isDevicePath)
-      const rest = [...paths].filter((p) => !isDevicePath(p))
+      const rest = [...paths].filter((p) => !isDevicePath(p) && !asked.has(p))
       const total = devicePaths.length + rest.length
 
       this.setStatus({ phase: 'pulling', detail: `Syncing ${total} files…` })
@@ -642,6 +698,8 @@ export class SyncEngine {
       await phase(devicePaths)
       if (!this.givingWay()) await phase(rest)
 
+      // Before anything reads the run as finished.
+      settleVault()
       this.recentConflicts.value = conflicts
       this.recentFailures.value = failures
 
@@ -654,6 +712,19 @@ export class SyncEngine {
         return
       }
       if (this.cfg.publishDevices) await this.pushDeviceRegistry()
+
+      if (missing.length) {
+        const n = missing.length
+        const failed = failures.length ? ` ${failures.length} more could not sync.` : ''
+        this.setStatus({
+          phase: 'error',
+          progress: undefined,
+          conflictCount: conflicts.length,
+          lastError: `${n} files are missing from ${this.remote().describe()}. They are still here, waiting for you to say whether to keep them.${failed}`,
+          detail: `${n} files missing — waiting for you`,
+        })
+        return
+      }
 
       if (failures.length) {
         // Degraded, not done. `lastSyncAt` is the moment the two sides were last
@@ -684,6 +755,7 @@ export class SyncEngine {
       // Whatever got through before this still counts, and whatever did not is
       // still worth naming — the banner reads "the last run", not "the last run
       // that finished".
+      settleVault()
       this.recentFailures.value = failures
       const msg = (e as Error).message ?? String(e)
       this.setStatus({
@@ -692,6 +764,84 @@ export class SyncEngine {
         lastError: msg,
         detail: msg,
       })
+    }
+  }
+
+  /**
+   * Files the target no longer lists, when there are too many to put down to
+   * somebody deleting them; empty when there is nothing to ask.
+   *
+   * A listing is taken at its word everywhere else: a file agreed on and now
+   * absent was deleted, and goes here too. But a server can leave a folder out
+   * of a listing that otherwise looks well — a mount that did not come up, a
+   * permission that changed, a restore half done — and then every note in it
+   * vanished from this device under the word "Synced", with attachments, which
+   * have no version history, gone altogether.
+   *
+   * What tells the two apart is that a deletion made in Slate is a *move*, to
+   * Deleted, and so leaves the file somewhere. So a missing file is explained,
+   * and not counted, when:
+   *
+   *  - it was in Deleted already: somebody emptied it;
+   *  - its content is here under another path the target does list;
+   *  - the target lists a file this device has not seen, with the same name —
+   *    a folder moved, or a delete, on its way to us in this same run;
+   *  - it was in a shared folder the server's own record says we have left;
+   *  - an importer owns it, and will write it again if it is still wanted.
+   *
+   * What is left was deleted by something other than Slate, or not deleted at
+   * all. A few are let through as before; past the limit they are asked about.
+   */
+  private async unexplained(remote: ReadonlyMap<string, RemoteEntry>): Promise<string[]> {
+    const slot = this.cfg.slot
+    const all = listAll()
+    let agreed = 0
+    const gone: VaultFile[] = []
+    for (const f of all) {
+      if (f.deleted || f.path === SHARED_RECORD || isIgnoredPath(f.path)) continue
+      if (metaFor(f, slot).baseHash === undefined) continue
+      agreed++
+      if (remote.has(f.path) || pendingFor(f, slot) || isTrashed(f.path)) continue
+      if (getEntry(f.path)?.source !== undefined) continue
+      gone.push(f)
+    }
+    const limit = Math.min(MISSING_MAX, Math.max(MISSING_MIN, Math.ceil(agreed / 4)))
+    if (gone.length < limit) return []
+
+    const elsewhere = new Set<string>()
+    for (const f of all) if (!f.deleted && remote.has(f.path)) elsewhere.add(f.hash)
+    // Each arrival can account for one file, not for every README in the vault.
+    const arriving = new Map<string, number>()
+    for (const path of remote.keys()) {
+      if (getRaw(path)) continue
+      const name = isTrashed(path) ? trashDisplayName(path) : basename(path)
+      arriving.set(name, (arriving.get(name) ?? 0) + 1)
+    }
+    const left = await this.leftFolders(remote)
+    const out = gone.filter((f) => {
+      if (elsewhere.has(f.hash) || left.some((dir) => isWithin(f.path, dir))) return false
+      const n = arriving.get(basename(f.path)) ?? 0
+      if (n) arriving.set(basename(f.path), n - 1)
+      return !n
+    })
+    return out.length < limit ? [] : out.map((f) => f.path)
+  }
+
+  /** Shared folders this vault had, and by the server's record has no longer. */
+  private async leftFolders(remote: ReadonlyMap<string, RemoteEntry>): Promise<string[]> {
+    const had = sharedFolders.peek()
+    const R = remote.get(SHARED_RECORD)
+    // No record says nothing, least of all that every folder was left.
+    if (this.cfg.slot === 'folder' || !had.length || !R) return []
+    const { text } = await this.remote().getText(R)
+    try {
+      const { version, folders } = JSON.parse(text)
+      if (version !== 1 || !Array.isArray(folders)) return []
+      const now = new Set(folders.map((f: { path?: unknown } | null) => f?.path))
+      return had.map((f) => f.path).filter((p) => !now.has(p))
+    } catch {
+      // Unreadable: it explains nothing, so the files are asked about.
+      return []
     }
   }
 
