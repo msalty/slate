@@ -278,6 +278,7 @@ export function MobileMore() {
   const st = status.value
   const folders = flattenFolders(ownFolderTree.value)
   const counts = smartFolderCounts.value
+  const tags = [...new Set(contentNotes.value.flatMap((n) => n.tags))].sort()
 
   return (
     <div class="mobile-view">
@@ -384,11 +385,11 @@ export function MobileMore() {
           </div>
         )}
 
-        {tasks.value.length > 0 && (
+        {tags.length > 0 && (
           <div class="more-group">
             <div class="more-group-label">Tags</div>
             <div class="tag-cloud" style={{ padding: '4px 14px 10px' }}>
-              {[...new Set(contentNotes.value.flatMap((n) => n.tags))].sort().map((t) => (
+              {tags.map((t) => (
                 <button key={t} class="tag-chip" onClick={() => go({ kind: 'tag', tag: t })}>
                   <IconTag size={11} />
                   {t}

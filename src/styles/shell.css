@@ -380,6 +380,13 @@
    ========================================================================== */
 
 .mobile-stack {
+  /*
+   * On a phone the note list is the whole screen, not a column beside the
+   * editor, so it takes the page's own colour. The strip behind the clock is
+   * painted from --bg, and the list's slightly lighter shade showed as a seam
+   * under it. The token, not the pane, so swiped rows match too.
+   */
+  --list-bg: var(--bg);
   position: relative;
   height: 100%;
   display: flex;
@@ -388,6 +395,9 @@
   overflow: hidden;
 }
 
+.mobile-stack > .pane {
+  border-right: none;
+}
 .mobile-stack > .pane,
 .mobile-view {
   flex: 1 1 auto;

@@ -20,7 +20,7 @@ npm run dev            # http://localhost:5173
 npm run build          # typecheck + production build into dist/
 npm run preview        # serve the production build
 npm test               # 1988 unit, two-device sync and folder round-trip tests
-node scripts/smoke.mjs # 908-check browser smoke test against dist/
+node scripts/smoke.mjs # 909-check browser smoke test against dist/
 node scripts/encryption-smoke.mjs # encryption, end to end, in the browser
 ```
 

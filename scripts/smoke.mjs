@@ -6195,6 +6195,13 @@ try {
 
   await page.locator('.tabbar-item:has-text("More")').click()
   await page.waitForTimeout(350)
+  await page.locator('.tabbar-item:has-text("Notes")').click()
+  const seam = await page.evaluate(() => [
+    getComputedStyle(document.documentElement).backgroundColor,
+    getComputedStyle(document.querySelector('.mobile-stack .list-pane')).backgroundColor,
+  ])
+  check('the phone list is the colour of the strip behind the clock', seam[0] === seam[1], seam.join(' vs '))
+  await page.locator('.tabbar-item:has-text("More")').click()
   check('More tab lists the secondary destinations', (await page.locator('.more-row').count()) >= 4)
   check('More surfaces Tag Folders', (await page.locator('.more-row:has-text("Active work")').count()) > 0)
   await page.screenshot({ path: join(SHOTS, '13-phone-more.png') })

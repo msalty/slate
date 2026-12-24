@@ -180,6 +180,16 @@ export function App() {
     const root = document.documentElement
     if (s.theme === 'system') root.removeAttribute('data-theme')
     else root.setAttribute('data-theme', s.theme)
+    document
+      .querySelector('meta[name="color-scheme"]')
+      ?.setAttribute('content', s.theme === 'system' ? 'light dark' : s.theme)
+    // For the script in index.html, which runs before the settings can be read.
+    try {
+      if (s.theme === 'system') localStorage.removeItem('slate.theme')
+      else localStorage.setItem('slate.theme', s.theme)
+    } catch {
+      // Storage refused: the theme still applies, a moment later at launch.
+    }
     /*
      * Read the colour off the root element, which is where the theme tokens
      * resolve for the system chrome: Android colours the navigation bar from
