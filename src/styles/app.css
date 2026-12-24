@@ -641,7 +641,9 @@ textarea {
   color: var(--text);
   position: relative;
 }
-.note-row + .note-row::before {
+.note-row + .note-row::before,
+/* The list is drawn in blocks of rows (ui/RowBlocks.tsx); the line runs on across them. */
+:where(.note-block + .note-block) > .note-row:first-child::before {
   content: '';
   position: absolute;
   left: 10px;
@@ -655,7 +657,8 @@ textarea {
 .note-row:hover::before,
 .note-row:hover + .note-row::before,
 .note-row[aria-current='true']::before,
-.note-row[aria-current='true'] + .note-row::before {
+.note-row[aria-current='true'] + .note-row::before,
+.note-block:has(> .note-row:last-child:is(:hover, [aria-current='true'])) + .note-block > .note-row:first-child::before {
   border-color: transparent;
 }
 .note-row[aria-current='true'] {

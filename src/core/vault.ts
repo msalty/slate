@@ -208,8 +208,21 @@ let folderPendingFiles = 0
  */
 const counted = (path: string) => !isIgnoredPath(path) && path !== SHARED_RECORD
 
+/**
+ * Hold a note's text once, not once more per target it has synced with.
+ *
+ * `baseText` is what a target last agreed to, and on a settled note that is the
+ * note. Read back from the database they are equal strings in separate memory,
+ * which was half of what a large vault took. Assigning one to the other changes
+ * nothing about the record; it lets the copy go.
+ */
+function shareText(f: VaultFile): void {
+  for (const m of [f.sync, f.folder]) if (m?.baseText !== undefined && m.baseText === f.text) m.baseText = f.text
+}
+
 function setFile(path: string, f: VaultFile): void {
   mustHold(path)
+  shareText(f)
   const prev = files.get(path)
   if (counted(path)) {
     if (prev && pendingFor(prev, 'cloud')) dirtyFiles--

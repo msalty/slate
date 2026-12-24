@@ -3256,6 +3256,9 @@ Being honest about what isn't done, roughly in the order I'd tackle it:
   one of those reads kept the shared database busy, and the window on screen
   waited for it. A window alone in the background, such as the app behind other
   windows on a desktop, syncs as before.
+- **The browser's own find does not see the whole note list.** Only the rows
+  near the screen are on the page, which is what keeps a list of ten thousand
+  notes quick. Slate's own search reads every note.
 - **The search index is rebuilt from nothing each session** — it lives in
   memory, so a reload, or an installed app the OS has evicted, starts again. It
   is only built by vaults big enough to want one, it runs in idle slices and
@@ -3576,6 +3579,11 @@ If Chromium isn't on the default path:
 ```bash
 CHROMIUM_PATH=/path/to/chrome node scripts/smoke.mjs
 ```
+
+`scripts/longlist-smoke.mjs` runs the same way over a vault of three thousand
+notes, for the note list: only the rows near the screen are drawn
+(`src/ui/RowBlocks.tsx`), and it checks that scrolling, jumping to a note, Tab
+and swiping never show it.
 
 To run several at once — a flaky check shows itself far sooner across four
 parallel runs than across four in a row — give each its own port and its own
