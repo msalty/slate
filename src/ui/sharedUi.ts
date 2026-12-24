@@ -3,7 +3,7 @@
 import { isWithin, sharedHolding, sharedUnder, sharedWith } from '../core/shared'
 import { deleteFolder, type FolderNode } from '../core/folders'
 import { basename } from '../core/util'
-import { fileUses, frozenReason, getEntry } from '../core/vault'
+import { fileUses, frozenReason, getEntry, settleVault } from '../core/vault'
 import { openConfirm } from './ConfirmDialog'
 import { notify } from './state'
 
@@ -34,6 +34,7 @@ export function confirmDelete(path: string, title: string, ask = false, detail?:
  * left pointing at nothing, and always in a shared folder.
  */
 export function confirmDeleteFile(path: string): boolean {
+  settleVault()
   const n = fileUses.peek().get(path)?.length ?? 0
   return confirmDelete(
     path,

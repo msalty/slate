@@ -17,7 +17,7 @@
  * the behaviour actually is — the writing half is two lines of `saveNote`.
  */
 
-import { contentNotes, createNote, editNote, UNTITLED } from './vault'
+import { contentNotes, createNote, editNote, settleVault, UNTITLED } from './vault'
 import { DAILY_FOLDER, dailyNoteFor, dailyNoteName, dailyNotePath } from './daily'
 import { settings } from './settings'
 import { codeRegions, inRegions, isWriteProtected, parseFrontmatter, withDue } from './markdown'
@@ -194,6 +194,7 @@ function inboxEntry() {
 
 /** The Inbox note's path, making it on the first capture that needs one. */
 async function inboxPath(): Promise<string> {
+  settleVault()
   const existing = inboxEntry()
   if (existing) return existing.path
   return createNote('', INBOX_TITLE, `# ${INBOX_TITLE}\n\n`)

@@ -139,7 +139,35 @@ export const ready = signal(false)
 const indexMap = new Map<string, NoteIndexEntry>()
 
 function bump() {
+  clearTimeout(bumpTimer)
+  bumpTimer = undefined
   revision.value = revision.value + 1
+}
+
+/**
+ * How long newly arrived files may wait to be drawn together.
+ *
+ * Every bump recomputes each list, count and link map over the whole vault. One
+ * per downloaded file made a first sync quadratic: at fifteen hundred notes most
+ * of the time went on redrawing a list nobody could have read.
+ */
+const ARRIVALS_WAIT_MS = 500
+let bumpTimer: ReturnType<typeof setTimeout> | undefined
+
+/** Bump shortly, once for everything that arrives until then. */
+function bumpSoon() {
+  bumpTimer ??= setTimeout(bump, ARRIVALS_WAIT_MS)
+}
+
+/**
+ * Bring the derived signals up to date now, if files that arrived are waiting.
+ *
+ * For code about to *act* on one of them: "is there a daily note yet?" answered
+ * from a list half a second old makes a second one. Never from inside a
+ * computed, which may not write a signal.
+ */
+export function settleVault(): void {
+  if (bumpTimer !== undefined) bump()
 }
 
 /*
@@ -491,7 +519,7 @@ async function adoptRows(paths: string[]): Promise<boolean> {
     if (!row) {
       if (!held) continue
       dropFile(path)
-      indexMap.delete(path)
+      dropEntry(path)
       dropFromSearchIndex(path)
       releaseUrl(path)
       changed = true
@@ -672,27 +700,65 @@ function buildEntry(f: VaultFile): NoteIndexEntry | undefined {
   }
 }
 
+/**
+ * Every name a visible note answers to, and the notes that do.
+ *
+ * What `titleIndex` is derived from, kept as each note changes instead of
+ * worked out over all of them, so that `planChange` can tell that a name is
+ * nobody else's without asking the index — which on the path of every pulled
+ * file meant rebuilding it for every pulled file.
+ */
+const holders = new Map<string, Set<string>>()
+
+function setEntry(e: NoteIndexEntry): void {
+  dropEntry(e.path)
+  indexMap.set(e.path, e)
+  if (isHidden(e.path)) return
+  for (const k of namesOf(e.path, e.aliases)) {
+    const at = holders.get(k)
+    if (at) at.add(e.path)
+    else holders.set(k, new Set([e.path]))
+  }
+}
+
+function dropEntry(path: string): void {
+  const e = indexMap.get(path)
+  if (!e) return
+  indexMap.delete(path)
+  for (const k of namesOf(path, e.aliases)) {
+    const at = holders.get(k)
+    if (at?.delete(path) && !at.size) holders.delete(k)
+  }
+}
+
+/** Whether any note but the one at `path` answers to one of these names. */
+function heldElsewhere(names: Iterable<string>, path: string): boolean {
+  for (const k of names) for (const p of holders.get(k) ?? []) if (p !== path) return true
+  return false
+}
+
 function reindex(path: string) {
   const f = files.get(path)
   const e = f ? buildEntry(f) : undefined
   if (e && needsOpening(e, f!)) requestOpen(path)
   if (e) {
-    indexMap.set(path, e)
+    setEntry(e)
     // The search index follows the note index exactly, so that every path one
     // of them knows about is one the other can answer for. It only does the
     // work once something has actually searched; see core/searchindex.ts.
     addToSearchIndex(path, searchableText(e, f))
   } else {
-    indexMap.delete(path)
+    dropEntry(path)
     dropFromSearchIndex(path)
   }
 }
 
 function reindexAll() {
   indexMap.clear()
+  holders.clear()
   for (const f of files.values()) {
     const e = buildEntry(f)
-    if (e) indexMap.set(f.path, e)
+    if (e) setEntry(e)
     if (e && needsOpening(e, f)) requestOpen(f.path)
   }
   // A whole vault arriving at once is cheaper to index again from nothing than
@@ -1484,6 +1550,14 @@ async function install(list: VaultFile[]): Promise<Plan | undefined> {
    * themselves, whose links were written by whoever wrote them, against a vault
    * that already had them.
    */
+  /*
+   * Files this device has never held can be drawn a moment later, together.
+   * Nothing is open on them and nothing here was said about them. Anything
+   * already here is drawn at once: a note open in the editor has to take in the
+   * new text before the next keystroke saves the old, and Slate's own files are
+   * read by whoever is waiting for the bump.
+   */
+  const canWait = list.every((f) => !f.deleted && !files.has(f.path) && !isHidden(f.path))
   const plan = planChange({
     arrivals: list,
     departures: list.filter((f) => f.deleted).map((f) => f.path),
@@ -1503,7 +1577,8 @@ async function install(list: VaultFile[]): Promise<Plan | undefined> {
   }
   await putFiles(list)
   for (const f of list) reindex(f.path)
-  bump()
+  if (canWait) bumpSoon()
+  else bump()
   return plan
 }
 
@@ -2326,7 +2401,7 @@ export async function movePath(from: string, to: string, onServer = false): Prom
    */
   const moved = await withPathLocks([from, to].sort(), () => moveHeld(from, to, onServer))
   if (!moved) return
-  indexMap.delete(from)
+  dropEntry(from)
   dropFromSearchIndex(from)
   releaseUrl(from)
   reindex(to)
@@ -2422,6 +2497,7 @@ interface Change {
 
 /** The vault as it will be after `change`: what each name will mean, which paths there will be. */
 function afterState(change: Change) {
+  settleVault()
   const moves = change.moves ?? new Map<string, string>()
   const moved = (path: string) => moves.get(path) ?? path
   const arrivals = change.arrivals ?? []
@@ -2471,13 +2547,25 @@ function planChange(change: {
   arrivals?: readonly VaultFile[]
   departures?: readonly string[]
 }): Plan | undefined {
-  const index = titleIndex.value
   const arrivals = (change.arrivals ?? [])
     .filter((f) => f.kind === 'note' && !f.deleted && !isHidden(f.path))
     .map(named)
   const departures = new Set(
     (change.departures ?? []).filter((p) => !isHidden(p) && getEntry(p) !== undefined),
   )
+  /*
+   * One note coming, changing or going, and nobody else with any of its names:
+   * no link can come to mean another note. By far the usual case, and the only
+   * one that does not need the name index up to date.
+   */
+  if (arrivals.length + departures.size === 0) return undefined
+  if (arrivals.length + departures.size === 1) {
+    const path = arrivals[0]?.path ?? [...departures][0]
+    const names = [...(arrivals[0]?.aliases ?? []), ...(getEntry(path)?.aliases ?? [])]
+    if (!heldElsewhere(namesOf(path, names), path)) return undefined
+  }
+  settleVault()
+  const index = titleIndex.value
   let touches = false
   for (const a of arrivals) {
     const had = getEntry(a.path)
@@ -2963,7 +3051,7 @@ export async function tombstone(path: string): Promise<void> {
   refuseFrozen(path)
   const done = await withPathLock(path, () => tombstoneHeld(path))
   if (!done) return
-  indexMap.delete(path)
+  dropEntry(path)
   dropFromSearchIndex(path)
   releaseUrl(path)
   bump()
@@ -2995,12 +3083,31 @@ export async function discardUntouched(path: string, hash: string): Promise<bool
     return tombstoneHeld(path)
   })
   if (!done) return false
-  indexMap.delete(path)
+  dropEntry(path)
   dropFromSearchIndex(path)
   releaseUrl(path)
   bump()
   if (plan) await writePlanned(plan, () => true, (p) => p)
   return true
+}
+
+/**
+ * Sync-engine hook: forget that one target ever held these files, so that it is
+ * sent them again. The answer "keep mine" to files that went missing there; see
+ * `SyncEngine.answerMissing`.
+ */
+export async function forgetRecord(paths: readonly string[], slot: SyncSlot): Promise<void> {
+  for (const path of paths) {
+    await withPathLock(path, async () => {
+      const f = files.get(path)
+      if (!f || f.deleted) return
+      const next: VaultFile =
+        slot === 'folder' ? { ...f, folder: undefined } : { ...f, dirty: true, sync: {} }
+      await putFile(next)
+      setFile(path, next)
+    })
+  }
+  bump()
 }
 
 /** `tombstone`, for a caller already holding the path's lock. */
@@ -3060,7 +3167,7 @@ export async function forget(path: string, slot: SyncSlot = 'cloud'): Promise<vo
     }
 
     dropFile(path)
-    indexMap.delete(path)
+    dropEntry(path)
     dropFromSearchIndex(path)
     await deleteFileRow(path)
     releaseUrl(path)
@@ -3114,7 +3221,7 @@ export async function acceptDeletion(path: string, slot: SyncSlot): Promise<void
     }
     await putFile(next)
     setFile(path, next)
-    indexMap.delete(path)
+    dropEntry(path)
     dropFromSearchIndex(path)
     releaseUrl(path)
     bump()

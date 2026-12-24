@@ -28,6 +28,7 @@ import { TranscribeDialog } from './TranscribeDialog'
 import { TransformDialog, canTransform, openTransform } from './TransformDialog'
 import { SummaryDialog } from './SummaryDialog'
 import { AskDialog } from './AskDialog'
+import { MissingBanner } from './MissingBanner'
 import { PaneResizer } from './PaneResizer'
 import { editLinkAtCaret, handleUriClick } from './linkActions'
 import { openDueMenu } from './DueMenu'
@@ -42,18 +43,20 @@ import { connectBackend } from '../app/backend'
 import { askServerAi } from '../app/serverai'
 import { reconnectFromUi } from './folderReconnect'
 import { printNote } from './printNote'
-import { recentConflicts, recentFailures, status, sync } from '../core/sync'
+import { answerMissing, missing, recentConflicts, recentFailures, status, sync } from '../core/sync'
 import {
+  answerFolderMissing,
   folderConflicts,
   folderConnected,
   folderFailures,
+  folderMissing,
   folderName,
   folderNeedsPermission,
   folderStatus,
   folderSync,
   folderProblem,
 } from '../core/foldersync'
-import { isAttachment, ready, resolveLinkFrom } from '../core/vault'
+import { isAttachment, ready, resolveLinkFrom, settleVault } from '../core/vault'
 import {
   activePath,
   anchorTarget,
@@ -260,6 +263,8 @@ export function App() {
        * to create when it does not resolve: an empty target is never an
        * invitation to make a note with no name.
        */
+      // A note that has just arrived by sync is there to open, not to create.
+      settleVault()
       const path = target ? resolveLinkFrom(target, from ?? activePath.value ?? '') : activePath.value
       // `[[attachments/invoice.pdf]]` is a file, not a note: it opens the way
       // the same file embedded does, in the viewer.
@@ -676,6 +681,9 @@ export function App() {
        * still pending and the next run retries them; this is so the retry is
        * not the only thing that knows.
        */}
+      <MissingBanner paths={missing.value} where="the server" answer={answerMissing} />
+      <MissingBanner paths={folderMissing.value} where={`“${folderName.value}”`} answer={answerFolderMissing} />
+
       {failures.length > 0 && (
         <div class="conflict-banner">
           <IconWarn size={14} />
@@ -706,6 +714,7 @@ export function App() {
        */}
       {conflicts.length === 0 &&
         failures.length === 0 &&
+        missing.value.length + folderMissing.value.length === 0 &&
         !editorOverlay &&
         (notice ? <ServerBanner what={notice} /> : <InstallBanner />)}
 

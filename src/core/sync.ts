@@ -40,6 +40,11 @@ export const recentConflicts = cloud.recentConflicts
 /** Files the most recent run could not sync, and why. */
 export const recentFailures = cloud.recentFailures
 
+/** Files the server no longer lists, too many at once to take its word for. */
+export const missing = cloud.missing
+/** What to do about them. See `SyncEngine.answerMissing`. */
+export const answerMissing = (answer: 'keep' | 'delete') => cloud.answerMissing(answer)
+
 export function setAdapter(a: RemoteAdapter | undefined): void {
   cloud.setAdapter(a)
 }

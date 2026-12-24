@@ -3601,6 +3601,10 @@ button.property-kind:hover {
   flex: 0 0 auto;
 }
 
+.missing-banner > span {
+  flex: 1;
+}
+
 /* Asking to install: the conflict banner's bar, with room for a button. */
 .install-icon {
   flex: none;
@@ -3935,6 +3939,16 @@ p.install-row {
     bottom: calc(var(--nav-clear) + 10px);
     z-index: 25;
     border-top: 1px solid var(--border);
+    /* It floats over the list here, and the accent tint is see-through. */
+    background: linear-gradient(var(--accent-soft), var(--accent-soft)) var(--bg);
+  }
+  /* A sentence and two answers do not fit side by side on a phone. */
+  .missing-banner {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .missing-banner > span {
+    flex-basis: 80%;
   }
   .install-banner {
     flex-wrap: wrap;

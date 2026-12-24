@@ -30,7 +30,7 @@ import { evaluateQuery } from '../core/tagquery'
 import { settings } from '../core/settings'
 import type { AppSettings, NoteIndexEntry, TaskItem, VaultFile } from '../core/types'
 import type { ConnectLink } from '../core/connectlink'
-import { basename, matchesAll, searchTerms, startOfDay } from '../core/util'
+import { basename, formatDate, matchesAll, searchTerms, startOfDay } from '../core/util'
 import { layoutMode } from './layout'
 
 export type Scope =
@@ -640,6 +640,8 @@ function fileComparator(sort: AppSettings['sortBy']): (a: VaultFile, b: VaultFil
   }
 }
 
+const MONTH_HEADING: Intl.DateTimeFormatOptions = { month: 'long', year: 'numeric' }
+
 /** The notes shown in the middle column, after scope and search are applied. */
 export const visibleNotes = computed<NoteIndexEntry[]>(() => {
   // A scope showing files, tasks or deleted things has its own list below and
@@ -822,7 +824,7 @@ export const sections = computed<Section[]>(() => {
     else if (age < 8) buckets[2].items.push(n)
     else if (age < 31) buckets[3].items.push(n)
     else {
-      const label = new Date(t).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+      const label = formatDate(t, MONTH_HEADING)
       const arr = older.get(label)
       if (arr) arr.push(n)
       else older.set(label, [n])

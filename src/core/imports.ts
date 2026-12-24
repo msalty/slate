@@ -37,6 +37,7 @@ import {
   occupied,
   linkNameFor,
   resolveLink,
+  settleVault,
 } from './vault'
 import { ymd } from './util'
 import type { NoteIndexEntry } from './types'
@@ -280,6 +281,7 @@ export function notesAbout(
    * and the agenda pencil in quick succession — both found none and made two.
    * A press while one is under way gets that one's answer.
    */
+  settleVault()
   const target = canonicalCopy(imported)
   const running = inFlight.get(target)
   if (running) return running
